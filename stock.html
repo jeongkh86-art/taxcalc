@@ -6519,19 +6519,33 @@ if (__SEV_NODE) {
   }
 
   
+  
   function parseNong(pages) {
     if (!pages || !pages.length) return null;
-    var v = null;
+    var tot = null, totP = null, calc = null, calcP = null, pen = null, base = null, baseSeen = false, seen = null, orphan = null, old = null, oldP = null;
+    var amt = function (r) { return r.cells.filter(function (c) { return isNum(c.str) && ns(c.str).replace(/[-,]/g, '').length >= 3; }).map(function (c) { return toNumX(c.str); }); };
     pages.forEach(function (page) {
+      var inForm = false;
       page.rows.forEach(function (r) {
-        var t = ns(rowText(r));
-        if (/총결정세액|납부할세액|총부담세액/.test(t)) {
-          var nums = r.cells.filter(function (c) { return isNum(c.str) && ns(c.str).replace(/[-,]/g, '').length >= 3; });
-          if (nums.length && v === null) v = toNumX(nums[0].str);
-        }
+        var t = ns(rowText(r)), nums = amt(r);
+        if (/조정내역/.test(t) && !/-{3,}/.test(t)) { inForm = true; return; }   
+        if (/신고서|계산서|합계표|명세서|-{3,}/.test(t)) { if (/농어촌특별세과세표준및세액조정계산서$/.test(t)) inForm = true; return; }   
+        if (/신고인은|신고인\(대표자\)/.test(t)) { inForm = false; return; }
+        if (/기납부|환급|차감납부|분납|충당|감면분추가납부/.test(t)) return;   
+        var pos = nums.filter(function (n) { return n !== null && n > 0; });
+        if (/총부담세액|총결정세액/.test(t)) { seen = seen || page.page; if (tot === null && pos.length) { tot = pos[0]; totP = page.page; } return; }
+        if (/산출세액/.test(t) && !/미납/.test(t)) { seen = seen || page.page; if (calc === null && pos.length) { calc = pos[0]; calcP = page.page; } return; }
+        if (/가산세액/.test(t) && !/미납/.test(t)) { if (pen === null && pos.length) pen = pos[0]; return; }
+        if (/과세표준/.test(t) || /^[⑦7]?과표준$/.test(t.replace(/[^가-힣⑦7]/g, ''))) { baseSeen = true; if (base === null && pos.length) base = pos[0]; return; }
+        if (/납부할세액/.test(t)) { if (old === null && pos.length) { old = pos[0]; oldP = page.page; } return; }   
+        if (inForm && pos.length && !/[가-힣]/.test(t)) orphan = orphan === null ? pos[0] : orphan;   
       });
     });
-    return { totalTax: v };
+    if (tot !== null) return { totalTax: tot, calcTax: calc, penalty: pen, taxBase: base, page: totP, how: 'total' };
+    if (calc !== null) return { totalTax: calc + (pen || 0), calcTax: calc, penalty: pen, taxBase: base, page: calcP, how: 'calc' };
+    if (seen !== null && base === null && orphan === null) return { totalTax: 0, calcTax: 0, penalty: pen, taxBase: null, page: seen, how: 'blank', blank: true };
+    if (old !== null) return { totalTax: old, page: oldP, how: 'old' };
+    return { totalTax: null, page: seen, how: seen !== null ? 'unsure' : 'none', orphan: orphan, taxBase: base };
   }
 
   
@@ -6757,7 +6771,7 @@ if (__SEV_NODE) {
     }
     if (corpTax) minus.push({ cat: 'tax', label: lossAdj ? '법인세 (이월결손금 공제 전 재계산 = 총결정세액 ' + lossAdj.actualCorpTax + ' + ' + lossAdj.corpTaxInc + ' · 대법원 2019두56838)' : '법인세 총결정세액 (별지3호 ⑳)', amount: corpTax });
     if (localTax) minus.push({ cat: 'tax', label: '법인지방소득세 총부담세액' + (localEstimated ? ' (별지43호 미첨부 · 산출세액 10% 추정)' : ' (지방세 별지43호)'), amount: localTax });
-    if (nongTax) minus.push({ cat: 'tax', label: '농어촌특별세 총결정세액', amount: nongTax });
+    if (nongTax > 0) minus.push({ cat: 'tax', label: '농어촌특별세 총결정세액', amount: nongTax });   
     
     if (d.f20s && d.f20s.amount > 0 && !minus.some(function (q) { return q.cat === 'deprRecog'; }))
       minus.push({ cat: 'deprRecog', label: '감가상각비 시인부족액 ' + d.f20s.shortfall + ' − 기왕부인액 중 당기손금추인액 ' + d.f20s.reversal + ' (감가상각비조정명세서합계표 07·08 p.' + d.f20s.page + ' · 상증령 §56④2호라 · 「2026 비상장주식평가실무」 269쪽)' + (d.f20s.ok ? '' : ' [확인 필요 — ' + d.f20s.why + ']') + (d.f20s.extra ? ' [확인 필요 — 09 신고조정손금계상액 ' + d.f20s.extra + ' 은 빼지 않음]' : ''), amount: d.f20s.amount });
@@ -10078,7 +10092,8 @@ var SEV = (function () {
         o.lines.push('경과분 이익 = ' + how + (adj.length ? ' · ' + adj.join(' · ') + ' → 바탕 ' + pdW(base) + '원' : '') + ' × ' + rT + ' = ' + pdW(pf) + '원 자산 가산');
         o.lines.push('경과분 법인세·지방소득세 = 직전 해 ' + (num(I0.taxBase) > 0 ? '과세표준' : '각사업연도소득') + ' ' + pdW(tb) + '원에 ' + yr + '년 법인세율(법인세법 §55①)' + (tCred ? ' 산출세액 − 공제·감면세액 ' + pdW(tCred) + '원 + 지방소득세(산출세액 10% · 조특법 공제는 법인지방소득세에 안 붙음, 지방세법 §103의22①)' + (tNong ? ' + 직전 해 농어촌특별세 ' + pdW(tNong) + '원(감면세액 × 20% · 농특세법 §5①1호)' : '') : ' × 1.1') + ' × ' + rT + ' = ' + pdW(tx2) + '원 부채 가산(상증칙 §17의2 3호가)');
         if (tCred) o.check.push('기간분 법인세 — 직전 해 공제·감면세액 ' + pdW(tCred) + '원이 올해도 같다고 봄 · 최저한세(조특법 §132① · 중소기업 과세표준 × 7%)에 걸리는지 확인 [확인 필요]');
-        if (tCred && !tNong) o.check.push('기간분 법인세 — 공제·감면세액이 있는데 농어촌특별세 신고서를 못 읽음 · 농특세 과세 공제(통합투자세액공제 등)면 감면세액 × 20% 를 부채에 더하세요(상증칙 §17의2 3호가) [확인 필요]');
+        if (tCred && !tNong && I0.nongBlank) o.lines.push('농특세 신고서 산출세액 빈칸 → 0(' + I0.nongBlank + ') — 직전 해 신고 농어촌특별세 0 → 기간분 농특세 0(상증칙 §17의2 3호가 · 농특세법 §5①1호)');   
+        else if (tCred && !tNong) o.check.push('기간분 법인세 — 공제·감면세액이 있는데 농어촌특별세 신고서를 못 읽음 · 농특세 과세 공제(통합투자세액공제 등)면 감면세액 × 20% 를 부채에 더하세요(상증칙 §17의2 3호가) [확인 필요]');
         o.assume.push('가정 : 직전 해 매출·순이익 동일 — 결산일 다음날 ~ 평가기준일 경과분 이익 ' + pdW(pf) + '원, 법인세 ' + pdW(tx2) + '원을 날짜 비율(' + rT + ')로 셈 · 가결산 자료가 있으면 그 값');
       } else o.check.push('기간분 이익 — 직전 해 이익을 못 읽어 0 [확인 필요]');
       if (!IT.mode) o.need.push('int');
@@ -10856,11 +10871,13 @@ var SEV = (function () {
       
       if (num(f3.taxBase) > 0) y.taxBase = num(f3.taxBase);
       if (num(f3.calcTax) > 0 && num(f3.totalTax) > 0) { var crd0 = num(f3.calcTax) + num(f3.penalty) - num(f3.totalTax); if (crd0 > 0 && crd0 < num(f3.calcTax)) y.taxCredit = crd0; }
-      if (d.nong && num(d.nong.totalTax) > 0) y.nongTax = num(d.nong.totalTax);   
+      if (d.nong && num(d.nong.totalTax) > 0) y.nongTax = num(d.nong.calcTax) > 0 ? num(d.nong.calcTax) : num(d.nong.totalTax);   
+      else if (d.nong && d.nong.blank) { y.nongTax = 0; y.nongBlank = String(x.file || '').split('/').pop() + ' p.' + d.nong.page; src['income.' + i + '.nongTax'] = y.nongBlank + ' (농특세 신고서 ⑦과세표준·⑧산출세액 빈칸 → 0)'; }   
+      if (num(y.nongTax) > 0) S('income.' + i + '.nongTax', y.nongTax, x.file, 'nong');   
       
       var p15f = ((x.formPages || {}).f15) || [], scan15 = !!x.ocr && (!(x.ocrPages && p15f.length) || p15f.some(function (n) { return x.ocrPages.indexOf(n) >= 0; }));
       ((d.net && d.net.plus) || []).forEach(function (it) { var k = rowOfCat(it) || 'plusEtc'; y.plus[k] = num(y.plus[k]) + it.amount; S('income.' + i + '.plus.' + k, it.amount, x.file, 'f15'); PT('income.' + i + '.plus.' + k, it.amount, it.label, x.file, 'f15'); });
-      ((d.net && d.net.minus) || []).forEach(function (it) { var k = rowOfCat(it) || 'minusEtc'; y.minus[k] = num(y.minus[k]) + it.amount; S('income.' + i + '.minus.' + k, it.amount, x.file, k === 'corpTax' ? 'f3' : 'f15'); PT('income.' + i + '.minus.' + k, it.amount, it.label, x.file, k === 'corpTax' ? 'f3' : 'f15'); });
+      ((d.net && d.net.minus) || []).forEach(function (it) { var k = rowOfCat(it) || 'minusEtc'; y.minus[k] = num(y.minus[k]) + it.amount; S('income.' + i + '.minus.' + k, it.amount, x.file, k === 'corpTax' ? 'f3' : k === 'nongTax' ? 'nong' : 'f15'); PT('income.' + i + '.minus.' + k, it.amount, it.label, x.file, k === 'corpTax' ? 'f3' : k === 'nongTax' ? 'nong' : 'f15');    });
       
       (function () {
         var fxRe = /외화(자산|부채)?환산손[익의]/, seenAmt = function (arr, a) { return (arr || []).some(function (q) { return Math.abs(num(q.amount) - a) < 1; }); };
@@ -11980,8 +11997,17 @@ var SEV = (function () {
     }
     function fileOf(path) {
       var m = /^income\.(\d+)\./.exec(path); if (m) { var y = (inp.income || [])[+m[1]]; return y && byFile[base(y.file)]; }
+      var mb = /^bsYears\.([^.]+)\./.exec(path); if (mb) { var by = (inp.bsYears || {})[mb[1]]; return by && by.__file && byFile[base(by.__file)] || top; }   
       var s = (inp.src || {})[path]; if (s) { var b = /^(.*?) p\.\d+/.exec(s); if (b && byFile[base(b[1])]) return byFile[base(b[1])]; }
       return top;
+    }
+    
+    function nongOk(d, v) {
+      var N = d && d.nong; if (!N || !num(N.calcTax)) return null;
+      var c = num(N.calcTax), okV = num(v) === c || num(v) === num(N.totalTax);
+      if (okV && num(N.taxBase) > 0 && Math.abs(Math.floor(num(N.taxBase) * 0.2) - c) <= 1) return [true, '농특세 신고서 ⑦과세표준 × 20% = ⑧산출세액(p.' + N.page + ')'];
+      if (okV && N.how === 'total' && num(N.totalTax) === c + num(N.penalty)) return [true, '농특세 신고서 ⑧산출세액 + ⑨가산세액 = ⑩총부담세액(p.' + N.page + ')'];
+      return null;
     }
     function rule(path, v, x) {
       var d = x.d, m, y4 = (d.f3.fiscalEnd || '').slice(0, 4) + '년 ';
@@ -12002,7 +12028,7 @@ var SEV = (function () {
           if (d.loc && num(d.loc.totalTax) === num(v)) { if (num(v) === Math.floor(num(c) / 10)) return [true, '지방소득세 = 법인세 산출세액 ÷ 10']; return [false, '지방소득세 ≠ 법인세 산출세액 ÷ 10(공제·감면 있음) — 근거 하나뿐']; }
           return num(v) === Math.floor(num(c) * 0.1) && two(x, /산출세액$/, c) ? [true, '산출세액(두 쪽 같음) × 10% 추정'] : [false, '지방소득세 추정 근거(산출세액) 미검증'];
         }
-        if (m[1] === 'nongTax') { var h2 = two(x, /농어촌특별세$/, v); return h2 ? [true, '두 쪽 같은 값(p.' + h2.join(', p.') + ')'] : [false, '농어촌특별세 근거 하나뿐']; }
+        if (m[1] === 'nongTax') { var nk = nongOk(d, v); if (nk) return nk; var h2 = two(x, /농어촌특별세$/, v); return h2 ? [true, '두 쪽 같은 값(p.' + h2.join(', p.') + ')'] : [false, '농어촌특별세 근거 하나뿐']; }
         if (m[1] === 'donation') return ccOk(d, /^각사업연도소득금액/) ? [true, '별지3호 검산'] : items15Ok(d, 'add');
         return items15Ok(d, 'add');
       }
@@ -12062,11 +12088,19 @@ var SEV = (function () {
         var rl = !(d.loc && num(d.loc.unpaid)) ? [true, ''] : [false, '지방소득세 납부할세액 근거 하나뿐'];
         return ri[0] && ru[0] && rl[0] ? [true, '차감납부할세액·지방소득세·미지급법인세 각각 검증'] : [false, [ri, ru, rl].filter(function (z) { return !z[0]; }).map(function (z) { return z[1]; }).join(' · ')];
       }
+      
+      if (/^income\.\d+\.nongTax$/.test(path)) { var nk2 = nongOk(d, v); if (nk2) return nk2; var h3 = two(x, /농어촌특별세$/, v); return h3 ? [true, '두 쪽 같은 값(p.' + h3.join(', p.') + ')'] : [false, '농어촌특별세 근거 하나뿐']; }   
+      if (/^income\.\d+\.taxBase$/.test(path)) return ccOk(d, /^과세표준/) && ccOk(d, /^각사업연도소득금액/) ? [true, '별지3호 검산(과세표준 · 각사업연도소득)'] : [false, '별지3호 과세표준 검산 안 맞음'];
+      if ((m = /^bsYears\.[^.]+\.(\w+)$/.exec(path))) {
+        var av = Math.abs(num(v)), gi = ((d.gate || {}).items || []).filter(function (c) { return c.kind === 'ok' && /^재무상태표 (단계 합|자산총계)/.test(c.name) && (c.terms || []).length >= 3 && (c.terms || []).some(function (t) { return Math.abs(num(t.v)) === av; }); })[0];
+        if (gi) return [true, gi.name.replace(/^재무상태표 /, '재무상태표 검산 ') + ' 맞음'];
+        if (ACC[m[1]]) { var ra = acc(x, m[1], v); return ra[0] ? ra : [false, ra[1]]; }
+      }
       return [false, '검산식·다른 쪽 근거 없음'];
     }
     function flat(o, p, out) {
       if (Array.isArray(o)) o.forEach(function (v, i) { flat(v, p + '.' + i, out); });
-      else if (o && typeof o === 'object') Object.keys(o).forEach(function (k) { if (/^(src|readCheck|signals|file|kw|txYears|fixes|srcCompare|ocrVerify|qa|ckAns|pend|gate|yuboAuto|founded|term)$/.test(k)) return; flat(o[k], p ? p + '.' + k : k, out); });
+      else if (o && typeof o === 'object') Object.keys(o).forEach(function (k) { if (/^__/.test(k)) return;    if (/^(src|readCheck|signals|file|kw|txYears|fixes|srcCompare|ocrVerify|qa|ckAns|pend|gate|yuboAuto|founded|term)$/.test(k)) return; flat(o[k], p ? p + '.' + k : k, out); });
       else if (typeof o === 'number' && Math.abs(o) >= 1000) out[p] = o;
       return out;
     }
@@ -12115,7 +12149,8 @@ var SEV = (function () {
       if (/^shares\.assume\./.test(path)) return;   
       if (/^parts\./.test(path) || /^f51\./.test(path)) return;      
       var x = fileOf(path); if (!x || !x.ocr) return;
-      var src = (inp.src || {})[path] || '', pg = (/p\.(\d+)/.exec(src) || [])[1];
+      var mbs = /^bsYears\.([^.]+)\.(\w+)$/.exec(path), bsrc = mbs && (inp.bsYears || {})[mbs[1]] && ((inp.bsYears[mbs[1]].__src || {})[mbs[2]]);   
+      var src = (inp.src || {})[path] || bsrc || '', pg = (/p\.(\d+)/.exec(src) || [])[1];
       if (src && !/\(OCR/.test(src)) return;   
       var r = fixed[path] ? [false, fixed[path]] : rule(path, all[path], x);
       F[path] = { ok: !!r[0], why: r[1], page: pg ? +pg : null, file: base(x.file), year: x.d.f3.fiscalYear };
@@ -44681,9 +44716,19 @@ var QFLOW=(function(){
   function provEff(key,c,vals){ try{ var X=window.__sevCk; if(!X) return null; var I=JSON.parse(JSON.stringify(X.inp)), r=SEV.compute(I,TE); if((I.ckAns||{})[key]){ SEV.ckAnswer(I,r,key,null); r=SEV.compute(I,TE); }
       var b={na:+r.params.netAsset, fv:+r.result.finalValue}; if(c==='book'||c==='no') return {b:b, x:b}; SEV.ckAnswer(I,r,key,c,vals||{},{by:'질문 흐름 미리 셈'}); var r2=SEV.compute(I,TE); return {b:b, x:{na:+r2.params.netAsset, fv:+r2.result.finalValue}}; }catch(e){ DIAG(e,'qflow.provEff'); return null; } }
   
-  function qyDesc(L,ef){ L=(L||[]).slice(); if(!L.length) return ''; var i=-1; L.forEach(function(t,j){ if(/^계산 : /.test(t)) i=j; });
-    if(ef) L.splice(i<0?L.length:i+1,0,'결과 : '+String(ef).replace(/^→ /,'').replace(/^순자산가액 (.*?), 1주 (.*)$/,'1주 $2, 순자산가액 $1'));
-    return '<ul class="qyd" style="list-style:none;margin:4px 0 6px;padding:8px 10px;max-width:560px;border-left:4px solid #e3d8bf;background:#fbf8f1;border-radius:0 10px 10px 0;font-size:16px;line-height:1.55;color:#3d2a20;word-break:keep-all;overflow-wrap:anywhere">'+L.map(function(t){ var m=String(t).match(/^([^:]{1,8}) : ([\s\S]*)$/); return '<li style="margin:2px 0;padding-left:1em;text-indent:-1em">· '+(m?'<b>'+esc(m[1])+'</b> : '+esc(m[2]):esc(t))+'</li>'; }).join('')+'</ul>'; }
+  
+  var QY_PROV={provRetire:{book:['별지32호 퇴직급여추계액이 있고 장부 퇴직급여충당부채와 다를 때','장부 퇴직급여충당부채는 부채에서 빼고 추계액을 부채에 더함 — 지금 계산 그대로'],sev:['장부 퇴직급여충당부채가 평가기준일 퇴직급여추계액과 같다고 볼 때','추계액 = 장부 퇴직급여충당부채 금액으로 부채에 더함'],amt:['평가기준일 기준으로 다시 계산한 퇴직급여추계액(퇴직금 추계액 명세)이 있을 때','넣은 금액을 추계액으로 부채에 더함']},
+    provOther:{book:['하자보수, 보증 등 충당부채가 앞으로 생길 비용을 어림한 금액일 때','제충당금으로 보아 부채에서 뺌 — 지금 계산 그대로'],all:['평가기준일 현재 그 비용이 전부 확정됐을 때(상증칙 §17의2 4호 가목)','금액 전부를 부채로 남김 → 순자산가액 줄어듦'],amt:['그중 일부만 평가기준일 현재 비용으로 확정됐을 때','넣은 확정 몫만 부채로 남기고 나머지는 부채에서 뺌']},
+    provBad:{no:['받지 못할 채권이 없을 때(거래처가 갚고 있거나 갚을 수 있음)','대손충당금을 되돌려 채권 원본가액으로 평가 — 지금 계산 그대로'],yes:['거래처 폐업, 파산 등으로 평가기준일 현재 받을 수 없는 채권이 있을 때','넣은 회수 불가능 금액을 채권(자산)에서 뺌']}};
+  function qyBox(cq,cc){ var L0=cq.opts||[], yb=/^yubo/.test(cq.kind), d0=L0.filter(function(o){ return o.c==='book'||o.c==='no'||/\(기본\)/.test(o.label||''); })[0], so=L0.filter(function(o){ return o.c===cc; })[0];
+    var gl=function(A,k){ return String((A||[]).filter(function(t){ return String(t).indexOf(k+' : ')===0; })[0]||'').replace(/^[^:]+ : /,''); };
+    var law=yb?gl((d0||L0[0]||{}).desc,'근거'):String(cq.kind==='provBad'?BAD_LAW:PROV_LAW).replace(/^근거 : /,''), one=function(o){ return yb?[gl(o.desc,'이런 경우'),gl(o.desc,'계산'),gl(o.desc,'근거')||law]:(((QY_PROV[cq.kind]||{})[o.c])||['','']).concat([law]); }, L, nm;
+    if(so){ L=one(so); nm='고른 답 : '+String(so.label).replace(/\s*\(기본\)\s*$/,''); }
+    else if(cc==='unk'||!d0){ L=yb?[gl(cq.moDesc,'이런 경우'),gl(cq.moDesc,'계산')+' · 결과에 [확인 필요]로 남음',law]:['서류를 아직 못 봤거나 사실을 잘 모를 때','기본값과 같은 처리 · 결과에 [확인 필요]로 남음',law]; nm=cc==='unk'?'고른 답 : 모름':'기본값 : 모름과 같은 처리'; }
+    else { L=one(d0); nm='기본값 : '+String(d0.label).replace(/\s*\(기본\)\s*$/,''); }
+    return '<div class="qyd" style="margin:10px 0 6px;padding:10px 12px;max-width:560px;box-sizing:border-box;border:1px solid #e3d8bf;background:#fbf8f1;border-radius:10px;font-size:16px;line-height:1.55;color:#3d2a20;word-break:keep-all;overflow-wrap:anywhere"><div style="font-weight:800;margin-bottom:4px">'+esc(nm)+'</div>'
+      +['이런 경우','계산','근거'].map(function(k,i){ return '<div style="display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px;padding:4px 0;border-top:1px dashed #e3d8bf"><b>'+k+'</b><span>'+esc(L[i]||'자료에 없음')+'</span></div>'; }).join('')+'</div>'; }
+  function provOneTxt(key,c,vals){ var E=provEff(key,c,vals); if(!E) return ''; var v=E.x.fv-E.b.fv; return Math.round(v)===0?'1주 변동 없음':'1주 '+(v>0?'+':'△')+won(Math.abs(v))+'원'; }
   function provEffTxt(key,c,vals){ var E=provEff(key,c,vals); if(!E) return ''; var d=function(v){ return v===0?'변동 없음':(v>0?'+':'△')+won(Math.abs(v))+'원'; };
     return '→ 순자산가액 '+won(E.x.na)+'원('+d(E.x.na-E.b.na)+'), 1주 '+won(E.x.fv)+'원('+d(E.x.fv-E.b.fv)+')'; }
   function ckSync(){ var k0=coKey(); if(st.ckFor&&k0&&st.ckFor!==k0){ st.ck={}; } st.ckFor=k0||st.ckFor; var o={}; Object.keys(st.ck).forEach(function(k){ var a=st.ck[k]; if(a&&a.c&&a.c!=='unk') o[k]={c:a.c, vals:a.vals||{}}; });
@@ -45003,19 +45048,19 @@ var QFLOW=(function(){
           h.push('<button type="button" class="qlink" data-qinvunk="1">모름 — 장부가 0으로 진행(가정 표시)</button>');
           h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qinvok="1">다음</button></div>'); }
         else { var cq=sx.ck, ca=st.ck[cq.key]||{};
-          h.push('<div style="margin:8px 0;font-size:17px;font-weight:800">'+esc(cq.line)+'</div>'+(cq.why?'<div class="qn">'+esc(cq.why).replace(/\n/g,'<br>')+'</div>':'')+(cq.input?'<div class="qn">· '+esc(cq.input)+'</div>':'')+(cq.prov&&!/^yubo/.test(cq.kind)?'<div class="qn">· '+esc(cq.kind==='provBad'?BAD_LAW:PROV_LAW)+'</div><div class="qn">· 안 고르거나 「모름」 = '+(cq.kind==='provBad'?'없음':'「2026 비상장주식평가실무」대로')+'(지금 계산 그대로)</div>':cq.kind==='yuboFloor'?'':/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = 지금 기본값(지금 계산 그대로)</div>':''));
+          h.push('<div style="margin:8px 0;font-size:17px;font-weight:800">'+esc(cq.line)+'</div>'+(cq.why&&!(cq.prov&&cq.kind!=='yuboFloor')?'<div class="qn">'+esc(cq.why).replace(/\n/g,'<br>')+'</div>':'')+(cq.input?'<div class="qn">· '+esc(cq.input)+'</div>':'')+(cq.prov&&!/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = '+(cq.kind==='provBad'?'없음':'「2026 비상장주식평가실무」대로')+'(지금 계산 그대로)</div>':cq.kind==='yuboFloor'?'':/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = 지금 기본값(지금 계산 그대로)</div>':''));
           if(cq.kind==='yuboFloor'){ h.push('<button class="qb" style="margin-top:8px" data-qygo="1">평가액 넣는 칸으로 (부동산 시가·투자주식)</button>'); h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qcknext="1">다음</button></div>'); }
           else {
           var effL=function(o,oi){ if(!cq.prov) return ''; var vv={}; (o.f||[]).forEach(function(f){ var dv=(ca.c===o.c&&ca.vals&&ca.vals[f.k]!=null)?ca.vals[f.k]:(f.def!=null?f.def:''); vv[f.k]=dv; }); var need=(o.f||[]).some(function(f){ return !f.opt&&(vv[f.k]===''||vv[f.k]==null); });
-            return '<div class="qn qeff" data-qeff="'+oi+'" style="margin:3px 0 0 2px;color:#513528">'+(need?'→ 금액을 넣으면 순자산가액·1주가 여기 나옴':esc(provEffTxt(cq.key,o.c,vv)))+'</div>'; };
+            return '<div class="qn qeff" data-qeff="'+oi+'" style="margin:3px 0 0 2px;color:#513528;font-size:16px">'+(need?'금액을 넣으면 1주 변화가 나와요':esc(provOneTxt(cq.key,o.c,vv)))+'</div>'; };
           (cq.opts||[]).forEach(function(o,oi){ if(o.f&&o.f.length){ h.push('<div style="margin-top:8px;max-width:560px;border:1px solid #e3d8bf;border-radius:12px;padding:8px 10px"><b>'+esc(o.label)+'</b>');
               o.f.forEach(function(f){ var dv=(ca.c===o.c&&ca.vals&&ca.vals[f.k]!=null)?ca.vals[f.k]:(f.def!=null?f.def:'');
                 if(f.t==='s') h.push('<div class="qn" style="margin-top:6px">'+esc(f.label)+'</div><select data-qckf="'+oi+'|'+esc(f.k)+'">'+(f.opts||[]).map(function(x){ return '<option value="'+esc(x[0])+'"'+(String(dv)===String(x[0])?' selected':'')+'>'+esc(x[1])+'</option>'; }).join('')+'</select>');
                 else if(f.t==='d') h.push('<div class="qn" style="margin-top:6px">'+esc(f.label)+'</div><input type="date" style="font-size:16px;margin:4px 0" data-qckf="'+oi+'|'+esc(f.k)+'" value="'+esc(dv)+'">');   
                 else h.push('<div class="qn" style="margin-top:6px">'+esc(f.label)+'</div><label class="qu" style="margin:4px 0"><input class="qnum" data-qckf="'+oi+'|'+esc(f.k)+'" type="text" inputmode="numeric" value="'+esc(dv===''?'':fmtN(dv))+'"><i>원</i></label>'); });
               h.push(effL(o,oi)+'<button class="qb qgo" data-qcko="'+oi+'">'+esc(o.label)+'로 답</button></div>'); }
-            else h.push('<button class="qb'+(ca.c===o.c?' qgo':'')+'" style="margin-top:8px" data-qcko="'+oi+'">'+esc(o.label)+'</button>'+effL(o,oi)+(/^yubo/.test(cq.kind)?qyDesc(o.desc,provEffTxt(cq.key,o.c,{})):'')); });
-          h.push('<button type="button" class="qlink" data-qckunk="1">모름 — 기본값으로 진행(가정 표시)</button>'+(/^yubo/.test(cq.kind)?qyDesc(cq.moDesc,provEffTxt(cq.key,'unk',{})):''));
+            else h.push('<button class="qb'+(ca.c===o.c?' qgo':'')+'" style="margin-top:8px" data-qcko="'+oi+'">'+esc(o.label)+'</button>'+effL(o,oi)); });
+          h.push('<button type="button" class="qlink" data-qckunk="1">모름 — 기본값으로 진행(가정 표시)</button>'+(cq.prov?qyBox(cq,ca.c||''):''));
           h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb" data-qcknext="1">'+(ca.c?'다음':'건너뛰기(모름)')+'</button></div>'); } }
         evWrap(h,h0,sx);
       }
