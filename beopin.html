@@ -527,6 +527,7 @@ var ACQ = (function () {
     lawAsOf: '2026-01-01',           
     birthCut: 5000000, birthEnd: '2028-12-31', birthFrom: '2024-01-01',
     nongArea: 85,                    
+    nongAreaRural: 100,              
     
     lowStdMax: 100000000,            
     undueAmt: 300000000, undueRate: 5,   
@@ -763,7 +764,8 @@ var ACQ = (function () {
     if (mode !== 'std') eRate = (R.heavyStd - R.base) / 5;                 
     else { eRate = hb ? S / 10 : Math.max(S - R.base, 0) / 5; if (metro === 'est' || metro === 'both') eRate *= R.metroMul; }
     var nongEx = '';
-    if (house && I.area <= R.nongArea) nongEx = '전용 ' + I.area + '㎡ — 국민주택규모(85㎡) 이하 주택 비과세(농특세법 §4 11호, 영 §4⑤)';
+    var nA = I.rural ? R.nongAreaRural : R.nongArea;   
+    if (house && I.area <= nA) nongEx = '전용 ' + I.area + '㎡ — 국민주택규모(' + nA + '㎡' + (I.rural ? ' · 수도권 밖 도시지역 아닌 읍·면, 주택법 §2 6호' : '') + ') 이하 주택 비과세(농특세법 §4 11호, 영 §4⑤)';
     else if (sp15 && I.divSplit) nongEx = '§15①6호 재산분할 — 농특세 = 표준세율 2%로 계산한 취득세(2% − 중과기준세율 2% = 0)의 10%(농특세법 §5①6호 문언) → 0';
     else if (sp15) nongEx = '§15①2호 특례 취득 비과세(농특세법 §4 10의4호)';
     var nRate = nongEx ? 0 : acqRate(R.nongStd, R.nongStd) / 10;
@@ -811,6 +813,9 @@ var ACQ = (function () {
     }
     var acq = acq0 - (red ? red.amt : 0);
     var nongT = nong + (red ? red.nong : 0);
+    
+    var exempt17 = base > 0 && base <= 500000;
+    if (exempt17) { acq = 0; edu = 0; nongT = 0; }
     var total = acq + edu + nongT;
 
     
@@ -828,9 +833,10 @@ var ACQ = (function () {
     
     out.acq10 = floor10(acq); out.edu10 = floor10(edu); out.nong10 = floor10(nongT); out.total10 = out.acq10 + out.edu10 + out.nong10;
     
+    if (exempt17) out.exempt17 = true; if (exempt17) bx.defaults.push('취득가액 50만원 이하 → 취득세 면세점(지방세법 §17①) · 1년 안에 붙은 토지, 건축물을 또 취득하면 합쳐서 판정(§17②)');
     out.baseSrc = baseSrc; out.lowStd = lowStd; out.cntX = cntX; out.famGift = !!I.famGift;
     out.dual = bx.dual; out.defaults = bx.defaults;
-    if (sp15 && I.divSplit && !(house && I.area <= R.nongArea)) {   
+    if (sp15 && I.divSplit && !(house && I.area <= (I.rural ? R.nongAreaRural : R.nongArea))) {   
       var nAlt = mulDiv(base, R.nongStd / 10, 100 * P);   
       out.nongAlt = nAlt; out.dual.push('재산분할 농어촌특별세 : 0원(농특세법 §5①6호 문언 · 표준세율 2%로 계산한 취득세가 §15① 특례 뒤 0) = 합계 ' + won0(total) + ' / 과세로 볼 때(§4 10의4호 비과세는 지방세법 §15①1~3호만 · 6호 재산분할은 빠짐) ' + won0(nAlt) + ' = 합계 ' + won0(total + nAlt) + ' · 예규, 심판례, 판례 못 찾음');
     }
@@ -928,6 +934,7 @@ var ACQ = (function () {
     add('rate', '적용 세율(취득세)', pct(o.rate), '', '합계 ' + pct(o.sumRate) + ' = 취득세 ' + pct(o.rate) + ' + 지방교육세 ' + pct(o.eRate) + ' + 농특세 ' + pct(o.nRate));
     add('acq0', '산출세액', o.acq0, '과세표준 × 세율');
     if (o.red) add('red', '감면', o.red.ok ? -o.red.amt : '요건 미달', I.relief === 'first' ? '지특법 §36의3' : '지특법 §36의5');
+    if (o.exempt17) add('ex17', '면세점', '취득가액 50만원 이하 → 부과 안 함', '§17①', '1년 안 인접 토지·건축물 취득은 합쳐 판정(§17②)');
     add('acq', '취득세', o.acq);
     add('edu', '지방교육세', o.edu, '§151①1호');
     add('nong', '농어촌특별세', o.nongT, '농특세법 §5①', o.nongEx ? '비과세' : '');
@@ -1136,12 +1143,25 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     
     var merge = o.way === 'merge', oldCorp = merge && o.recv === 'old', age = oldCorp ? (o.corpAge || 'lt5') : '';
     var notMerge = oldCorp && age === 'lt1' && !!o.major;
-    var heavy = metro && !(oldCorp && age === 'ge5');
-    var other = merge ? Math.max(0, +o.other || 0) : 0;
+    
+    var old5 = oldCorp && age === 'ge5', hqKnown = !compat && o.hqMetro != null, hqMetro = hqKnown ? !!o.hqMetro : metro;
+    var heavyReg = hqMetro && !old5;
+    var branchQ = hqKnown && metro && !hqMetro && !old5;                           
+    var heavyAcq = metro && !old5 && (hqMetro || (branchQ && o.obj === 'biz'));    
+    
+    var exInd = !compat && (o.exInd === 'mfg' || o.exInd === 'ex') ? o.exInd : '';
+    if (exInd) { heavyReg = false; heavyAcq = false; branchQ = false; }
+    var heavy = heavyReg;
+    var bizAll = !compat && o.obj === 'biz';                                       
+    var other = merge || bizAll ? Math.max(0, +o.other || 0) : 0;
+    var dep = compat ? 0 : Math.max(0, +o.dep || 0);                               
+    var nbl = !compat && !!o.nbl;                                                  
 
     
     var netAsset = Math.max(0, price + other - debt), capital = netAsset;   
     if (oldCorp && o.incAmt != null && o.incAmt !== '') capital = Math.max(0, +o.incAmt || 0);   
+    var capIn = !compat && !merge && o.capital != null && o.capital !== '';
+    if (capIn) capital = Math.max(0, +o.capital || 0);   
     var stockVal = oldCorp ? (o.stockVal == null || o.stockVal === '' ? null : +o.stockVal) : netAsset;
     var reqs = merge ? [
       { k: 'consum', ok: !o.consum, t: '소비성 서비스업(호텔, 여관, 유흥주점 등)이 아님', law: '조특법 §31① · 조특령 §28①, §29③' },
@@ -1151,14 +1171,15 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     ].concat(oldCorp ? [{ k: 'age', ok: !notMerge, t: '세운 지 1년 안 된 법인이 과점주주 개인의 사업을 넘겨받는 것이 아님', law: '조특령 §28① 후단' }] : []) : [
       { k: 'consum', ok: !o.consum, t: '소비성 서비스업(호텔, 여관, 유흥주점 등)이 아님', law: '조특법 §32① · 조특령 §29③' },
       { k: 'way', ok: o.way !== 'transfer' || o.allIn !== false, t: o.way === 'transfer' ? '사업양수도 = 법인 세운 날부터 3개월 안에 사업의 모든 권리와 의무를 넘김' : '사업용 고정자산을 현물출자', law: '조특법 §32① · 조특령 §29②' },
-      { k: 'cap', ok: capital >= netAsset, t: '새 법인 자본금이 순자산가액(부동산 − 부채) 이상', law: '조특법 §32② · 조특령 §29⑤' }
+      { k: 'cap', ok: capital >= netAsset, t: '새 법인 자본금이 순자산가액(' + (other ? '부동산 + 그 밖 자산' : '부동산') + ' − 부채) 이상' + (capIn ? '' : '(같게 세운다고 봄)'), law: '조특법 §32② · 조특령 §29⑤' }
     ];
     var deferOk = reqs.every(function (r) { return r.ok; });
     if (compat) deferOk = merge ? reqs.every(function (r) { return r.k !== 'stock' && r.k !== 'age' || r.ok; }) : true;   
     if (merge && stockVal == null) checks.push('받는 주식의 시가가 순자산가액(' + Math.round(netAsset).toLocaleString('ko-KR') + '원) 이상인지 — 발행가액이 아닌 시가로 봄(조특령 §28①2호 · 대법원 2025.07.18. 2022두53204), 이미 있는 법인 주식은 따로 평가');
 
     
-    var T = CGT.R.basic.map(function (r) { return r.slice(); }), bd = CGT.R.basicDed;
+    var T = CGT.R.basic.map(function (r) { return nbl ? [r[0], r[1] + 0.1, r[2]] : r.slice(); }), bd = CGT.R.basicDed;   
+    var acq0 = acq; acq = Math.max(0, acq - dep);                                   
     var own = (o.owners || []).filter(function (x) { return +x > 0; });
     var cgRows;
     if (own.length >= 2) {
@@ -1174,18 +1195,33 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     var deferred = deferOk ? cg.total : 0, immediateCG = deferOk ? 0 : cg.total;
 
     
-    var rH = ACQ.sumRate({ owner: 'corp', metro: 'est' }), rS = ACQ.sumRate({ owner: 'corp' }), r = heavy ? rH : rS;
-    var relief = o.obj === 'biz' && ((compat && !merge) || deferOk);   
+    var rH = ACQ.sumRate({ owner: 'corp', metro: 'est' }), rS = ACQ.sumRate({ owner: 'corp' }), r = heavyAcq ? rH : rS;
+    var relief = o.obj === 'biz' && !o.after27 && ((compat && !merge) || deferOk);      
     var acqMain = price * r.main, acqEdu = price * r.edu, acqNong = price * r.nong;
     var cutMain = relief ? price * r.main * R.reliefPct : 0;
     var cutEdu = relief ? acqEdu * R.reliefPct : 0;                     
     var nongRelief = cutMain * R.reliefNong;                              
     var acqTax = compat ? price * r.sum - cutMain - cutEdu + nongRelief : acqMain + acqEdu + acqNong - cutMain - cutEdu + nongRelief;
+    var dual = [];
+    if (branchQ && o.obj !== 'biz') {   
+      var altTax = price * (rH.main + rH.edu + rH.nong) - (relief ? price * rH.main * R.reliefPct + price * rH.edu * R.reliefPct - price * rH.main * R.reliefPct * R.reliefNong : 0);
+      dual.push({ k: 'branch', now: acqTax, alt: altTax, t: '본점이 대도시 밖이고 임대 부동산만 대도시 — 인적·물적 설비 없는 임대 부동산 = 지점 아님(지방세법 시행규칙 §6)으로 표준세율 ' + Math.round(acqTax).toLocaleString('ko-KR') + '원 / 그 부동산에 관리 직원 등을 두어 지점(사업장)으로 보면 중과(§13②1호 · 령 §27③) ' + Math.round(altTax).toLocaleString('ko-KR') + '원' });
+    }
+
+    
+    var maj = null;
+    if (!compat && oldCorp && !notMerge && o.majAfter != null && o.majAfter !== '') {
+      var mA = Math.min(100, Math.max(0, +o.majAfter || 0)), mB = o.majBefore == null || o.majBefore === '' ? 0 : Math.min(100, Math.max(0, +o.majBefore || 0));
+      var mPct = mA > 50 ? (mB > 50 ? Math.max(0, mA - mB) : mA) : 0, re = Math.max(0, +o.corpRE || 0), mBase = re * mPct / 100;
+      var mTax = mBase * ACQ.R.base / ACQ.P / 100, mNong = mTax * 0.1;
+      maj = { before: mB, after: mA, pct: mPct, re: re, reKnown: o.corpRE != null && o.corpRE !== '', base: mBase, tax: mTax, nong: mNong, total: mTax + mNong, first: mA > 50 && !(mB > 50) };
+    }
+    var majTot = maj ? maj.total : 0;
 
     
     var regMain = capital * R.regRate;
     regMain = Math.max(regMain, R.regMin);                               
-    if (heavy) regMain *= R.regHeavy;   
+    if (heavyReg) regMain *= R.regHeavy;   
     var regEdu = regMain * R.regEdu;
     var regTax = compat ? regMain * (1 + R.regEdu) : regMain + regEdu;   
 
@@ -1214,16 +1250,18 @@ if (typeof module !== 'undefined') module.exports = ACQ;
 
     
     var inv = null;
-    if (merge) {
+    if (merge || bizAll) {   
       var ig = Math.max(0, +o.invGain || 0), ob = Math.max(0, +o.otherInc || 0), t1 = CGT.tax(ob + ig), t0 = CGT.tax(ob), it = ig > 0 ? t1.tax - t0.tax : 0;
       inv = { gain: ig, base0: ob, base1: ob + ig, tax1: t1.tax, tax0: t0.tax, tax: it, local: it * R.localCg, total: it * (1 + R.localCg), rate: ig > 0 ? t1.rate : 0 };
     }
     var invTot = inv ? inv.total : 0;
     var fees = adv + appr;
-    var nowTotal = compat ? acqTax + regTax + fees + immediateCG + invTot : acqTax + regTax + bondCost + stamp + fees + immediateCG + invTot;
+    var nowTotal = compat ? acqTax + regTax + fees + immediateCG + invTot : acqTax + regTax + bondCost + stamp + fees + immediateCG + invTot + majTot;
     return {
       compat: compat, price: price, debt: debt, netAsset: netAsset, capital: capital, metro: metro, big: big,
       merge: merge, oldCorp: oldCorp, corpAge: age, notMerge: notMerge, heavy: heavy, other: other, stockVal: stockVal, inv: inv,
+      heavyAcq: heavyAcq, heavyReg: heavyReg, exInd: exInd, hqMetro: hqMetro, hqKnown: hqKnown, branchQ: branchQ, dual: dual, maj: maj,   
+      acqIn: acq0, dep: dep, acqNet: acq, nbl: nbl, capIn: capIn, bizAll: bizAll,
       reqs: reqs, deferOk: deferOk, cg: cg, deferred: deferred, immediateCG: immediateCG,
       acq: { rate: r, relief: relief, main: acqMain, edu: acqEdu, nong: acqNong, cutMain: cutMain, cutEdu: cutEdu, nongRelief: nongRelief, tax: acqTax },
       reg: { main: regMain, edu: regEdu, tax: regTax },
@@ -1494,8 +1532,225 @@ if (typeof module !== 'undefined') module.exports = ACQ;
   window.FLOWKIT = { css: css, mount: mount, draw: draw, bare: bare, lawList: lawList, deps: deps, order: order, restage: restage, skip: skip, note: note, unauto: unauto, won: won, esc: esc, ig: ig };
 })();
 
+
+(function () {
+  if (typeof window === 'undefined' || window.TXFOLD) return;
+  var BP = 700, PW = 260, HW = 32;
+  var CSS =
+    '#txFold{display:none}' +
+    'body.tf-on #txFold{display:flex;position:fixed;z-index:62;right:0;top:12px;width:' + HW + 'px;min-height:150px;align-items:center;justify-content:center;' +
+      'padding:10px 0;margin:0;border:1px solid var(--rule,#d9dce3);border-right:0;border-radius:10px 0 0 10px;background:var(--card,#fff);color:var(--ink,#111);' +
+      'font:inherit;font-size:12pt;font-weight:700;letter-spacing:0;cursor:pointer;box-shadow:-2px 2px 8px rgba(0,0,0,.06);transition:right .25s ease}' +
+    'body.tf-on #txFold span{writing-mode:vertical-rl;text-orientation:upright;white-space:nowrap;line-height:1}' +
+    'body.tf-on #txFold i{font-style:normal;writing-mode:horizontal-tb;display:block;margin-top:6px;color:var(--ver,#1e3a8a)}' +
+    'body.tf-on #txFold{flex-direction:column}' +
+    
+    '@media(min-width:' + BP + 'px){' +
+      'body.tf-on{padding-right:' + (HW + 8) + 'px!important;transition:padding-right .25s ease}' +
+      'body.tf-on.tf-open{padding-right:' + (HW + PW + 20) + 'px!important}' +
+      'body.tf-on #txMap{position:fixed!important;top:12px!important;right:' + (HW + 6) + 'px!important;width:' + PW + 'px!important;max-height:calc(100vh - 24px)!important;overflow:auto!important;' +
+        'background:var(--card,#fff)!important;border:1px solid var(--rule,#d9dce3)!important;border-radius:12px!important;padding:12px 10px!important;' +
+        'transition:transform .25s ease,opacity .2s ease,visibility .25s;transform:translateX(' + (PW + HW + 40) + 'px);opacity:0;visibility:hidden}' +
+      'body.tf-on.tf-open #txMap{transform:none;opacity:1;visibility:visible}' +
+      'body.tf-on #txMap .tx-bar{display:none!important}body.tf-on #txMap .tx-bd{display:block!important;max-height:none!important;padding:0!important;background:none!important}' +
+    '}' +
+    
+    '@media(max-width:' + (BP - 0.02) + 'px){' +
+      'body.tf-on{padding-right:12px!important}' +   
+      'body.tf-on #txFold{top:auto;bottom:96px;width:28px}' +
+      'body.tf-on #txMap{position:fixed!important;top:0!important;bottom:0!important;right:0!important;left:auto!important;width:min(' + (PW + 40) + 'px,84vw)!important;max-height:none!important;overflow:auto!important;z-index:61!important;' +
+        'background:var(--card,#fff)!important;border:0!important;border-left:1px solid var(--rule,#d9dce3)!important;box-shadow:-6px 0 18px rgba(0,0,0,.14);padding:14px 12px!important;' +
+        'transition:transform .25s ease,visibility .25s;transform:translateX(105%);visibility:hidden}' +
+      'body.tf-on.tf-open #txMap{transform:none;visibility:visible}' +
+      'body.tf-on.tf-open #txFold{right:min(' + (PW + 40) + 'px,84vw)}' +
+      'body.tf-on #txMap .tx-bar{display:none!important}body.tf-on #txMap .tx-bd{display:block!important;max-height:none!important;padding:0!important;background:none!important}' +
+    '}' +
+    '@media print{#txFold,#txMap{display:none!important}body.tf-on,body.tf-on.tf-open{padding-right:0!important}}';
+  function key() { return 'txFold:' + (String(location.pathname).split('/').pop() || 'index'); }
+  function get() { try { return localStorage.getItem(key()) === '1'; } catch (e) { return false; } }
+  function put(v) { try { localStorage.setItem(key(), v ? '1' : '0'); } catch (e) {} }
+  function kick() { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
+  function set(open, quiet) {
+    var b = document.body; if (!b) return;
+    b.classList.toggle('tf-open', !!open);
+    var h = document.getElementById('txFold');
+    if (h) { h.setAttribute('aria-expanded', open ? 'true' : 'false'); h.title = open ? '계산 순서 접기' : '계산 순서 펼치기'; h.querySelector('i').textContent = open ? '▶' : '◀'; }
+    if (!quiet) { put(open); setTimeout(kick, 280); }
+  }
+  function ready() {
+    var m = document.getElementById('txMap'); if (!m || !document.body) return false;
+    if (!document.getElementById('txFoldCss')) { var s = document.createElement('style'); s.id = 'txFoldCss'; s.textContent = CSS; document.head.appendChild(s); }
+    if (!document.getElementById('txFold')) {
+      var h = document.createElement('button'); h.type = 'button'; h.id = 'txFold'; h.setAttribute('aria-controls', 'txMap');
+      h.innerHTML = '<span>계산 순서</span><i>◀</i>';
+      h.onclick = function () { set(!document.body.classList.contains('tf-open')); };
+      document.body.appendChild(h);
+      
+      document.addEventListener('click', function (e) {
+        if (!document.body.classList.contains('tf-open') || window.innerWidth >= BP) return;
+        var t = e.target; if (t.closest && (t.closest('#txMap') || t.closest('#txFold'))) return;
+        set(false);
+      }, true);
+    }
+    document.body.classList.add('tf-on');
+    set(get(), true);
+    return true;
+  }
+  function start() {
+    if (ready()) return;
+    
+    try {
+      var mo = new MutationObserver(function () { if (ready()) mo.disconnect(); });
+      mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  window.TXFOLD = { start: start, set: set, ready: ready, BP: BP };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+
+
 </script>
 <script>
+
+
+(function (root) {
+  if (root.SUM1) return;
+  var FN = 'Freesentation', C = { ink: 'FF191F28', ink2: 'FF4E5968', ink3: 'FF7A848F', ver: 'FFE4572E', fd: 'FF241B14', fb: 'FF513528', fg: 'FFB09250', fc: 'FFF7F1E6', fl: 'FFD9C9A3', white: 'FFFFFFFF' };
+  var FOOT = '본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수';
+  var NAME = '한 장 요약', NFW = '#,##0"원";[Red]-#,##0"원"';
+  var fill = function (c) { return { type: 'pattern', pattern: 'solid', fgColor: { argb: c } }; }, thin = { style: 'thin', color: { argb: C.fl } };
+  var font = function (x) { return Object.assign({ name: FN, size: 12, color: { argb: C.ink } }, x || {}); };
+  var strip = function (x) { return String(x == null ? '' : x).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim(); };
+  var cm = function (v) { return Math.floor(Math.abs(+v || 0) + 1e-6).toLocaleString('en-US'); };
+  function eokMan(v) { v = Math.floor(Math.abs(+v || 0) + 1e-6); if (v >= 1e8) { var e = Math.floor(v / 1e8), m = Math.floor((v % 1e8) / 1e4); return e + '억' + (m > 0 ? ' ' + m.toLocaleString('en-US') + '만원' : '원'); } return v >= 1e4 ? Math.floor(v / 1e4).toLocaleString('en-US') + '만원' : v.toLocaleString('en-US') + '원'; }
+  function eokManF(A) { var E8 = '100000000'; return 'IF(' + A + '>=' + E8 + ',INT(' + A + '/' + E8 + ')&"억"&IF(INT(MOD(' + A + ',' + E8 + ')/10000)>0," "&TEXT(INT(MOD(' + A + ',' + E8 + ')/10000),"#,##0")&"만원","원"),IF(' + A + '>=10000,TEXT(INT(' + A + '/10000),"#,##0")&"만원",TEXT(' + A + ',"#,##0")&"원"))'; }
+  var TX = function (f) { return 'TEXT(INT(ABS(' + f + ')+0.000001),"#,##0")'; };   
+  var q = function (s) { return '"' + String(s).replace(/"/g, '""') + '"'; };
+  function stamp() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+  function dw(s) { s = String(s == null ? '' : s); var w = 0; for (var i = 0; i < s.length; i++) w += s.charCodeAt(i) > 0x2E7F ? 2 : 1; return w; }
+  
+  var MID = /과세표준|산출세액|공제(?!.*세액$)|^ *연( |$)|^ *연 보험료|판정$|기한|^\s*⚠|차이\(/;   
+  var CMP = /^비교|\(엔진 값\)|시가대로 사고팔 때|일반 증여할 때|— 현행 법|세제개편안/;   
+  var OFF = /지금 안 냄|돌려받음|가산세 포함|회사 부담|탈락 시/;   
+  function clean(l) { return strip(l).replace(/^[①-⑳]\s*/, ''); }
+  function fromModel(M, ADDR, o) {
+    o = o || {};
+    var R = function (id) { var A = ADDR[id]; if (!A) throw new Error('한 장 요약 주소 없음 ' + id); return "'" + A.s + "'!" + A.a.replace(/\$/g, ''); };
+    var S = (M.sums || []).filter(function (x) { return !x.sec; }), H = S[0];
+    var sp = { title: (o.title || '계산').replace(/\s*\(수식\)\s*$/, '') + ' — 한 장 요약', eng: o.eng || '', cols: ['금액'], rows: [], cmp: [], off: [], flow: [], why: [], note: '', warn: [] };
+    if (!H) {   
+      var T0 = null; (M.blocks || []).some(function (B) { return B.rows.some(function (x) { if (!x.sec && x.fmt === 't' && ADDR[x.id] && /결론/.test(x.label) && strip(x.v)) { T0 = x; return true; } return false; }); });
+      if (!T0) (M.blocks || []).some(function (B) { return B.rows.some(function (x) { if (!x.sec && x.fmt === 't' && ADDR[x.id] && strip(x.v)) { T0 = x; return true; } return false; }); });
+      sp.win = T0 ? { text: 1, f: R(T0.id), v: strip(T0.v) } : { text: '결과 = 뒤 「계산」 시트' };
+      sp.why = (M.info && M.info.why || []).map(strip).filter(Boolean).slice(0, 3); sp.back = o.back || '뒤 시트 = 참고자료 : 계산 → 근거 확인';
+      return o.sum1 ? (o.sum1(M, R, sp) || sp) : sp; }
+    var num = function (x) { return typeof x.v === 'number' && x.fmt !== 't'; };
+    sp.win = num(H) ? { lab: clean(H.label), f: R(H.id), v: H.v, id: H.id } : { lab: clean(H.label), f: R(H.id), v: H.v, text: 1 };
+    var ind = S.slice(1).filter(function (x) { return /^\s{2}/.test(x.label) && num(x); });
+    S.slice(1).forEach(function (x) {
+      if (!num(x)) return;
+      var l = clean(x.label);
+      if (CMP.test(x.label)) { sp.cmp.push({ lab: l.replace(/^비교\s*:\s*/, '').replace(/\(엔진 값\)/, '').trim(), f: R(x.id), v: x.v }); return; }
+      if (OFF.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }
+      if (MID.test(x.label)) { if (/과세표준|산출세액|공제/.test(x.label) && !/판정|기한|⚠|차이\(/.test(x.label)) sp.flow.push({ lab: l, f: R(x.id), v: x.v, id: x.id }); return; }   
+      if (ind.length && !/^\s{2}/.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }   
+      sp.rows.push({ n: l, c: [{ f: R(x.id), v: x.v, id: x.id }] });
+    });
+    if (num(H)) {
+      var s = sp.rows.reduce(function (t, r) { return t + (+r.c[0].v || 0); }, 0);
+      if (!sp.rows.length || Math.abs(s - H.v) > 0.5) { if (sp.rows.length) sp.off = sp.rows.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v }; }).concat(sp.off); sp.rows = [{ n: clean(H.label), c: [{ f: R(H.id), v: H.v, id: H.id }] }]; }
+      sp.total = { n: o.totalLab || (/합계/.test(H.label) ? clean(H.label).replace(/\s*\([^)]*\)\s*$/, '') : '세금 합계'), c: [{ f: R(H.id), v: H.v, id: H.id }] };
+    }
+    sp.why = (M.info && M.info.why || []).map(strip).filter(Boolean).slice(0, 3);
+    var fl = (M.info && M.info.flags || []).length, df = (M.info && M.info.dflt || []).length;
+    sp.note = (M.info && M.info.notes && M.info.notes[0] ? strip(M.info.notes[0]) : '') || ((fl || df) ? '확인 필요 ' + fl + '건, 기본값으로 둔 것 ' + df + '건 = 「근거 확인」 시트' : '');
+    sp.back = o.back || '뒤 시트 = 참고자료 : 계산(수식) → 세율표 → 근거 확인';
+    if (o.noTotalOne && sp.rows.length === 1) sp.total = null;
+    return o.sum1 ? (o.sum1(M, R, sp) || sp) : sp;
+  }
+  
+  function add(wb, sp) {
+    var nc = Math.max(1, Math.min(3, (sp.cols || ['금액']).length)), NC = 1 + nc, L = 'ABCD'.charAt(nc), out = [], warn = (sp.warn || []).slice();
+    var ws = wb.addWorksheet(NAME, { views: [{ showGridLines: false }] });
+    ws.orderNo = -1;   
+    ws.columns = [{ width: nc === 1 ? 62 : 44 }].concat((sp.cols || ['금액']).slice(0, nc).map(function () { return { width: nc === 1 ? 34 : 26 }; }));
+    ws.headerFooter.oddFooter = '&L&12' + FOOT + '&R&12&P / &N';
+    ws.mergeCells('A1:' + L + '1'); var t = ws.getCell('A1'); t.value = sp.title; t.font = font({ size: 16, bold: true, color: { argb: C.fg } }); t.fill = fill(C.fd); t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 32;
+    ws.mergeCells('A2:' + L + '2'); var s = ws.getCell('A2'); s.value = '작성 ' + stamp() + (sp.eng ? '    ' + sp.eng : ''); s.font = font({ color: { argb: C.fb } }); s.fill = fill(C.fc); s.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
+    var r = 4, line = function (tx, o2) { o2 = o2 || {}; ws.mergeCells(r, 1, r, NC); var c = ws.getCell(r, 1); c.value = tx; c.font = font(Object.assign({ color: { argb: o2.col || C.ink } }, o2.f || {})); c.alignment = { wrapText: true, vertical: 'middle', indent: 1, horizontal: o2.h || 'left' }; if (o2.bg) c.fill = fill(o2.bg);
+      var len = dw(typeof tx === 'object' && tx.result != null ? tx.result : tx), per = nc === 1 ? 88 : 108; ws.getRow(r).height = o2.ht || Math.max(20, Math.ceil(len / per) * 17 + 4); return r++; };
+    
+    var W = sp.win || { text: '—' }, wv, wf;
+    if (W.pair) {   
+      var a = W.pair[0], b = W.pair[1], d = (+b.v || 0) - (+a.v || 0), D = '(' + b.f + ')-(' + a.f + ')';
+      
+      wv = d > 0 ? '→ ' + a.lab + ' ' + eokMan(d) + ' 적음 — ' + cm(d) + '원' : d < 0 ? '→ ' + b.lab + ' ' + eokMan(d) + ' 적음 — ' + cm(d) + '원' : a.lab + ', ' + b.lab + ' 같음';
+      wf = 'IF(' + D + '>0,' + q('→ ' + a.lab + ' ') + '&' + eokManF('ABS(' + D + ')') + '&" 적음 — "&' + TX(D) + '&"원",IF(' + D + '<0,' + q('→ ' + b.lab + ' ') + '&' + eokManF('ABS(' + D + ')') + '&" 적음 — "&' + TX(D) + '&"원",' + q(a.lab + ', ' + b.lab + ' 같음') + '))';
+    } else if (W.text && W.f) { wv = String(W.v == null ? '' : W.v); wf = W.lab ? q(W.lab + ' : ') + '&' + W.f : W.f; if (W.lab) wv = W.lab + ' : ' + wv; }
+    else if (W.text) { wv = String(W.text); wf = null; }
+    else { wv = W.lab + ' ' + (W.v < 0 ? '−' : '') + eokMan(W.v) + ' — ' + (W.v < 0 ? '−' : '') + cm(W.v) + '원'; wf = q(W.lab + ' ') + '&IF(' + W.f + '<0,"−","")&' + eokManF('ABS(INT(' + W.f + '+0.000001))') + '&" — "&IF(' + W.f + '<0,"−","")&' + TX(W.f) + '&"원"'; }
+    ws.mergeCells(4, 1, 4, NC); var wc = ws.getCell('A4'); wc.value = wf ? { formula: wf, result: wv } : wv; out.push({ a: 'A4', v: wv, k: 'win', wv: W.v, id: W.id });
+    wc.font = font({ bold: true, size: 18, color: { argb: C.ver } }); wc.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; wc.fill = fill(C.fc);
+    var bx = { style: 'medium', color: { argb: C.fg } }; wc.border = { top: bx, bottom: bx, left: bx, right: bx }; ws.getRow(4).height = Math.max(40, Math.ceil(dw(wv) / (nc === 1 ? 60 : 70)) * 26 + 14);
+    r = 6;
+    
+    var noTbl = !(sp.rows || []).length && !sp.total, hr = noTbl ? 0 : r++, hv = noTbl ? [] : [sp.head || '세목'].concat((sp.cols || ['금액']).slice(0, nc)), row0 = r;   
+    hv.forEach(function (v, i) { var c = ws.getRow(hr).getCell(i + 1); c.value = v; c.font = font({ bold: true, color: { argb: C.fg } }); c.fill = fill(C.fd); c.alignment = { vertical: 'middle', horizontal: i ? 'center' : 'left', indent: i ? 0 : 1, wrapText: true }; });
+    if (hr) ws.getRow(hr).height = 22;
+    var colS = [];
+    (sp.rows || []).forEach(function (x) {
+      var rw = ws.getRow(r); rw.getCell(1).value = x.n + (x.sub ? '\n' + x.sub : ''); rw.getCell(1).font = font({ color: { argb: C.fd } }); rw.getCell(1).alignment = { indent: 1, wrapText: true, vertical: 'middle' };
+      for (var j = 0; j < nc; j++) { var z = x.c[j], c = rw.getCell(2 + j), A = String.fromCharCode(66 + j) + r;
+        if (!z) { c.value = '—'; c.font = font({ color: { argb: C.ink3 } }); c.alignment = { horizontal: 'right', vertical: 'middle' }; out.push({ a: A, v: '—', k: 'row', n: x.n, j: j }); continue; }
+        c.value = { formula: z.f, result: z.v }; c.numFmt = z.fmt === 'r' ? '0.00%' : NFW; c.font = font(); c.alignment = { horizontal: 'right', vertical: 'middle' }; out.push({ a: A, v: z.v, k: 'row', n: x.n, j: j, id: z.id }); colS[j] = (colS[j] || 0) + (+z.v || 0); }
+      for (var k = 1; k <= NC; k++) rw.getCell(k).border = { bottom: thin };
+      rw.height = x.sub ? 36 : 22; r++;
+    });
+    if (sp.total) {
+      var rt = ws.getRow(r); rt.getCell(1).value = sp.total.n || '세금 합계'; rt.getCell(1).font = font({ bold: true, color: { argb: C.fd } }); rt.getCell(1).alignment = { indent: 1, vertical: 'middle' };
+      for (var j2 = 0; j2 < nc; j2++) { var tz = sp.total.c[j2], tc = rt.getCell(2 + j2), TA = String.fromCharCode(66 + j2) + r;
+        if (!tz) { tc.value = '—'; tc.alignment = { horizontal: 'right' }; out.push({ a: TA, v: '—', k: 't', j: j2 }); continue; }
+        var same = r > row0 && Math.abs((colS[j2] || 0) - (+tz.v || 0)) < 0.5, col = String.fromCharCode(66 + j2);
+        tc.value = { formula: same ? 'SUM(' + col + row0 + ':' + col + (r - 1) + ')' : tz.f, result: tz.v }; out.push({ a: TA, v: tz.v, k: 't', j: j2, id: tz.id });
+        if (!same) warn.push('합계 ' + (sp.cols[j2] || '') + ' = 세목 합 ' + cm(colS[j2]) + ' ≠ ' + cm(tz.v) + ' → 합계 칸 = 뒤 시트 합계');
+        tc.numFmt = NFW; tc.alignment = { horizontal: 'right', vertical: 'middle' }; tc.font = font({ bold: true, color: { argb: C.ver } }); }
+      for (var k2 = 1; k2 <= NC; k2++) { rt.getCell(k2).fill = fill(C.fc); rt.getCell(k2).border = { top: { style: 'medium', color: { argb: C.fb } }, bottom: { style: 'medium', color: { argb: C.fb } } }; }
+      rt.height = 26; r++;
+    }
+    
+    var base = sp.total && sp.total.c[0] ? sp.total.c[0] : (W.f && !W.text ? { f: W.f, v: W.v } : null);
+    (sp.cmp || []).forEach(function (x) {
+      if (x.vs) {   
+        var y = x.vs, d2 = (+y.v || 0) - (+x.v || 0), D2 = '(' + y.f + ')-(' + x.f + ')';
+        var t2 = '비교 : ' + x.lab + ' ' + cm(x.v) + '원, ' + y.lab + ' ' + cm(y.v) + '원 → ' + (d2 > 0 ? x.lab + ' ' + cm(d2) + '원 적음' : d2 < 0 ? y.lab + ' ' + cm(d2) + '원 적음' : '같음');
+        var f2 = q('비교 : ' + x.lab + ' ') + '&' + TX(x.f) + '&' + q('원, ' + y.lab + ' ') + '&' + TX(y.f) + '&"원 → "&IF(' + D2 + '>0,' + q(x.lab + ' ') + '&' + TX(D2) + '&"원 적음",IF(' + D2 + '<0,' + q(y.lab + ' ') + '&' + TX(D2) + '&"원 적음","같음"))';
+        var l2 = line({ formula: f2, result: t2 }, { col: C.ink2, f: { bold: true } }); out.push({ a: 'A' + l2, v: t2, k: 'cmp' }); return; }
+      var tx = '비교 : ' + x.lab + ' ' + cm(x.v) + '원', ft = q('비교 : ' + x.lab + ' ') + '&' + TX(x.f) + '&"원"';
+      if (base && !x.noDiff) { var dd = (+x.v || 0) - (+base.v || 0), DD = '(' + x.f + ')-(' + base.f + ')';
+        tx += dd > 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 적음' : dd < 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 많음' : ' → 같음';   
+        ft += '&IF(' + DD + '>0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 적음",IF(' + DD + '<0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 많음"," → 같음"))'; }
+      var lr = line({ formula: ft, result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'cmp' }); });
+    (sp.off || []).filter(Boolean).forEach(function (x) { var sf = x.sfx != null ? x.sfx : '(세금 합계 밖)', tx = '- ' + x.lab + ' : ' + (x.v < 0 ? '−' : '') + cm(x.v) + '원' + sf;
+      var lr = line({ formula: q('- ' + x.lab + ' : ') + '&IF(' + x.f + '<0,"−","")&' + TX(x.f) + '&' + q('원' + sf), result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'off' }); });
+    if ((sp.flow || []).length) {   
+      var ft0 = '계산 흐름 : ' + sp.flow.map(function (x) { return x.lab + ' ' + (x.v < 0 ? '−' : '') + cm(x.v) + '원'; }).join(' → ');
+      var ff0 = q('계산 흐름 : ') + '&' + sp.flow.map(function (x) { return q(x.lab + ' ') + '&IF(' + x.f + '<0,"−","")&' + TX(x.f) + '&"원"'; }).join('&" → "&');
+      var lf = line({ formula: ff0, result: ft0 }, { col: C.ink2 }); out.push({ a: 'A' + lf, v: ft0, k: 'flow' }); }
+    r++;
+    
+    if ((sp.why || []).length) { line('판단 근거', { f: { bold: true }, col: C.fg, bg: C.fb, ht: 22 }); sp.why.slice(0, 3).forEach(function (w) { line('- ' + w); }); }   
+    if (sp.note) line('[참고] ' + sp.note, { col: C.fb });
+    line((sp.back || '뒤 시트 = 참고자료') + (warn.length ? ' · ⚠ ' + warn.join(' / ') : ''), { col: C.ink3 });
+    r--;   
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, printArea: 'A1:' + L + r, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 } };
+    out.warn = warn;
+    return out;
+  }
+  
+  function pick(M, re) { return (M.sums || []).filter(function (x) { return !x.sec && re.test(strip(x.label)); })[0] || null; }
+  function cell(R, x) { return x ? { f: R(x.id), v: x.v, id: x.id } : null; }
+  root.SUM1 = { fromModel: fromModel, add: add, eokMan: eokMan, NAME: NAME, pick: pick, cell: cell, cm: cm, TX: TX, clean: clean };
+})(typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : this);
 
 (function (root) {
   
@@ -1657,13 +1912,13 @@ if (typeof module !== 'undefined') module.exports = ACQ;
   
   function build(M, o, X) {
     var EX = X || lib(); if (!EX) return Promise.reject(new Error('엑셀 라이브러리 없음'));
-    var st = stamp(), wb = new EX.Workbook(); wb.creator = ''; wb.created = new Date(); wb.calcProperties = { fullCalcOnLoad: true };
+    var st = stamp(), wb = o.wb || new EX.Workbook(); if (!o.wb) { wb.creator = ''; wb.created = new Date(); wb.calcProperties = { fullCalcOnLoad: true }; }   
     var FN = 'Freesentation', C = { ink: 'FF191F28', ink2: 'FF4E5968', ink3: 'FF7A848F', ver: 'FFE4572E', band: 'FFF1EDE6', in: 'FF0000FF', inbg: 'FFEAF0FD', eng: 'FFFFF1E6', jd: 'FFC2410C', rule: 'FFE5E1DA', white: 'FFFFFFFF', fd: 'FF241B14', fb: 'FF513528', fg: 'FFB09250', fc: 'FFF7F1E6', fl: 'FFD9C9A3' };   
     var fill = function (c) { return { type: 'pattern', pattern: 'solid', fgColor: { argb: c } }; }, thin = { style: 'thin', color: { argb: C.fl } };
     var NF = { w: '#,##0"원";[Red]-#,##0"원"', m: '#,##0.##"만원";[Red]-#,##0.##"만원"', r: '0.0##%', y: '0.##', p: '0.##"%"', n: '#,##0.##', g: '#,##0' };
     var font = function (x) { return Object.assign({ name: FN, size: 12, color: { argb: C.ink } }, x || {}); };
     var FOOT = '본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수';
-    var SN = { calc: '계산', tb: '세율표', g: '근거 확인' };
+    var SP = o.sp || '', SN = { calc: SP + '계산', tb: SP + '세율표', g: SP + '근거 확인' };   
     function sheet(nm, cols, title) {
       var ws = wb.addWorksheet(nm, { views: [{ showGridLines: false, state: 'frozen', ySplit: 3 }], pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.7, header: 0.3, footer: 0.3 } } });
       ws.headerFooter.oddFooter = '&L&12' + FOOT + '&R&12&P / &N';
@@ -1824,8 +2079,12 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     M.info.notes.forEach(function (t) { g('[참고]', strip(t)); });
     footRow(gs, gr + 1, 2);
 
+    if (o.keep) return Promise.resolve({ wb: wb, M: M, ADDR: ADDR, SN: SN });   
+    
+    var S1 = typeof SUM1 !== 'undefined' ? SUM1 : root.SUM1, first = null;
+    if (S1 && o.sum1 !== false) first = S1.add(wb, S1.fromModel(M, ADDR, { title: o.title, eng: o.eng, sum1: typeof o.sum1 === 'function' ? o.sum1 : null, back: o.sumBack }));
     var name = o.file + '_' + st.f + '.xlsx';
-    return wb.xlsx.writeBuffer().then(function (buf) { return { buf: buf, blob: typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null, name: name, M: M, ADDR: ADDR }; });
+    return wb.xlsx.writeBuffer().then(function (buf) { return { buf: buf, blob: typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null, name: name, M: M, ADDR: ADDR, first: first }; });
   }
   function saveBlob(blob, name) {
     if (root.__txXlCapture) return Promise.resolve(root.__txXlCapture(blob, name) || name);
@@ -1843,12 +2102,22 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       var t = e.target.closest && e.target.closest('[data-' + attr + ']'); if (!t) return;
       var m = t.parentNode.querySelector('.' + msg), where = t.getAttribute('data-' + attr);
       t.disabled = true; if (m) m.textContent = '엑셀 만드는 중';
-      Promise.resolve().then(function () { var P = mk(where, t); return build(P.M, P.o); }).then(function (x) { API.last = x; return saveBlob(x.blob, x.name); })
+      Promise.resolve().then(function () { var P = mk(where, t); return P.run ? P.run() : build(P.M, P.o); })   .then(function (x) { API.last = x; return saveBlob(x.blob, x.name); })
         .then(function (n) { if (m) m.textContent = '받음 : ' + n; }, function (er) { if (m) m.textContent = '엑셀 못 만듦 : ' + (er && er.message || er); })
         .then(function () { t.disabled = false; });
     });
   }
-  var API = { parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, saveBlob: saveBlob, wire: wire, strip: strip };
+  
+  function many(parts, first, file, X) {
+    var EX = X || lib(); if (!EX) return Promise.reject(new Error('엑셀 라이브러리 없음'));
+    var wb = new EX.Workbook(); wb.creator = ''; wb.created = new Date(); wb.calcProperties = { fullCalcOnLoad: true };
+    var H0 = null, ws0 = null, R = [], seq = Promise.resolve();
+    parts.forEach(function (p, i) { seq = seq.then(function () {
+      return build(p.M, Object.assign({}, p.o, { wb: wb, sp: p.sp, keep: true, pre: i === 0 ? function (w, H) { H0 = H; ws0 = H.sheet(first.name, first.cols, first.title); } : p.o.pre }), EX).then(function (x) { R.push(x); }); }); });
+    return seq.then(function () { first.out = first.fill(ws0, H0, R) || []; return wb.xlsx.writeBuffer(); }).then(function (buf) {
+      return { buf: buf, blob: typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null, name: file + '_' + stamp().f + '.xlsx', parts: R, first: first.out, M: R[0].M, ADDR: R[0].ADDR }; });
+  }
+  var API = { parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, many: many, saveBlob: saveBlob, wire: wire, strip: strip };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.TXXL = API;
 })(typeof window !== 'undefined' ? window : this);
@@ -1908,7 +2177,10 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     M.info.noF = '이 항목은 수식 엑셀이 아직 없음 → 화면 결과(엔진 계산값)를 그대로 옮긴 표 · 요약 줄만 그 칸을 가리키는 수식';
     return M;
   }
-  function opts(o) { o = o || {}; return { title: (o.title || '계산 결과') + ' — 결과표', eng: (o.eng || '시뮬레이터') + ' 화면 계산값', file: (o.file || '계산결과') + '_결과표', tbNote: '이 항목은 세율표 없음(화면 결과를 옮긴 표)' }; }
+  function opts(o) { o = o || {}; return { title: (o.title || '계산 결과') + ' — 결과표', eng: (o.eng || '시뮬레이터') + ' 화면 계산값', file: (o.file || '계산결과') + '_결과표', sum1: function (M, R, sp) {   
+      var S = (M.sums || []).filter(function (x) { return !x.sec && typeof x.v === 'number'; }); if (!S.length) return sp;
+      sp.rows = S.map(function (x) { return { n: root.SUM1.clean(x.label), c: [root.SUM1.cell(R, x)] }; }); sp.total = null; sp.off = []; sp.cmp = []; sp.flow = []; sp.cols = ['화면 값']; sp.head = '항목';
+      sp.back = '뒤 시트 = 참고자료 : 계산(화면 결과표) → 근거 확인'; return sp; }, tbNote: '이 항목은 세율표 없음(화면 결과를 옮긴 표)' }; }
   var API = { model: model, opts: opts, amt: amt };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.TXTBL = API;
@@ -2091,33 +2363,54 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     { id: 'recv', st: 'basic', t: 'b', on: function (a) { return a.way === 'merge'; }, q: '주식을 받을 법인은요?', o: [['new', '새로 세우는 법인'], ['old', '이미 있는 법인', '본인이 주주인 법인 등']] },
     { id: 'corpAge', st: 'basic', t: 'b', on: function (a) { return a.way === 'merge' && a.recv === 'old'; }, q: '그 법인은 세운 지 얼마나 됐어요?', h: '법인 등기부의 회사 성립 날짜부터', o: [['lt1', '1년 안 됨'], ['lt5', '1년 넘고 5년 안 됨'], ['ge5', '5년 넘음']] },
     { id: 'major', st: 'basic', t: 'b', on: function (a) { return a.way === 'merge' && a.recv === 'old' && a.corpAge === 'lt1'; }, q: '본인과 가족이 그 법인 주식을 50% 넘게 가졌어요?', h: '배우자, 자녀 등 친족 지분을 합쳐서', o: [['n', '아니요'], ['y', '예, 50% 넘음']] },
-    { id: 'allIn', st: 'basic', t: 'b', q: function (a) { return a.way === 'merge' ? '사업장의 주된 자산과 부채를 모두 법인에 넘겨요?' : '사업의 모든 권리와 의무를 그대로 넘겨요?'; }, h: '임대보증금, 대출, 임대차 계약까지 통째로 넘기면 「예」', o: [['y', '예, 통째로(포괄 승계)'], ['n', '아니요, 부동산만 골라서']], ex: function (a) { return ['통째로와 부동산만, 무엇이 달라요?', [
+    { id: 'allIn', st: 'basic', t: 'b', q: function (a) { return a.way === 'merge' ? '사업장의 주된 자산과 부채를 모두 법인에 넘겨요?' : '사업의 모든 권리와 의무를 그대로 넘겨요?'; }, h: function (a) { return '임대보증금, 대출, 임대차 계약까지 통째로 넘기면 「예」' + (a.way === 'transfer' ? ', 사업양수도는 법인 세운 날부터 3개월 안에 넘겨야 이월과세가 돼요' : ''); },    o: [['y', '예, 통째로(포괄 승계)'], ['n', '아니요, 부동산만 골라서']], ex: function (a) { return ['통째로와 부동산만, 무엇이 달라요?', [
       ['통째로(포괄 승계)', '사업에 딸린 부동산, 보증금, 대출, 임대차 계약을 모두 넘김 → 부가가치세 없음(사업 양도 = 재화 공급 아님)'],
       ['부동산만 골라서', '건물분 부가가치세 10%를 법인이 먼저 냄(나중에 돌려받음)' + (a.way === 'transfer' ? ', 사업양수도는 이월과세가 안 돼 양도소득세를 바로 냄' : '')],
       ['이런 분께', '보통은 통째로, 남겨 둘 자산이나 넘기지 않을 대출이 있을 때만 부동산만']].concat(a.way === 'merge' ? [['중소기업 통합', '부동산만 골라 넘기면 통합 요건이 안 돼 이월과세, 취득세 감면이 없음']] : [])]; } },
     { id: 'same', st: 'basic', t: 'b', on: function (a) { return a.way === 'merge'; }, q: '넘긴 뒤에도 법인이 같은 사업을 이어가요?', h: '임대 부동산이면 법인도 계속 임대, 법인이 직접 쓰면 「아니요」', o: [['y', '예, 같은 사업'], ['n', '아니요, 직접 쓰거나 다른 사업']] },
-    { id: 'loc', st: 'basic', t: 'b', q: function (a) { return a.way === 'merge' && a.recv === 'old' ? '부동산과 법인 본점은 어디에 있어요?' : '부동산과 새 법인 본점은 어디에 있어요?'; }, h: '과밀억제권역이라도 산업단지 안이면 「그 밖 지역」', ex: function () { return ['지역마다 다른 것', [
+    { id: 'loc', st: 'basic', t: 'b', q: '넘기는 부동산은 어디에 있어요?', h: '과밀억제권역이라도 산업단지 안이면 「그 밖 지역」', ex: function () { return ['지역마다 다른 것', [
       ['서울, 인천, 경기 과밀억제권역', '취득세, 등록면허세 중과는 셋이 같음(대도시 = 과밀억제권역)'],
       ['다른 것은 국민주택채권 하나', '특별시, 광역시(서울, 인천, 부산 등)는 사는 비율이 조금 높고, 경기는 「그 밖 지역」 비율'],
       ['부산, 대구, 광주, 대전, 울산', '과밀억제권역이 아니라 중과 없음, 채권만 광역시 비율']]]; },
       o: [['seoul', '서울, 인천', '인천 강화, 옹진, 경제자유구역 등은 「그 밖 지역」'], ['gg', '경기 과밀억제권역', '수원, 성남, 고양, 부천, 안양, 의정부 등'], ['city', '부산, 대구, 광주, 대전, 울산'], ['other', '그 밖 지역', '세종, 그 밖 시, 군 포함'], ['u', '잘 모르겠어요', '세금이 많은 쪽(서울)으로 계산']] },
+    
+    { id: 'hq', st: 'basic', t: 'b', q: function (a) { return a.way === 'merge' && a.recv === 'old' ? '법인 본점은 어디에 있어요?' : '새 법인 본점은 어디에 둬요?'; }, h: '등기부에 올리는 본점 주소', ex: function () { return ['본점 위치로 달라지는 것', [
+      ['등록면허세', '본점이 과밀억제권역(서울, 인천, 경기 과밀)이면 3배'],
+      ['취득세', '부동산이 과밀억제권역에 있고 본점도 그 안이면 중과, 본점이 밖이어도 그 부동산에 직원을 두고 사업하면(지점) 중과']]]; },
+      o: [['same', '부동산과 같은 지역'], ['seoul', '서울, 인천'], ['gg', '경기 과밀억제권역'], ['city', '부산, 대구, 광주, 대전, 울산'], ['other', '그 밖 지역', '세종, 그 밖 시, 군 포함']] },
+    
+    { id: 'exInd', st: 'basic', t: 'b', on: function (a) { var l = LOC[a.loc] || LOC.u, h = a.hq && a.hq !== 'same' && LOC[a.hq] ? LOC[a.hq][0] : l[0]; return (a.obj === 'biz' || a.way === 'merge') && (!!l[0] || !!h); },
+      q: '대도시 중과가 빠지는 업종이에요?', h: '서울, 인천, 경기 과밀억제권역이라도 이 업종이면 취득세, 등록면허세를 중과하지 않아요(지방세법 시행령 제26조 제1항)',
+      o: [['n', '아니요 / 모르겠어요', '중과로 계산(세금 많은 쪽)'], ['mfg', '제조업', '그 대도시에서 5년 넘게 해 온 개인 제조업을 그대로 법인으로'], ['ex', '그 밖 중과 제외 업종', '의료업, 소프트웨어, 유통, 물류·창고, 전기통신, 첨단업종 등']] },
     { id: 'own', st: 'basic', t: 'b', q: '혼자 하는 사업이에요, 공동사업이에요?', o: [['solo', '혼자'], ['co', '공동사업(지분을 나눠 가짐)']] },
     { id: 'nOwn', st: 'basic', t: 'n', on: function (a) { return a.own === 'co'; }, q: '공동사업자는 몇 명이에요?', h: '본인 포함' },
     { id: 'shares', st: 'basic', t: 's', on: function (a) { return a.own === 'co'; }, q: '사람마다 지분을 %로 적어 주세요', h: '마지막 사람은 100에서 나머지를 빼 자동으로 채워요' },
     { id: 'price', st: 'cg', t: 'e', q: '부동산 시가(감정가액)는 얼마예요?', h: '토지와 건물을 합친 값, 공동이면 전체' },
     { id: 'acq', st: 'cg', t: 'e', q: '그 부동산을 처음 산 값(취득가액)은요?', h: '산 값 + 취득세, 중개수수료 등 필요경비, 공동이면 전체', unk: '0원으로' },
+    
+    { id: 'dep', st: 'cg', t: 'e', on: function (a) { return +a.acq > 0; }, q: '건물을 감가상각해 온 금액(누계)은요?', h: '장부에서 비용으로 넣은 감가상각 합계, 취득가액에서 빼요, 공동이면 전체', unk: '없어요, 모르겠어요' },
     { id: 'hold', st: 'cg', t: 'y', q: '산 지 몇 년 됐어요?', h: '장기보유특별공제(3년부터)에 써요' },
-    { id: 'other', st: 'reg', t: 'e', on: function (a) { return a.way === 'merge'; }, q: '부동산 말고 같이 넘기는 자산의 시가 합계는요?', h: '재고, 매출채권, 현금, 기계, 차량 등, 순자산가액에 들어가요', unk: '없어요' },
-    { id: 'debt', st: 'reg', t: 'e', q: '법인에 같이 넘기는 부채는 얼마예요?', h: function (a) { return a.way === 'merge' ? '사업 대출, 임대보증금, 매입채무 등 합계, 자산 − 부채 = 순자산가액' : '사업 대출, 임대보증금 합계, 부동산 − 부채 = 새 법인 자본금'; }, unk: '없어요' },
+    
+    { id: 'nbl', st: 'cg', t: 'b', q: '사업에 쓰지 않는 땅(비사업용 토지)이에요?', h: '건물 없는 나대지, 놀리는 땅 등, 건물을 세워 임대하거나 사업에 쓰면 「아니요」', o: [['n', '아니요', '건물이 있거나 사업에 씀, 모르면 여기'], ['y', '예, 비사업용 토지', '양도소득세율 + 10%p']] },
+    { id: 'other', st: 'reg', t: 'e', on: function (a) { return a.way === 'merge' || a.obj === 'biz'; }, q: '부동산 말고 같이 넘기는 자산의 시가 합계는요?', h: '재고, 매출채권, 현금, 기계, 차량 등, 순자산가액에 들어가요', unk: '없어요' },
+    { id: 'debt', st: 'reg', t: 'e', q: '법인에 같이 넘기는 부채는 얼마예요?', h: function (a) { return a.way === 'merge' || a.obj === 'biz' ? '사업 대출, 임대보증금, 매입채무 등 합계, 자산 − 부채 = 순자산가액' : '사업 대출, 임대보증금 합계, 부동산 − 부채 = 순자산가액'; }, unk: '없어요' },
+    
+    { id: 'capital', st: 'reg', t: 'e', on: function (a) { return a.way !== 'merge'; }, q: '새 법인 자본금은 얼마로 해요?', h: '순자산가액(자산 − 부채) 이상이어야 이월과세, 취득세 감면이 돼요', unk: '순자산가액과 같게' },
     { id: 'incAmt', st: 'reg', t: 'e', on: function (a) { return a.way === 'merge' && a.recv === 'old'; }, q: '그 법인 자본금은 얼마 늘어나요(증자 금액)?', h: '등록면허세를 이 금액으로 셈', unk: '순자산가액으로' },
     { id: 'stockVal', st: 'cg', t: 'e', on: function (a) { return a.way === 'merge' && a.recv === 'old'; }, q: '받는 주식의 시가는 얼마예요?', h: '발행가액이 아니라 시가(비상장주식 평가액), 순자산가액 이상이어야 이월과세', unk: '모르겠어요' },
+    
+    { id: 'majAfter', st: 'acq', t: 'p', on: function (a) { return a.way === 'merge' && a.recv === 'old'; }, q: '통합 뒤 본인과 가족 지분은 합쳐 몇 %예요?', h: '배우자, 자녀 등 친족 지분을 합쳐서, 50%를 넘으면 그 법인이 가진 부동산 등에 취득세(2%)가 붙을 수 있어요', unk: '모르겠어요' },
+    { id: 'majBefore', st: 'acq', t: 'p', on: function (a) { return a.way === 'merge' && a.recv === 'old' && +a.majAfter > 50; }, q: '통합 전에는 몇 %였어요?', h: '처음 50%를 넘으면 지분 전부, 이미 넘었으면 늘어난 만큼 과세', unk: '0%(주주 아님)' },
+    { id: 'corpRE', st: 'acq', t: 'e', on: function (a) { return a.way === 'merge' && a.recv === 'old' && +a.majAfter > 50; }, q: '그 법인이 원래 가진 부동산, 차량 등의 장부가액 합계는요?', h: '결산서 장부가액, 이번에 넘기는 부동산은 빼고', unk: '모르겠어요' },
+    
+    { id: 'when', st: 'acq', t: 'b', on: function (a) { return a.obj === 'biz'; }, q: '법인에 부동산을 넘기는 날은 언제예요?', h: '취득세 50% 감면은 2027년 12월 31일까지 넘겨받는 것만', o: [['by27', '2027년 12월 31일까지', '모르면 여기'], ['after', '2028년 1월 1일 이후', '감면 없음']] },
     { id: 'stdLand', st: 'bond', t: 'e', q: '토지 시가표준액(개별공시지가 × 면적)은요?', h: '국민주택채권, 감정평가 기관 수(10억 넘으면 2곳)에 써요', unk: '모르겠어요' },
     { id: 'stdBldg', st: 'bond', t: 'e', q: '건물 시가표준액은요?', h: '건물 과세표준(재산세 고지서)', unk: '모르겠어요' },
-    { id: 'invGain', st: 'inv', t: 'e', on: function (a) { return a.way === 'merge'; }, q: '넘기는 재고의 시가 − 장부가(차익)는요?', h: '재고 차익은 이월과세가 안 되고 올해 사업소득에 더해져요', unk: '재고 없음, 차익 없음' },
-    { id: 'otherInc', st: 'inv', t: 'e', on: function (a) { return a.way === 'merge' && +a.invGain > 0; }, q: '올해 다른 종합소득 과세표준은요(재고 차익 빼고)?', h: '늘어나는 종합소득세를 셈', unk: '0원으로' }
+    { id: 'invGain', st: 'inv', t: 'e', on: function (a) { return a.way === 'merge' || a.obj === 'biz'; }, q: '넘기는 재고의 시가 − 장부가(차익)는요?', h: '재고 차익은 이월과세가 안 되고 올해 사업소득에 더해져요', unk: '재고 없음, 차익 없음' },
+    { id: 'otherInc', st: 'inv', t: 'e', on: function (a) { return (a.way === 'merge' || a.obj === 'biz') && +a.invGain > 0; }, q: '올해 다른 종합소득 과세표준은요(재고 차익 빼고)?', h: '늘어나는 종합소득세를 셈', unk: '0원으로' }
   ];
   var STAGES0 = [['cg', '양도소득세 이월과세'], ['acq', '취득세'], ['reg', '등록면허세'], ['bond', '국민주택채권'], ['stamp', '인지세'], ['vat', '부가가치세'], ['fee', '감정평가, 법무사, 세무사'], ['tot', '지금 낼 비용 합계']];
-  function stages() { return W.a.way === 'merge' ? STAGES0.slice(0, 6).concat([['inv', '재고 차익 소득세']], STAGES0.slice(6)) : STAGES0; }   
+  function stages() { return W.a.way === 'merge' || W.a.obj === 'biz' ? STAGES0.slice(0, 6).concat([['inv', '재고 차익 소득세']], STAGES0.slice(6)) : STAGES0; }   
   function Q(s) { return typeof s.q === 'function' ? s.q(W.a) : s.q; }
   function Hh(s) { return typeof s.h === 'function' ? s.h(W.a) : s.h; }
   var W = { a: {}, cur: 'obj', path: [], done: false, adv: '', disc: '' };
@@ -2131,6 +2424,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     if (s.t === 's') return String(v).split(',').map(function (x, i) { return (i + 1) + '번 ' + x + '%'; }).join(', ');
     if (s.t === 'e') { if (v === '') return s.unk || ''; var t = wonToEok(v).split('.'); return Number(t[0]).toLocaleString('ko-KR') + (t[1] ? '.' + t[1] : '') + '억'; }   
     if (s.t === 'y') return v + '년';
+    if (s.t === 'p') return v === '' ? s.unk || '' : v + '%';
     return v;
   }
   function shN() { var n = +W.a.nOwn; return n >= 2 ? n : 2; }
@@ -2143,20 +2437,34 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     if (a.loc === 'u') D.push('소재지 모름 → 서울(과밀억제권역, 특별시)로 계산 — 취득세, 등록면허세 중과, 채권 높은 비율');
     if (a.way === 'u') D.push('전환 방법 모름 → 현물출자로 계산');
     var landK = a.stdLand !== undefined && a.stdLand !== '', bldK = a.stdBldg !== undefined && a.stdBldg !== '';
-    var std = landK && bldK;
+    var std = landK || bldK, pr = +a.price || 0, sL = landK ? +a.stdLand : null, sB = bldK ? +a.stdBldg : null;
     if (!std && (a.stdLand !== undefined || a.stdBldg !== undefined)) D.push('시가표준액 모름 → 시가 전부를 토지로 보고 채권 계산(높은 쪽), 감정평가 기관 수는 시가로 판정, 부가가치세 건물분은 나누지 못함');
+    
+    if (landK && !bldK) { sB = Math.max(0, pr - sL); D.push('건물 시가표준액 모름 → 시가 − 토지 시가표준액 = ' + won(sB) + '으로 보고 채권, 감정평가 기관 수, 부가가치세 건물분 계산'); }
+    if (bldK && !landK) { sL = Math.max(0, pr - sB); D.push('토지 시가표준액 모름 → 시가 − 건물 시가표준액 = ' + won(sL) + '으로 보고 채권, 감정평가 기관 수 계산(토지 쪽이 채권 비율이 높아 보수적)'); }
     if (a.acq === '') D.push('취득가액 모름 → 0원(양도차익이 가장 큰 쪽)');
-    var mg = a.way === 'merge', old = mg && a.recv === 'old';
+    var mg = a.way === 'merge', old = mg && a.recv === 'old', bz = a.obj === 'biz' || mg;
+    if (+a.acq > 0 && a.dep === '') D.push('감가상각 누계 모름 → 0원(감가상각을 해 왔으면 취득가액이 줄어 양도차익, 나중에 낼 세금이 커짐)');
+    var hqO = a.hq && a.hq !== 'same' && LOC[a.hq] ? LOC[a.hq] : null;
+    if (a.hq === 'same') D.push('새 법인 본점 = 부동산과 같은 지역');
+    if (!mg && (a.capital === '' || a.capital === undefined)) D.push('새 법인 자본금 = 순자산가액, 이월과세 자본금 요건을 딱 맞춤');
+    if (old && a.majAfter === '') D.push('통합 뒤 본인과 가족 지분 모름 → 과점주주 취득세 0원으로 계산');
+    if (old && +a.majAfter > 50 && a.corpRE === '') D.push('그 법인 부동산 등 장부가액 모름 → 과점주주 취득세 0원으로 계산');
     if (mg && !old) D.push('새 법인 = 순자산가액만큼 주식을 발행(받는 주식 가액 = 순자산가액), 자본금도 같게');
     if (old && (a.incAmt === '' || a.incAmt === undefined)) D.push('증자 금액 모름 → 순자산가액으로 등록면허세 계산');
-    if (mg && +a.invGain > 0 && a.otherInc === '') D.push('다른 종합소득 과세표준 모름 → 0원(재고 차익만 있을 때 세액, 다른 소득이 있으면 더 늘어남)');
-    return { obj: a.obj === 'biz' ? 'biz' : 'rent', consum: a.consum === 'y', way: a.way === 'transfer' ? 'transfer' : mg ? 'merge' : 'inkind', allIn: a.allIn !== 'n',
+    if (bz && +a.invGain > 0 && a.otherInc === '') D.push('다른 종합소득 과세표준 모름 → 0원(재고 차익만 있을 때 세액, 다른 소득이 있으면 더 늘어남)');
+    return { obj: a.obj === 'biz' ? 'biz' : 'rent', consum: a.consum === 'y', way: a.way === 'transfer' ? 'transfer' : mg ? 'merge' : 'inkind', allIn: a.allIn !== 'n', after27: a.obj === 'biz' && a.when === 'after',
       recv: old ? 'old' : 'new', corpAge: a.corpAge, major: a.major === 'y', same: a.same !== 'n',
-      other: mg ? +a.other || 0 : 0, incAmt: old && a.incAmt !== '' && a.incAmt !== undefined ? +a.incAmt : null, stockVal: old && a.stockVal !== '' && a.stockVal !== undefined ? +a.stockVal : null,
-      invGain: mg ? +a.invGain || 0 : 0, otherInc: mg ? +a.otherInc || 0 : 0,
+      other: bz ? +a.other || 0 : 0, incAmt: old && a.incAmt !== '' && a.incAmt !== undefined ? +a.incAmt : null, stockVal: old && a.stockVal !== '' && a.stockVal !== undefined ? +a.stockVal : null,
+      invGain: bz ? +a.invGain || 0 : 0, otherInc: bz ? +a.otherInc || 0 : 0,
+      dep: +a.acq > 0 ? +a.dep || 0 : 0, nbl: a.nbl === 'y', hqMetro: hqO ? !!hqO[0] : null, exInd: (a.obj === 'biz' || mg) && (a.exInd === 'mfg' || a.exInd === 'ex') ? a.exInd : '',   
+     
+      capital: !mg && a.capital !== '' && a.capital !== undefined ? +a.capital : null,
+      majAfter: old && a.majAfter !== '' && a.majAfter !== undefined ? +a.majAfter : null, majBefore: old && a.majBefore !== '' && a.majBefore !== undefined ? +a.majBefore : null,
+      corpRE: old && a.corpRE !== '' && a.corpRE !== undefined ? +a.corpRE : null,
       metro: !!loc[0], big: !!loc[1], owners: a.own === 'co' ? (parseShares(a.shares) || []) : [],
       price: +a.price || 0, acq: +a.acq || 0, hold: +a.hold || 0, debt: +a.debt || 0,
-      stdLand: std ? +a.stdLand : null, stdBldg: std ? +a.stdBldg : null,
+      stdLand: std ? sL : null, stdBldg: std ? sB : null,
       advisorFee: W.adv === '' ? null : +W.adv * 1e4, bondDisc: W.disc === '' ? null : +W.disc / 100 };
   }
   function flowS(R) {
@@ -2189,6 +2497,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     else {
       var inpH;
       if (s.t === 'e') inpH = '<div class="pk-wm"><input type="text" inputmode="decimal" data-pkwi="0" value="' + esc(v == null || v === '' ? '' : wonToEok(v)) + '"><span>억</span></div><div class="pk-we" id="pkWe"></div>' + (s.unk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + esc(s.unk) + '」</div>' : '');
+      else if (s.t === 'p') inpH = '<div class="pk-wm"><input type="text" inputmode="decimal" data-pkwi="0" value="' + esc(v == null ? '' : v) + '"><span>%</span></div>' + (s.unk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + esc(s.unk) + '」</div>' : '');
       else if (s.t === 'y') inpH = '<div class="pk-wm"><input type="number" inputmode="decimal" min="0" step="any" data-pkwi="0" value="' + esc(v == null ? '' : v) + '"><span>년</span></div>';
       else if (s.t === 'n') inpH = '<div class="pk-wm"><input type="number" inputmode="numeric" min="2" max="20" step="1" data-pkwi="0" value="' + esc(v == null ? '' : v) + '" placeholder="2"><span>명</span></div>';
       else {
@@ -2225,8 +2534,10 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       if (raw === '') { if (s.unk) return go(''); return bad('금액을 넣어 주세요(억 단위, 예 25.5)'); }
       var w = eokToWon(raw); if (!(w >= 0) || isNaN(w)) return bad('숫자만 넣어 주세요(억 단위, 예 25.5)');
       if (s.id === 'price' && !(w > 0)) return bad('0보다 큰 금액을 넣어 주세요');
+      if (w > 1e14) return bad('금액이 너무 커요 — 100조원(1,000,000억) 이하로 넣어 주세요');   
       return go(w);
     }
+    if (s.t === 'p') { if (raw === '') { if (s.unk) return go(''); return bad('지분을 %로 넣어 주세요(예 60)'); } var pc = +raw.replace(/,/g, ''); if (!/^\d*\.?\d+$/.test(raw.replace(/,/g, '')) || !(pc >= 0 && pc <= 100)) return bad('0부터 100까지 숫자로 넣어 주세요(예 60)'); return go(pc); }
     if (s.t === 'y') { var y = +raw; if (raw === '' || !(y >= 0)) return bad('연수를 숫자로 넣어 주세요(예 12)'); return go(y); }
     if (s.t === 'n') { var n = +raw; if (!(n >= 2 && n <= 20 && Math.floor(n) === n)) return bad('2명부터 20명까지 숫자로 넣어 주세요'); return go(n); }
     var X = [].slice.call($('pkWz').querySelectorAll('[data-cvsh]')).map(function (x) { return String(x.value).replace(/,/g, '').trim(); });
@@ -2259,7 +2570,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     }
     var D = [], I = inp(a, D), R = CONVC.calc(I); window.CVWZ.last = R; window.CVWZ.lastIn = I;
     var rr = R.acq.rate;
-    D.unshift('법무사, 세무사 수수료 ' + won(R.advisorFee) + '(법인 설립등기, 이전등기, 이월과세 신청 등 통합, 실제는 견적으로)', '국민주택채권 즉시 팔 때 깎이는 비율 ' + pct(R.bond.disc) + '(날마다 바뀜, 은행 창구에서 그날 비율 확인)', R.merge ? '순자산가액 = 부동산 + 그 밖 자산 − 부채(모두 시가)' : '새 법인 자본금 = 순자산가액(부동산 − 부채), 이월과세 자본금 요건을 딱 맞춤', '감정평가 수수료 = 협회 보수기준 요율(부가세 별도, 견적에 따라 다름)', R.merge ? '통합 계약서 1통에 인지세(부동산 시가 기준)' : '현물출자 계약서나 사업양수도 계약서 1통에 인지세');
+    D.unshift('법무사, 세무사 수수료 ' + won(R.advisorFee) + '(법인 설립등기, 이전등기, 이월과세 신청 등 통합, 실제는 견적으로)', '국민주택채권 즉시 팔 때 깎이는 비율 ' + pct(R.bond.disc) + '(날마다 바뀜, 은행 창구에서 그날 비율 확인)', '순자산가액 = 부동산' + (R.merge || R.other ? ' + 그 밖 자산' : '') + ' − 부채(모두 시가)', '감정평가 수수료 = 협회 보수기준 요율(부가세 별도, 견적에 따라 다름)' + (R.appr.two ? ', 기준시가 10억 넘어 2곳으로 봄(상증세법 시행령 제49조 제1항 단서를 빌린 가정, 현물출자 감정은 감정인 1명으로 될 수도 있음)' : ''), R.merge ? '통합 계약서 1통에 인지세(부동산 시가 기준)' : '현물출자 계약서나 사업양수도 계약서 1통에 인지세');
     var C = [];
     if (R.merge) {
       if (R.acq.relief) C.push('취득세 50% 감면은 취득일부터 5년 안에 법인이 넘겨받은 사업을 그만두거나 받은 주식의 50% 이상을 넘기면 다시 걷음');
@@ -2268,30 +2579,45 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       C.push('기계, 차량 등 부동산 밖 고정자산을 넘겨 생긴 차익은 양도소득이 아니라 사업소득일 수 있음(이월과세 밖) — 세무사 확인');
       C.push('차량, 건설기계 등을 넘기면 그 취득세는 따로');
       if (R.oldCorp) C.push('이미 있는 법인에 넘길 때 주식을 시가와 다르게 발행하면 다른 주주에게 증여세(현물출자 이익)가 생길 수 있음');
-      if (R.oldCorp && R.metro && !R.heavy) C.push('세운 지 5년 넘은 법인이라 대도시 중과 없음으로 계산 — 5년 안에 대도시 밖에서 본점을 옮겨 왔으면 중과');
+      if (R.oldCorp && R.metro && !R.heavy && !R.exInd) C.push('세운 지 5년 넘은 법인이라 대도시 중과 없음으로 계산 — 5년 안에 대도시 밖에서 본점을 옮겨 왔으면 중과');
       if (R.inv && R.inv.gain > 0) C.push('재고 차익 과세는 사업양수도 법인전환 예규(시가 = 특수관계 없는 사람과 거래하는 값)를 준용, 통합만 다룬 예규는 못 찾음');
     } else {
     if (R.acq.relief) C.push('취득세 50% 감면은 취득일부터 5년 안에 사업을 그만두거나 부동산이나 주식을 팔면(임대 포함) 다시 걷음');
     if (R.deferOk) C.push('이월과세는 법인 설립등기일부터 5년 안에 사업을 그만두거나 받은 주식의 50% 이상을 넘기면 개인이 양도세를 냄');
     }
-    if (R.acq.relief && R.heavy) C.push('대도시 중과 세율에 감면 50%를 그대로 곱함 — 중과분 감면 범위는 관할 지자체 확인');
-    C.push('비사업용 토지면 양도세가 더 무거울 수 있음 → 「양도세」 탭에서 확인');
+    
+    if (R.exInd) C.push('대도시 중과 제외 업종(' + (R.exInd === 'mfg' ? '대도시에서 5년 넘게 한 개인 제조업을 그 대도시에서 법인전환 · 지방세법 시행령 제26조 제1항 제10호, 시행규칙 제5조 — 전환 전 부동산 시가표준액을 넘는 부분과 전환 뒤 산 부동산은 중과' : '지방세법 시행령 제26조 제1항') + ')으로 취득세, 등록면허세 표준 세율 — 1년 안에 그 업종에 직접 쓰지 않거나 다른 업종에 쓰면 취득세 중과 추징(지방세법 제13조 제3항), 등기 뒤 2년 안에 다른 업종으로 바꾸거나 더하면 등록면허세 중과(제28조 제3항)');
+    else if ((R.metro || R.hqMetro) && R.heavyReg && (I.obj === 'biz' || R.merge)) D.push('대도시 중과 제외 업종(제조업, 의료업, 소프트웨어 등 지방세법 시행령 제26조 제1항) 아님으로 보고 중과');
+    if (R.acq.relief && R.heavyAcq) C.push('대도시 중과 세율에 감면 50%를 그대로 곱함 — 중과분 감면 범위는 관할 지자체 확인');
+    
+    if (R.nbl) C.push('비사업용 토지 = 양도소득세 기본세율 + 10%p로 계산(소득세법 제104조 제1항 제8호), 비사업용인지는 사업에 쓴 기간으로 가림(제104조의3) — 세무사 확인');
+    else D.push('비사업용 토지가 아니라고 보고 계산(나대지 등 비사업용이면 세율 + 10%p)');
+    if (R.dep) D.push('취득가액 ' + won(R.acqIn) + ' − 감가상각 누계 ' + won(R.dep) + ' = ' + won(R.acqNet) + '(소득세법 제97조 제3항)');
+    if (R.deferOk) C.push('이월과세는 ' + (R.merge ? '통합한' : '현물출자나 사업양수도를 한') + ' 해의 양도소득세 신고(예정신고 포함) 때 ' + (R.merge ? '법인' : '새 법인') + '과 함께 이월과세적용신청서를 내야 적용(' + (R.merge ? '조세특례제한법 시행령 제28조 제3항' : '조세특례제한법 시행령 제29조 제4항') + ')');
+    if (R.hqKnown && R.metro && !R.hqMetro && I.obj === 'biz' && R.heavyAcq) C.push('본점은 대도시 밖이지만 그 부동산이 사업장(지점)이라 취득세 중과로 계산(지방세법 제13조 제2항 제1호, 시행령 제27조 제3항)');
+    if (R.hqKnown && !R.metro && R.hqMetro) C.push('본점만 대도시 — 등록면허세는 3배, 부동산이 대도시 밖이라 취득세는 표준');
+    (R.dual || []).forEach(function (x) { C.push('⚠ ' + x.t + ' — 표준으로 계산, 합계에 넣은 값 = 표준'); });
+    if (R.maj && R.maj.total > 0) C.push('과점주주 취득세 = 그 법인이 가진 부동산 등 장부가액 × ' + (R.maj.first ? '지분 전부(처음 50% 넘음)' : '늘어난 지분') + ' × 2%, 5년 안에 지분이 더 높았던 적이 있으면 그보다 늘어난 만큼만(지방세법 시행령 제11조)');
+    if (R.oldCorp && R.maj && R.maj.after > 50 && !R.maj.reKnown) C.push('통합 뒤 과점주주 — 그 법인 부동산 등 장부가액을 몰라 과점주주 취득세 0원으로 둠(지방세법 제7조 제5항)');
+    C.push('국민주택채권 = 부동산 이전등기분만 셈, 법인 설립(증자)등기분 매입 대상인지는 주택도시기금법 시행령 별표 원문 확인 필요');
     (R.checks || []).forEach(function (x) { C.push(x); });
 
     var lab = '지금 낼 비용 합계', sub = R.deferOk ? '이월과세로 미룬 양도소득세(' + eokS(R.deferred) + ')는 합계에 넣지 않음' : '이월과세 요건이 안 맞아 양도소득세를 지금 냄(합계에 넣음)';
     h += '<div class="pk-wr ok"><div class="pk-wr0">' + lab + '</div><div class="pk-wr1">' + esc(eokS(R.nowTotal)) + '</div><div class="pk-wr3">' + esc(sub) + '</div>';
     h += '<table class="cv-st"><tbody>' +
-      row('취득세(지방교육세, 농어촌특별세 포함)', (R.heavy ? '중과 ' + pct(rr.sum) : '표준 ' + pct(rr.sum)) + (R.acq.relief ? ', 50% 감면' : (I.obj === 'rent' ? ', 임대업은 감면 없음' : '')), R.acq.tax) +
+      row('취득세(지방교육세, 농어촌특별세 포함)', (R.heavyAcq ? '중과 ' + pct(rr.sum) : '표준 ' + pct(rr.sum)) + (R.acq.relief ? ', 50% 감면' : (I.obj === 'rent' ? ', 임대업은 감면 없음' : I.after27 ? ', 2028년 이후 취득이라 감면 없음(지방세특례제한법 제57조의2)' : '')), R.acq.tax) +
       row(R.oldCorp ? '등록면허세(자본 증가, 지방교육세 포함)' : '등록면허세(법인 설립, 지방교육세 포함)', (R.oldCorp ? '증자 ' : '자본금 ') + eokS(R.capital) + (R.heavy ? ', 대도시 3배' : ''), R.reg.tax) +
       row('국민주택채권 할인 비용', '사야 할 채권 ' + eokS(R.bond.buy) + ' × ' + pct(R.bond.disc), R.bond.cost) +
       row('인지세', '계약서 1통', R.stamp) +
       row('감정평가 수수료', R.appr.two ? '감정기관 2곳' : '감정기관 1곳', R.appr.fee) +
       row('법무사, 세무사 수수료', '가정, 아래에서 바꿀 수 있음', R.advisorFee) +
+      (R.maj && R.maj.total > 0 ? row('과점주주 취득세(농어촌특별세 포함)', '장부가액 ' + eokS(R.maj.re) + ' × ' + (Math.round(R.maj.pct * 100) / 100) + '% × 2%', R.maj.total) : '') +
       (R.immediateCG ? row('양도소득세(지방소득세 포함, 지금 냄)', '이월과세 요건이 안 맞음', R.immediateCG) : '') +
       (R.inv && R.inv.gain > 0 ? row('재고 차익 종합소득세(지방소득세 포함)', '차익 ' + eokS(R.inv.gain) + '이 올해 사업소득에 더해짐', R.inv.total) : '') +
       row('합계', '', R.nowTotal, 'tot') + '</tbody></table></div>';
 
     if (R.deferOk) h += '<div class="cv-box"><h4>나중에 낼 세금(이월과세)</h4><div class="big2">' + esc(eokS(R.deferred)) + '</div><p>지금 내지 않고, 나중에 법인이 그 부동산을 팔 때 법인세로 냄(양도소득세 ' + won(R.cg.tax) + ' + 지방소득세 ' + won(R.cg.local) + ')</p></div>';
+    (R.dual || []).forEach(function (x) { h += '<div class="cv-box"><h4>⚠ 취득세 두 값(본점 밖, 부동산만 대도시)</h4><p>지점 아님(인적, 물적 설비 없는 임대 부동산) = 표준 ' + won(x.now) + '(합계에 넣음)<br>그 부동산을 지점(사업장)으로 보면 = 중과 ' + won(x.alt) + '</p></div>'; });   
     if (R.vat.tax > 0) h += '<div class="cv-box"><h4>잠시 냈다 돌려받는 돈(부가가치세)</h4><div class="big2">' + esc(eokS(R.vat.tax)) + '</div><p>포괄 승계가 아니면 건물분(' + won(R.vat.bldgPrice) + ')에 10%, 법인이 매입세액으로 공제받아 돌려받음, 합계에 넣지 않음</p></div>';
     else if (!R.vat.allIn) h += '<div class="cv-box"><h4>부가가치세</h4><p>포괄 승계가 아니면 건물분에 10%가 붙음 — 건물 시가표준액을 몰라 금액을 나누지 못함</p></div>';
 
@@ -2311,18 +2637,18 @@ if (typeof module !== 'undefined') module.exports = ACQ;
   function detail(R, I) {
     var r = R.acq.rate, h = '';
     h += '<div class="card"><h3>양도소득세 이월과세</h3><table class="cv-st"><tbody>' +
-      R.cg.rows.map(function (x) { var p = R.cg.rows.length > 1 ? x.i + '번(' + Math.round(x.ratio * 1000) / 10 + '%) ' : ''; return row(p + '양도차익', '시가 − 취득가액', x.gain) + row(p + '장기보유특별공제', x.ltdRate + '%(소득세법 제95조 제2항 표1)', x.ltdAmt) + row(p + '과세표준', '기본공제 250만원(제103조)', x.base) + row(p + '양도소득세', '세율 ' + x.rate + '%(제104조 제1항)', x.tax) + row(p + '지방소득세', '10%', x.local); }).join('') +
+      R.cg.rows.map(function (x) { var p = R.cg.rows.length > 1 ? x.i + '번(' + Math.round(x.ratio * 1000) / 10 + '%) ' : ''; return row(p + '양도차익', '시가 − 취득가액' + (R.dep ? '(감가상각 누계를 뺀 취득가액, 소득세법 제97조 제3항)' : ''), x.gain) + row(p + '장기보유특별공제', x.ltdRate + '%(소득세법 제95조 제2항 표1)', x.ltdAmt) + row(p + '과세표준', '기본공제 250만원(제103조)', x.base) + row(p + '양도소득세', '세율 ' + x.rate + '%(제104조 제1항' + (R.nbl ? ' 제8호, 비사업용 토지 + 10%p' : '') + ')', x.tax) + row(p + '지방소득세', '10%', x.local); }).join('') +
       row(R.deferOk ? '이월과세로 미룸' : '지금 냄', R.merge ? '조세특례제한법 제31조, 시행령 제28조' : '조세특례제한법 제32조, 시행령 제29조', R.cg.total, 'tot') + '</tbody></table></div>';
     h += '<div class="card"><h3>취득세</h3><table class="cv-st"><tbody>' +
-      row('취득세 본세', pct(r.main) + (R.heavy ? '(대도시 법인 설립 5년 안 취득, 지방세법 제13조 제2항)' : R.metro && R.oldCorp ? '(설립 5년 넘은 법인, 지방세법 제11조 제1항 제7호 나목, 시행령 제27조 제3항)' : '(지방세법 제11조 제1항 제7호 나목)'), R.acq.main) +
+      row('취득세 본세', pct(r.main) + (R.heavyAcq ? '(대도시 법인 설립 5년 안 취득, 지방세법 제13조 제2항)' : R.metro && R.oldCorp ? '(설립 5년 넘은 법인, 지방세법 제11조 제1항 제7호 나목, 시행령 제27조 제3항)' : '(지방세법 제11조 제1항 제7호 나목)'), R.acq.main) +
       row('지방교육세', pct(r.edu) + '(지방세법 제151조 제1항 제1호)', R.acq.edu) +
       row('농어촌특별세', pct(r.nong) + '(농어촌특별세법 제5조 제1항 제6호)', R.acq.nong) +
       (R.acq.relief ? row('취득세 감면', R.merge ? '50%(지방세특례제한법 제57조의2 제3항 제5호)' : '50%(지방세특례제한법 제57조의2 제4항)', -R.acq.cutMain) + row('지방교육세 감면', '취득세 감면율만큼(지방세법 제151조 제1항 제1호 다목, 라목)', -R.acq.cutEdu) + row('감면분 농어촌특별세', '감면세액 20%(농어촌특별세법 제5조 제1항 제1호)', R.acq.nongRelief) : row('감면', I.obj === 'rent' ? '부동산 임대업은 감면 제외(지방세특례제한법 제57조의2 ' + (R.merge ? '제3항 제5호' : '제4항') + ')' : (R.merge ? '통합' : '이월과세') + ' 요건이 안 맞아 감면 없음', 0)) +
       row('취득세 합계', '', R.acq.tax, 'tot') + '</tbody></table></div>';
     h += '<div class="card"><h3>등록면허세</h3><table class="cv-st"><tbody>' +
-      (R.merge ? row('순자산가액', '부동산 ' + eokS(R.price) + ' + 그 밖 자산 ' + eokS(R.other) + ' − 부채 ' + eokS(R.debt) + '(시가, 조세특례제한법 시행령 제28조 제1항 제2호)', R.netAsset) : '') +
-      row(R.oldCorp ? '늘어나는 자본금' : '자본금', R.oldCorp ? '증자 등기(지방세법 제28조 제1항 제6호 가목 2))' : R.merge ? '새 법인 = 순자산가액(가정)' : '순자산가액 = 시가 ' + eokS(R.price) + ' − 부채 ' + eokS(R.debt), R.capital) +
-      row('등록면허세', '0.4%, 최저 112,500원' + (R.heavy ? ', 대도시 300%' : '') + '(지방세법 제28조 제1항 제6호, 제2항)', R.reg.main) +
+      (R.merge || R.other ? row('순자산가액', '부동산 ' + eokS(R.price) + ' + 그 밖 자산 ' + eokS(R.other) + ' − 부채 ' + eokS(R.debt) + '(시가, 조세특례제한법 시행령 제28조 제1항 제2호)', R.netAsset) : '') +
+      row(R.oldCorp ? '늘어나는 자본금' : '자본금', R.oldCorp ? '증자 등기(지방세법 제28조 제1항 제6호 가목 2))' : R.merge ? '새 법인 = 순자산가액(가정)' : R.capIn ? '입력한 새 법인 자본금(순자산가액 ' + eokS(R.netAsset) + ' 이상이어야 이월과세, 조세특례제한법 제32조 제2항)' : '순자산가액 = ' + (R.other ? '부동산과 그 밖 자산 ' + eokS(R.price + R.other) : '시가 ' + eokS(R.price)) + ' − 부채 ' + eokS(R.debt) + '(같게 세운다고 봄)', R.capital) +
+      row('등록면허세', '0.4%, 최저 112,500원' + (R.heavy ? ', 본점 대도시 300%' : '') + '(지방세법 제28조 제1항 제6호, 제2항)', R.reg.main) +
       row('지방교육세', '20%(지방세법 제151조 제1항 제2호)', R.reg.edu) + row('등록면허세 합계', '', R.reg.tax, 'tot') + '</tbody></table></div>';
     h += '<div class="card"><h3>국민주택채권</h3><table class="cv-st"><tbody>' +
       R.bond.rows.map(function (x) { var p = R.bond.rows.length > 1 ? x.i + '번 지분 ' : ''; return row(p + '토지분 채권', '시가표준액 ' + eokS(x.land) + ' × ' + pct(x.landRate), x.land * x.landRate) + row(p + '건물분 채권', '시가표준액 ' + eokS(x.bldg) + ' × ' + pct(x.bldgRate), x.bldg * x.bldgRate); }).join('') +
@@ -2333,6 +2659,13 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       row('부가가치세', R.vat.allIn ? '포괄 승계 = 재화 공급 아님(부가가치세법 제10조 제9항 제2호)' : '건물분 × 10%, 돌려받음', R.vat.tax, 'off') +
       row('감정평가 수수료', (R.appr.two ? '기준시가 10억 넘어 2곳 × ' + won(R.appr.single) : '1곳') + '(상증세법 시행령 제49조 제1항)', R.appr.fee) +
       row('법무사, 세무사 수수료', '가정', R.advisorFee) + '</tbody></table></div>';
+    if (R.maj) h += '<div class="card"><h3>과점주주 취득세(이미 있는 법인)</h3><table class="cv-st"><tbody>' +   
+      row('통합 뒤 본인과 가족 지분', '통합 전 ' + R.maj.before + '%', R.maj.after + '%') +
+      row('과세 지분', R.maj.after > 50 ? (R.maj.first ? '처음 50% 넘음 = 지분 전부(지방세법 시행령 제11조 제1항)' : '이미 과점주주 = 늘어난 만큼(시행령 제11조 제2항)') : '50% 이하 = 과점주주 아님', (Math.round(R.maj.pct * 100) / 100) + '%') +
+      row('과세표준', '법인 부동산 등 장부가액 ' + eokS(R.maj.re) + ' × 과세 지분(지방세법 제10조의6 제4항)', R.maj.base) +
+      row('취득세', '2%(중과기준세율, 지방세법 제15조 제2항 제3호), 지방교육세 없음', R.maj.tax) +
+      row('농어촌특별세', '10%(농어촌특별세법 제5조 제1항 제6호)', R.maj.nong) +
+      row('과점주주 취득세 합계', '새 법인 설립 때 받는 주식은 해당 없음(지방세법 제7조 제5항 괄호)', R.maj.total, 'tot') + '</tbody></table></div>';
     if (R.inv) h += '<div class="card"><h3>재고 차익 종합소득세</h3><table class="cv-st"><tbody>' +
       row('재고 차익', '시가 − 장부가, 사업소득 총수입금액(소득세법 제24조 제2항)', R.inv.gain) +
       row('다른 종합소득 과세표준', '재고 차익 빼고', R.inv.base0) +
@@ -2364,7 +2697,8 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     return { M: CVXL.model(window.CVWZ.last, window.CVWZ.lastIn, '질문형(바로 계산)'), o: CVXL.opts() };
   });
   
-  function play(A) { restart(); for (var g = 0; g < 40 && !W.done; g++) { var s = step(W.cur); if (s.id === 'nOwn' && !('nOwn' in A) && A.shares) { go(String(A.shares).split(/[,\s/]+/).filter(Boolean).length); continue; } if (!(s.id in A)) break; go(A[s.id]); } return W.done ? window.CVWZ.last : null; }
+  var PLAYDEF = { when: 'by27', hq: 'same', dep: '', nbl: 'n', capital: '', other: '', invGain: '', otherInc: '', majAfter: '', majBefore: '', corpRE: '', exInd: 'n' };      
+  function play(A) { restart(); for (var g = 0; g < 60 && !W.done; g++) { var s = step(W.cur); if (s.id === 'nOwn' && !('nOwn' in A) && A.shares) { go(String(A.shares).split(/[,\s/]+/).filter(Boolean).length); continue; } if (!(s.id in A)) { if (s.id in PLAYDEF) { go(PLAYDEF[s.id]); continue; } break; } go(A[s.id]); } return W.done ? window.CVWZ.last : null; }
   window.CVWZ = { W: W, QS: QS, play: play, inp: inp, restart: restart, last: null };
   draw();
 })();
@@ -2565,7 +2899,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
 </script>
 
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-11-30<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-03<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="dmiJs">
 (function () {
   'use strict';
@@ -2684,7 +3018,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 </script>
 <script id="gsgJs">(function () {
   'use strict';
-  var TAB = "conv", KEY = "66360EF1-780E-4AB9-A5AA-A119D3364B46", BOXID = TAB === 'isv' ? 'isvQ' : 'pkWz';   /* 2026-11-30 상속세 절감 비교 = 질문 상자 #isvQ */
+  var TAB = "conv", KEY = "66360EF1-780E-4AB9-A5AA-A119D3364B46", BOXID = TAB === 'isv' || TAB === 'mhs' ? 'isvQ' : 'pkWz';   /* 2026-12-02 다주택 정리(mhs)도 #isvQ */   /* 2026-11-30 상속세 절감 비교 = 질문 상자 #isvQ */
   var NOW = new Date().getFullYear(), TODAY = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   var ADJD = {"asOf":"2026-11-19","areas":[{"sido":"서울특별시","sgg":"강남구","periods":[{"from":"2017-08-03"}]},{"sido":"서울특별시","sgg":"서초구","periods":[{"from":"2017-08-03"}]},{"sido":"서울특별시","sgg":"송파구","periods":[{"from":"2017-08-03"}]},{"sido":"서울특별시","sgg":"용산구","periods":[{"from":"2017-08-03"}]},{"sido":"서울특별시","sgg":"종로구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"중구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"성동구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"광진구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"동대문구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"중랑구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"성북구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"강북구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"도봉구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"노원구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"은평구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"서대문구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"마포구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"양천구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"강서구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"구로구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"금천구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"영등포구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"동작구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"관악구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"서울특별시","sgg":"강동구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"과천시","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"광명시","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"하남시","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"성남시 중원구","periods":[{"from":"2017-08-03","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"성남시 분당구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"성남시 수정구","periods":[{"from":"2017-08-03","to":"2023-01-05"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"화성시","periods":[{"from":"2017-08-03","to":"2020-06-19","only":["동탄2택지개발지구"],"zone":true},{"from":"2020-06-19","to":"2022-07-05"},{"from":"2022-07-05","to":"2022-11-14","except":["서신면"]}]},{"sido":"경기도","sgg":"구리시","periods":[{"from":"2018-08-28","to":"2022-11-14"},{"from":"2026-07-01"}]},{"sido":"경기도","sgg":"안양시 동안구","periods":[{"from":"2018-08-28","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"안양시 만안구","periods":[{"from":"2020-02-21","to":"2022-11-14"}]},{"sido":"경기도","sgg":"용인시","only":["광교택지개발지구"],"zone":true,"periods":[{"from":"2018-08-28","to":"2022-11-14"}]},{"sido":"경기도","sgg":"용인시 수지구","periods":[{"from":"2018-12-31","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"용인시 기흥구","periods":[{"from":"2018-12-31","to":"2022-11-14"},{"from":"2026-07-01"}]},{"sido":"경기도","sgg":"화성시 동탄구","periods":[{"from":"2026-07-01"}]},{"sido":"경기도","sgg":"용인시 처인구","except":["포곡읍","모현면","백암면","양지면","원삼면 가재월리","원삼면 사암리","원삼면 미평리","원삼면 좌항리","원삼면 맹리","원삼면 두창리"],"periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"수원시","only":["광교택지개발지구"],"zone":true,"periods":[{"from":"2018-08-28","to":"2022-11-14"}]},{"sido":"경기도","sgg":"수원시 팔달구","periods":[{"from":"2018-12-31","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"수원시 영통구","periods":[{"from":"2020-02-21","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"수원시 장안구","periods":[{"from":"2020-02-21","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"수원시 권선구","periods":[{"from":"2020-02-21","to":"2022-11-14"}]},{"sido":"경기도","sgg":"의왕시","periods":[{"from":"2020-02-21","to":"2022-11-14"},{"from":"2025-10-16"}]},{"sido":"경기도","sgg":"고양시","periods":[{"from":"2017-08-03","to":"2019-11-08"},{"from":"2019-11-08","to":"2020-06-19","only":["삼송택지개발지구","원흥 공공주택지구","지축 공공주택지구","향동 공공주택지구","덕은 도시개발지구","킨텍스 1단계 도시개발지구","고양관광문화단지(한류월드) 도시개발구역"],"zone":true},{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"남양주시","periods":[{"from":"2017-08-03","to":"2019-11-08"},{"from":"2019-11-08","to":"2020-06-19","only":["다산동","별내동"]},{"from":"2020-06-19","to":"2022-11-14","except":["화도읍","수동면","조안면"]}]},{"sido":"경기도","sgg":"군포시","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"부천시","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"시흥시","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"오산시","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"의정부시","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"광주시","except":["초월읍","곤지암읍","도척면","퇴촌면","남종면","남한산성면"],"periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"안산시 단원구","periods":[{"from":"2020-06-19","to":"2022-07-05"},{"from":"2022-07-05","to":"2022-11-14","except":["대부동동","대부남동","대부북동","선감동","풍도동"]}]},{"sido":"경기도","sgg":"안산시 상록구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"경기도","sgg":"양주시","periods":[{"from":"2020-06-19","to":"2020-12-18"},{"from":"2020-12-18","to":"2022-09-26","except":["백석읍","남면","광적면","은현면"]}]},{"sido":"경기도","sgg":"평택시","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"경기도","sgg":"안성시","periods":[{"from":"2020-06-19","to":"2020-12-18","except":["일죽면","죽산면 죽산리","죽산면 용설리","죽산면 장계리","죽산면 매산리","죽산면 장릉리","죽산면 장원리","죽산면 두현리","삼죽면 용월리","삼죽면 덕산리","삼죽면 율곡리","삼죽면 내장리","삼죽면 배태리"]},{"from":"2020-12-18","to":"2022-09-26","except":["일죽면","미양면","대덕면","양성면","고삼면","보개면","서운면","금광면","죽산면","삼죽면"]}]},{"sido":"경기도","sgg":"김포시","except":["통진읍","대곶면","월곶면","하성면"],"periods":[{"from":"2020-11-20","to":"2022-11-14"}]},{"sido":"경기도","sgg":"파주시","except":["문산읍","파주읍","법원읍","조리읍","월롱면","탄현면","광탄면","파평면","적성면","군내면","장단면","진동면","진서면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"경기도","sgg":"동두천시","except":["광암동","걸산동","안흥동","상봉암동","하봉암동","탑동동"],"periods":[{"from":"2021-08-30","to":"2022-09-26"}]},{"sido":"인천광역시","sgg":"중구","periods":[{"from":"2020-06-19","to":"2020-12-18"},{"from":"2020-12-18","to":"2022-11-14","except":["을왕동","남북동","덕교동","무의동"]}]},{"sido":"인천광역시","sgg":"동구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"미추홀구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"연수구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"남동구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"부평구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"계양구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"인천광역시","sgg":"서구","periods":[{"from":"2020-06-19","to":"2022-11-14"}]},{"sido":"세종특별자치시","sgg":"세종특별자치시","only":["가람동","고운동","나성동","누리동","다솜동","다정동","대평동","도담동","반곡동","보람동","새롬동","산울동","세종동","소담동","아름동","어진동","용호동","종촌동","집현동","한솔동","한별동","합강동","해밀동"],"periods":[{"from":"2017-08-03","to":"2022-11-14"}]},{"sido":"대전광역시","sgg":"중구","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"대전광역시","sgg":"동구","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"대전광역시","sgg":"서구","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"대전광역시","sgg":"유성구","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"대전광역시","sgg":"대덕구","periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"충청남도","sgg":"천안시 동남구","except":["목천읍","풍세면","광덕면","북면","성남면","수신면","병천면","동면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"충청남도","sgg":"천안시 서북구","except":["성환읍","성거읍","직산읍","입장면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"충청남도","sgg":"논산시","except":["강경읍","연무읍","성동면","광석면","노성면","상월면","부적면","연산면","벌곡면","양촌면","가야곡면","은진면","채운면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"충청남도","sgg":"공주시","except":["유구읍","이인면","탄천면","계룡면","반포면","의당면","정안면","우성면","사곡면","신풍면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"충청북도","sgg":"청주시","except":["낭성면","미원면","가덕면","남일면","문의면","남이면","현도면","강내면","옥산면","내수읍","북이면"],"periods":[{"from":"2020-06-19","to":"2022-09-26"}]},{"sido":"광주광역시","sgg":"동구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"광주광역시","sgg":"서구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"광주광역시","sgg":"남구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"광주광역시","sgg":"북구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"광주광역시","sgg":"광산구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"전라남도","sgg":"여수시","except":["돌산읍","율촌면","화양면","남면","화정면","삼산면"],"periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"전라남도","sgg":"순천시","except":["승주읍","황전면","월등면","주암면","송광면","외서면","낙안면","별량면","상사면"],"periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"전라남도","sgg":"광양시","except":["봉강면","옥룡면","옥곡면","진상면","진월면","다압면"],"periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"전북특별자치도","sgg":"전주시 완산구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"전북특별자치도","sgg":"전주시 덕진구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"대구광역시","sgg":"수성구","periods":[{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"대구광역시","sgg":"중구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"동구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"서구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"남구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"북구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"달서구","periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"대구광역시","sgg":"달성군","except":["가창면","구지면","하빈면","논공읍","옥포읍","유가읍","현풍읍"],"periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"경상북도","sgg":"포항시 남구","except":["구룡포읍","연일읍","오천읍","대송면","동해면","장기면","호미곶면"],"periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"경상북도","sgg":"경산시","except":["하양읍","진량읍","압량읍","와촌면","자인면","용성면","남산면","남천면"],"periods":[{"from":"2020-12-18","to":"2022-07-05"}]},{"sido":"부산광역시","sgg":"해운대구","periods":[{"from":"2017-08-03","to":"2019-11-08"},{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"동래구","periods":[{"from":"2017-08-03","to":"2019-11-08"},{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"수영구","periods":[{"from":"2017-08-03","to":"2019-11-08"},{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"연제구","periods":[{"from":"2017-08-03","to":"2018-12-31"},{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"남구","periods":[{"from":"2017-08-03","to":"2018-12-31"},{"from":"2020-11-20","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"부산진구","periods":[{"from":"2017-08-03","to":"2018-12-31"},{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"동구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"서구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"북구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"영도구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"금정구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"강서구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"사상구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"사하구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"부산광역시","sgg":"기장군","periods":[{"from":"2017-08-03","to":"2018-08-28"},{"from":"2018-08-28","to":"2018-12-31","only":["일광면"]}]},{"sido":"울산광역시","sgg":"중구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"울산광역시","sgg":"남구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]},{"sido":"경상남도","sgg":"창원시 성산구","periods":[{"from":"2020-12-18","to":"2022-09-26"}]}]};   /* 조정대상지역 지정·해제 이력(조정대상지역_이력.json · 공개판만들기.js 가 끼움) */
   function $(id) { return document.getElementById(id); }
@@ -2752,6 +3086,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     isv: { h: function () { var q = window.__isvQ && window.__isvQ(); if (!q) return null; return { W: { cur: q.done ? '' : q.k, a: {}, done: !!q.done } }; },
       pick: function (id) { if (id === 'propV') return { want: 'any', year: NOW, why: '시가(감정가, 매매사례가)가 없을 때 = 공시가격(상증법 §61 · 시가가 먼저) · 찾은 값은 뒤 「시가표준액」 질문에도 기본값으로 들어가고, 주소로 위치(과밀억제권역)도 골라요' };
         if (id === 'propS') return { want: 'any', year: NOW, why: '상속 취득세 = 시가표준액(지방세법 §10의2②1호 · §4) = 주택 공시가격, 토지 개별공시지가 × 면적 · 상가건물 건물분은 위택스' }; return null; } },
+    /* 2026-12-02 6번 다주택 정리 — 질문 하나 = 화면 하나(__mhsQ().k) · 집마다 2026년 공시가격(hP26_n · 2026년분 보유세 = 2027 세부담상한 직전 연도), 2027년 공시가격(hP27_n · 공시 전이면 지금 고시된 값) · 조정대상지역(hA_n · 오늘 기준)
+       W.a = 화면의 미리 채움 칸(만원 · 다른 해 값 → 그 질문 칸) · 칸 = 억원(data-pkwi="0") */
+    mhs: { h: function () { var q = window.__mhsQ && window.__mhsQ(); if (!q) return null; return { W: { cur: q.done ? '' : q.k, a: q.a || {}, done: !!q.done } }; },
+      _y: function (t) { return t === '26' ? 2026 : Math.min(2027, NOW); },
+      more: function (id) { var m = /^hP(26|27)_(\d+)$/.exec(id); if (!m) return []; var o = m[1] === '26' ? '27' : '26', y = this._y(o); return y === this._y(m[1]) && o === '27' ? [{ id: 'hP27_' + m[2], year: y, lab: '2027년 공시가격 칸(공시 전 = 지금 값)' }] : [{ id: 'hP' + o + '_' + m[2], year: y, lab: o === '26' ? '2026년 공시가격 칸' : '2027년 공시가격 칸' }]; },
+      adj: function (id) { return /^hA_\d+$/.test(id) ? { date: TODAY, lab: '오늘', yes: 'y', no: 'n' } : null; },
+      pick: function (id) { var m = /^hP(26|27)_\d+$/.exec(id); if (!m) return null;
+        return m[1] === '26' ? { want: 'house', year: 2026, why: '2026년분 보유세 = 2026. 6. 1. 현재 공시가격(2027년 세부담상한 직전 연도 · 종부세법 §10) · 오피스텔 = 국세청 기준시가(홈택스)' }
+          : { want: 'house', year: this._y('27'), why: '2027년 공시가격 = 2027. 4. 말 공시 · 공시 전이면 지금 고시된 값으로(공시가격 상승률 0% 가정과 같음) · 오피스텔 = 국세청 기준시가(홈택스)' }; } },
     /* 2026-11-30 법인전환 비용 — 토지 시가표준액(stdLand · 개별공시지가 × 면적 · 국민주택채권, 감정평가 기관 수) · 건물 시가표준액(stdBldg)은 위택스라 여기서 못 찾음 */
     conv: { h: function () { return window.CVWZ; },
       pick: function (id) { return id === 'stdLand' ? { want: 'land', year: NOW, add: 1, why: '토지 시가표준액 = 개별공시지가 × 면적(지방세법 §4①) · 필지가 여럿이면 [더하기]' } : null; } },
@@ -2830,7 +3173,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!S) { if (old) old.remove(); return; }
     if (old && old.getAttribute('data-step') === S.id) return;
     if (old) old.remove();
-    var wi = TAB === 'isv' ? (box.querySelector('[data-pkwi="0"]') ? box.querySelector('[data-pkwi="0"]').closest('.pk-wi') : null) : box.querySelector('.pk-wi'); if (!wi) return;
+    var wi = TAB === 'isv' || TAB === 'mhs' ? (box.querySelector('[data-pkwi="0"]') ? box.querySelector('[data-pkwi="0"]').closest('.pk-wi') : null) : box.querySelector('.pk-wi'); if (!wi) return;
     var g = document.createElement('div'); g.className = 'gsg'; g.setAttribute('data-step', S.id);
     var y0 = S.p.year && S.p.year >= 1990 ? S.p.year : (S.p.year ? 0 : NOW);
     g.innerHTML = '<button type="button" class="gsg-o" data-gsg="open">주소로 공시가격 찾기</button>' +
@@ -2850,7 +3193,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   var HTX_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=47&tm2lIdx=4712090000&tm3lIdx=';
   function goLinks(k, it, a) {
     var seoul = /^11/.test(String(it.id || '')), L = [], burden = (TAB === 'igt' || TAB === 'igx') && a && a.mode === 'burden';
-    var nat = TAB === 'igt' || TAB === 'cgt' || TAB === 'igx' || TAB === 'stockbiz' || TAB === 'isv';   /* 2026-11-30 isv = 상속 기준시가 + 상속 취득세 시가표준액 */   /* 2026-11-25 stockbiz = 상속 기준시가(국세) */
+    var nat = TAB === 'igt' || TAB === 'cgt' || TAB === 'igx' || TAB === 'stockbiz' || TAB === 'isv' || TAB === 'mhs';   /* 2026-12-02 mhs = 오피스텔 기준시가(홈택스) 링크 */   /* 2026-11-30 isv = 상속 기준시가 + 상속 취득세 시가표준액 */   /* 2026-11-25 stockbiz = 상속 기준시가(국세) */
     /* 2026-11-20 통합 세금 = 거래에 든 세금만 : 증여 끼면 상속·증여 기준시가, 양도 끼면 양도 기준시가, 취득세는 늘(지방세 시가표준액) */
     var xg = TAB === 'igx' && a && /^(ngift|low|burden|gsell)$/.test(a.mode), xs = TAB === 'igx' && a && /^(low|burden|swap|divorce|gsell)$/.test(a.mode);
     if (k === 'ot') { if (nat) L.push(['홈택스 오피스텔 및 상업용 건물 기준시가 조회', HTX_URL + '4712090300']); }
@@ -3379,7 +3722,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!on) { if (old) old.remove(); return; } if (old) return;
     var d = document.createElement('div'); d.className = 'gsg-rn gsg-w'; d.innerHTML = '<b style="display:block">[확인 필요] 땅 면적 검토</b>' + esc(n.t); box.insertAdjacentElement('afterbegin', d);
   }
-  window.GSG = { addr: function (a) { a = String(a || '').trim(); if (a && !MEM.addr) MEM.addr = a; } };   /* 2026-11-30 탭 화면에서 이미 받은 주소 → 찾기 칸 미리 */
+  window.GSG = { addr: function (a, key) { a = String(a || '').trim(); if (key != null) { if (MEM.key !== key) { MEM.key = key; MEM.addr = a; MEM.item = null; MEM.dong = ''; MEM.ho = ''; } else if (a && !MEM.addr) MEM.addr = a; return; } if (a && !MEM.addr) MEM.addr = a; } };   /* 2026-11-30 탭 화면에서 이미 받은 주소 → 찾기 칸 미리 · 2026-12-02 key(다주택 집 키)가 바뀌면 그 집 주소로 새로 */   /* 2026-11-30 탭 화면에서 이미 받은 주소 → 찾기 칸 미리 */
   function watch() { var box = $(BOXID); if (!box) return setTimeout(watch, 500); new MutationObserver(function () { mount(); mountAdj(); mount90(); noteMount(); }).observe(box, { childList: true, subtree: true }); mount(); mountAdj(); mount90(); noteMount(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
 })();
