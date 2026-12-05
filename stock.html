@@ -29373,12 +29373,12 @@ var DECK_ITEMS_ALL=[
   {id:'fund',name:'납세재원 마련',     ord:12, on:true,  sec:'fund',  note:'연부연납 · 물납 · 종신보험 · 급여·퇴직급여'},
   
   {id:'jiwon',name:'지원 거리(세금·고용·R&D·창업·지원 공고)', ord:12.8, on:false, sec:'jiwon',
-   note:'사업자번호로 공공자료 14곳을 훑어 27개 거리 판정 · 고객께 할 말 · 근거 조문 · 통합고용 어림액 · 맞춤 공고 — 맥 서버에서만'},
+   note:'사업자번호로 국세청, 고용보험, 조달청 공개 자료와 질문 답(직원 수 등)을 묶어 거리 판정 · 고객께 할 말 · 근거 조문 — 특허, 연구소, 국민연금, 공고 등은 맥 보고서에서만 조회'},
   
   {id:'calc',name:'부록 — 산식 · 근거',ord:13, on:false, sec:'calc',  note:'주식평가 · 상속세 · 급여·퇴직급여 · 특정법인 산식과 대입값'}
 ];
 
-var DECK_DROP=['trust','nom','plan','calc','fgn','conv','gaji','cash','aftc','ins','psim','jiwon'];
+var DECK_DROP=['trust','nom','plan','calc','fgn','conv','gaji','cash','aftc','ins','psim'];
 var DECK_ITEMS=DECK_ITEMS_ALL.filter(function(d){ return DECK_DROP.indexOf(d.id)<0; });
 
 function jiwonNote(t){
@@ -29400,8 +29400,10 @@ function jiwonGae(t){
           .replace(/시뮬레이터 엔진|시뮬레이터/g,'계산');
 }
 
-function jiwonAns(){ var a=window.__JIWON_ANS||{}, o={}; Object.keys(a).sort().forEach(function(k){ if(a[k]==='yes'||a[k]==='no') o[k]=a[k]; }); return o; }
-function jiwonAnsKey(){ var a=jiwonAns(); return Object.keys(a).map(function(k){ return k+'='+a[k]; }).join(','); }
+function jiwonAns(){ var a=window.__JIWON_ANS||{}, o={}; Object.keys(a).sort().forEach(function(k){ if(a[k]==='yes'||a[k]==='no') o[k]=a[k]; }); var em=jiwonEmp(); if(em) o.emp=em; return o; }
+
+function jiwonEmp(){ var y=new Date().getFullYear(), o=[]; try{ [0,1,2].forEach(function(i){ var v=String(CK.p['empY'+i]==null?'':CK.p['empY'+i]).replace(/,/g,'').trim(); if(v!==''&&isFinite(+v)&&+v>=0&&+v<=1e6) o.push((y-i)+':'+(Math.round(+v*100)/100)); }); }catch(e){} return o.length?o.sort().join('/'):''; }
+function jiwonAnsKey(){ var a=jiwonAns(); return Object.keys(a).sort().map(function(k){ return k+'='+a[k]; }).join(','); }
 
 var JW_TAXK=['goyong','goyongReg','goyongBack','goyongOld','social','sme7','invest','rnd','startup6'];
 function jiwonTax(){ var o=[]; try{ Object.keys(S.txadj||{}).forEach(function(y){ var d=S.txadj[y]||{}; o.push({year:+y,credits:d.credits||null,file:d.fileName||''}); }); }catch(e){}
@@ -29410,22 +29412,46 @@ function jiwonTax(){ var o=[]; try{ Object.keys(S.txadj||{}).forEach(function(y)
   return o; }
 function jiwonTaxKey(){ return jiwonTax().filter(function(x){ return x.year>=2000&&x.year<=2100; }).sort(function(p,q){ return p.year-q.year; }).map(function(x){ return x.year+':'+JW_TAXK.map(function(k){ var n=x.credits&&+x.credits[k]; return n>0&&isFinite(n)?Math.round(n):0; }).join('/'); }).join(','); }
 function jiwonFresh(J,biz){ return !!(J&&(!biz||!J.biz||J.biz===biz)&&String(J.ansKey||'')===jiwonAnsKey()&&String(J.taxKey||'')===jiwonTaxKey()); }
+
+var JW_BRIDGE='https://taxcalc-bridge.taxcalc-kr.workers.dev';
+window.__JW_BRIDGE=JW_BRIDGE;
+var JW_BMEM={};
+function jiwonBridgeFetch(u,o){
+  o=o||{}; var s=String(u), nm=/^bridge:nts/.test(s)?'nts':/getGySjBoheomBsshItem/.test(s)?'kcomwel':/getPrcrmntCorpBasicInfo02/.test(s)?'pps':'';
+  if(!nm) return Promise.reject(new Error('다리에 없는 자료'));
+  var P=new URLSearchParams(s.indexOf('?')>=0?s.slice(s.indexOf('?')+1):''); P.delete('serviceKey');
+  var init=o.init||{}, url=JW_BRIDGE.replace(/\/+$/,'')+'/'+nm+(P.toString()?'?'+P.toString():''), key=url+'|'+(init.body||'');
+  if(JW_BMEM[key]) return Promise.resolve(JW_BMEM[key]);
+  return fetch(url,{method:init.method||'GET',headers:init.body?{'Content-Type':'application/json'}:undefined,body:init.body||undefined}).then(function(r){ return r.text().then(function(t){ var v={status:r.status,text:t}; if(r.status===200) JW_BMEM[key]=v; return v; }); });
+}
+function jiwonGot(r,pk,ak){
+  window.__JIWON_LOADING=false;
+  if(!r||!r.ok){ window.__JIWON_PENDING=''; jiwonNote('지원 거리 조회 실패 — '+((r&&r.error)||'응답 없음')+' · 장 안 붙임'); return; }
+  if(window.__JIWON_PENDING!==pk) return;   
+  window.__JIWON=r;
+  var F=r.facts||{}, got=JW_BRIDGE?[r.name?'상호 '+r.name:'', F.status||'', F.taxType||'', F.industry?'업종 '+F.industry:''].filter(Boolean).join(', '):'';
+  jiwonNote('지원 거리 '+r.items.length+'개 거리 — 장을 붙였어요'+(/(^|,)(?!emp=)[a-zA-Z0-9]+=(yes|no)/.test(ak)?' (질문 답 반영)':'')+(got?' · 불러온 정보 : '+got:''));
+  try{ V8.render(); }catch(e){DIAG(e,'jiwon.render')}
+  try{ if(window.QFLOW&&QFLOW.jwArrived) QFLOW.jwArrived(); }catch(e){}
+}
 function jiwonFetch(biz){
   biz=String(biz||'').replace(/\D/g,'');
   var ak=jiwonAnsKey(), tk=jiwonTaxKey(), pk=(biz||'-')+(ak?'|'+ak:'')+(tk?'#'+tk:'');
   if(window.__JIWON_PENDING===pk) return;
   if(biz.length!==10){ window.__JIWON_PENDING='-'; jiwonNote('지원 거리 — 크레탑에서 사업자번호를 못 읽어 장을 못 붙여요'); return; }
-  if(!/^https?:$/.test(location.protocol)){ window.__JIWON_PENDING=biz; jiwonNote('지원 거리 장은 맥 서버에서만 붙어요 — 폴드7·맥의 /cretop 화면이나 make_cretop_pdf 로 만들어 주세요'); return; }
-  window.__JIWON_PENDING=pk; window.__JIWON_LOADING=true; jiwonNote(ak?'지원 거리 — 질문 답으로 다시 판정 중':'지원 거리 조회 중 — 공공자료 14곳(30초~1분)');
+  if(JW_BRIDGE&&window.JWENG&&JWENG.scan){
+    window.__JIWON_PENDING=pk; window.__JIWON_LOADING=true; jiwonNote(/(^|,)(?!emp=)[a-zA-Z0-9]+=(yes|no)/.test(ak)?'지원 거리 — 질문 답으로 다시 판정 중':'지원 거리 조회 중 — 국세청, 고용보험, 조달청 공개 자료');
+    var nb=''; try{ nb=String((S.meta&&S.meta.name)||(S.parsed&&S.parsed.meta&&S.parsed.meta.name)||'').replace(/\(주\)|주식회사|㈜/g,'').trim(); }catch(e){}
+    JWENG.scan({biz:biz,name:nb,ans:jiwonAns(),tax:jiwonTax()},{keys:['-'],only:['nts','kcomwel','pps'],fetch:jiwonBridgeFetch}).then(function(r){ if(r&&r.sources) r.sources.forEach(function(x){ delete x.raw; }); jiwonGot(r,pk,ak); })
+      .catch(function(e){ window.__JIWON_LOADING=false; window.__JIWON_PENDING=''; jiwonNote('지원 거리 조회 실패 — '+e.message+' · 장 안 붙임'); });
+    return;
+  }
+  if(!/^https?:$/.test(location.protocol)){ window.__JIWON_PENDING=biz; jiwonNote('지원 거리 장은 맥 서버 주소(폴드7·맥의 /cretop 화면, make_cretop_pdf)나 공개 계산기에서 붙어요 — 파일로 연 화면은 공공자료를 못 불러요'); return; }
+  window.__JIWON_PENDING=pk; window.__JIWON_LOADING=true; jiwonNote(/(^|,)(?!emp=)[a-zA-Z0-9]+=(yes|no)/.test(ak)?'지원 거리 — 질문 답으로 다시 판정 중':'지원 거리 조회 중 — 공공자료 14곳(30초~1분)');
   var nm=''; try{ nm=String((S.meta&&S.meta.name)||(S.parsed&&S.parsed.meta&&S.parsed.meta.name)||'').replace(/\(주\)|주식회사|㈜/g,'').trim(); }catch(e){}
   fetch('about:blank?biz='+biz+'&name='+encodeURIComponent(nm)+(ak?'&ans='+encodeURIComponent(JSON.stringify(jiwonAns())):'')+(tk?'&tax='+encodeURIComponent(JSON.stringify(jiwonTax())):'')).then(function(r){ return r.json(); }).then(function(r){
-    window.__JIWON_LOADING=false;
-    if(!r||!r.ok){ window.__JIWON_PENDING=''; jiwonNote('지원 거리 조회 실패 — '+((r&&r.error)||'응답 없음')+' · 장 안 붙임'); return; }
-    if(window.__JIWON_PENDING!==pk) return;   
-    window.__JIWON=r; jiwonNote('지원 거리 '+r.items.length+'개 거리 — 장을 붙였어요'+(ak?' (질문 답 반영)':''));
-    try{ V8.render(); }catch(e){DIAG(e,'jiwon.render')}
-    try{ if(window.QFLOW&&QFLOW.jwArrived) QFLOW.jwArrived(); }catch(e){}
-  }).catch(function(e){ window.__JIWON_LOADING=false; window.__JIWON_PENDING=''; jiwonNote('지원 거리 장은 맥 서버에서만 붙어요 — '+e.message); });
+    jiwonGot(r,pk,ak);
+  }).catch(function(e){ window.__JIWON_LOADING=false; window.__JIWON_PENDING=''; jiwonNote('지원 거리 조회 실패(맥 서버) — '+e.message); });
 }
 
 var DECK_SECTEST=[
@@ -32708,7 +32734,8 @@ function rdExecPage(ctx,u){
 function rdExChapRows(ctx){
   var P=ctx.pagesAll; if(!P||!P.length) return null;
   var cl=function(p){ var r=p&&p.conclRuns; if(!r) return ''; r=[].concat(r).filter(Boolean); return rdTx(r.map(function(x){ return typeof x==='string'?x:(x.t||''); }).join('')).replace(/\s+/g,' ').trim(); };
-  var cut=function(t){ var o; do{ o=t; t=t.replace(/\s*\(([^()]*)\)/g,function(m,x){ return x.length>=16?'':m; }); }while(t!==o); return t.replace(/\s{2,}/g,' ').replace(/\s+,/g,',').trim(); };
+  
+  var cut=function(t){ var o; do{ o=t; t=t.replace(/\s*\(([^()]*)\)/g,function(m,x,off,s0){ if(x.length<16) return m; if(/=\s*$/.test(s0.slice(0,off))&&/^\s*[÷×]/.test(s0.slice(off+m.length))) return m; return ''; }); }while(t!==o); return t.replace(/\s{2,}/g,' ').replace(/\s+,/g,',').trim(); };
   var seg=function(t){ return String(t||'').split(' / ')[0]; };
   var chs=[], cur=null;
   P.forEach(function(p){
@@ -47767,7 +47794,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           [CH.rh('④ 기한, ⑤ 다음 할 일'),CH.d('날짜 + 남은 날(120일 안 마감 = 빨간 글자) / 누가, 무엇을')]];
         var srcOk=(J.sources||[]).filter(function(s){ return s.ok; }).map(function(s){ return s.name; });
         var srcBad=(J.sources||[]).filter(function(s){ return !s.ok; }).map(function(s){ return s.name; });
-        var srcNote={t:'note',keep:true,text:'사업자번호 '+bizTxt+' · 조회 '+dTxt+' · 공공자료 기준 어림 — 확정은 자료 확인 후 · 불러온 자료 '+srcOk.length+'곳'+(srcBad.length?(' · 못 불러온 자료 : '+srcBad.join(', ')):'')+(estOn?' · 금액은 통합고용세액공제만(고용세액공제 계산 · 청년등 0% 가정)':'')+' · D-day = 보고서 작성일 '+d8(RD0)+' 기준'};
+        var srcNote={t:'note',keep:true,text:'사업자번호 '+bizTxt+' · 조회 '+dTxt+' · 공공자료 기준 어림 — 확정은 자료 확인 후 · 불러온 자료 '+srcOk.length+'곳'+(srcBad.length?(' · 못 불러온 자료 : '+srcBad.join(', ')):'')+(J.macOnly&&J.macOnly.length?' · 맥 보고서에서만 조회 : '+J.macOnly.join(', '):'')+(estOn?' · 금액은 통합고용세액공제만(고용세액공제 계산 · 청년등 0% 가정)':'')+' · D-day = 보고서 작성일 '+d8(RD0)+' 기준'};
         var explH=0.40+0.36*6+0.25+0.20, noteH0=0.75;
         var explOnLast=(lastAcc+explH+noteH0<=CAP1+0.35);
         
@@ -49244,7 +49271,7 @@ var QFLOW=(function(){
   var QA_API='';   
   var Q={
     spouse:{l:'배우자',t:'sel',o:[['yes','생존'],['no','없음']],why:'배우자상속공제 · 2차 상속'},
-    emp:{l:'직원 수 — 올해, 작년, 재작년',t:'emp3',u:'명',why:'회사 현황 — 답은 사안 설정 「회사 현황」 칸에 남음(계산엔 안 씀) · 사업자번호로 국민연금 가입자 수가 나오면 묻지 않고 채움',auto:function(){ return empAuto(); },autoWhy:function(){ return empWhy(); }},   
+    emp:{l:'직원 수 — 올해, 작년, 재작년',t:'emp3',u:'명',why:'회사 현황 — 답은 사안 설정 「회사 현황」 칸에 남음(주식 평가 계산엔 안 씀 · 지원 거리 고용 판정에 씀) · 사업자번호로 국민연금 가입자 수가 나오면 묻지 않고 채움',auto:function(){ return empAuto(); },autoWhy:function(){ return empWhy(); }},   
     kids:{l:'자녀 수',t:'num',u:'명',why:'배우자 법정상속분 · 특정법인 · 이익소각 분할'},
     evalDate:{l:'평가기준일 (증여·양도 예정일)',t:'date',why:'사업개시 3년 판정 · 평가 시점 — 비우면 오늘(결산일 다음날 ~ 오늘은 직전 해와 같은 이익 가정 · v15.91)'},
     donorAge:{l:'대표(증여자) 만 나이',t:'num',u:'세',why:'증여특례 나이 요건 · 기대여명'},
@@ -49724,7 +49751,7 @@ var QFLOW=(function(){
         var ev=empVals(), ny=empYears(), ns=st.nps||{};
         h.push('<div class="qbar"><i style="width:'+Math.round((st.qi+1)/st.list.length*100)+'%"></i></div><div class="qn">질문 '+(st.qi+1)+' / '+st.list.length+' · '+esc(st.list[st.qi].from)+'</div>');
         h.push('<div style="margin:8px 0;font-size:17px;font-weight:800">'+esc(Q.emp.l)+'</div><div class="qn">'+esc(Q.emp.why)+'</div>');
-        h.push('<div class="qn">'+(ns.busy?(ns.old?'국민연금 옛 달(월별 파일) 찾는 중 — 처음은 몇 분 · 찾으면 저절로 채우고 넘어가요(지금 넣어도 됨)':'국민연금 가입자 수 찾는 중 — 찾으면 저절로 채우고 넘어가요'):ns.r&&!ns.r.ok?'국민연금에서 못 찾음 — '+esc(String(ns.r.error||'').slice(0,90)):ns.r&&ns.r.ok?(function(){ var mi=ny.filter(function(y,i){ return (empNpsVals()||[])[i]===''; }); return mi.length?'국민연금 자료 없는 해 : '+esc(mi.join(', '))+'년 — 그 해만 넣어 주세요(있는 해는 미리 채움)':'국민연금 가입자 수(해마다 있는 달 평균)로 미리 채움 — 바꿀 값만 고쳐 주세요'; })():'')+'</div>');
+        h.push('<div class="qn">'+(ns.r&&ns.r.pub?'공개 계산기는 국민연금 자료를 못 불러와요 — 아는 해만 넣어 주세요(지원 거리 고용 판정에 씀)':ns.busy?(ns.old?'국민연금 옛 달(월별 파일) 찾는 중 — 처음은 몇 분 · 찾으면 저절로 채우고 넘어가요(지금 넣어도 됨)':'국민연금 가입자 수 찾는 중 — 찾으면 저절로 채우고 넘어가요'):ns.r&&!ns.r.ok?'국민연금에서 못 찾음 — '+esc(String(ns.r.error||'').slice(0,90)):ns.r&&ns.r.ok?(function(){ var mi=ny.filter(function(y,i){ return (empNpsVals()||[])[i]===''; }); return mi.length?'국민연금 자료 없는 해 : '+esc(mi.join(', '))+'년 — 그 해만 넣어 주세요(있는 해는 미리 채움)':'국민연금 가입자 수(해마다 있는 달 평균)로 미리 채움 — 바꿀 값만 고쳐 주세요'; })():'')+'</div>');
         ['올해','작년','재작년'].forEach(function(t,i){ h.push('<div class="qn" style="margin-top:6px">'+t+'('+ny[i]+'년)</div><label class="qu"><input class="qnum" data-qemp="'+i+'" type="text" inputmode="numeric" value="'+esc(ev[i]===''?'':fmtN(ev[i]))+'" placeholder="모르면 비움"><i>명</i></label>'); });
         h.push('<button type="button" class="qlink" data-qdef="1">기본값으로 두기 (모름)</button>');
         h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qempok="1">다음</button></div>');
@@ -49867,7 +49894,7 @@ var QFLOW=(function(){
     s.blocks=(s.blocks||[]).concat([{t:'note', keep:true, text:'[질문 흐름 — 기본값으로 둔 것] '+D.join(' / ')}]);
   }
   
-  function empOn(){ return server(); }
+  function empOn(){ return server()||!!window.__JW_BRIDGE; }   
   function empYears(){ var y=new Date().getFullYear(); return [y,y-1,y-2]; }
   function empNpsVals(){ var r=(st.nps||{}).r; if(!r||!r.ok||!r.years) return null; return empYears().map(function(y){ var v=r.years[y]; return v&&v.avg!=null?String(Math.round(+v.avg)):''; }); }
   function empVals(){ if(st.ans.emp!==undefined) return String(st.ans.emp).split(','); var f=[0,1,2].map(function(i){ var e=document.getElementById('ckcfg-empY'+i); return e?String(e.value||''):''; }); if(f.join('')!=='') return f; return empNpsVals()||['','','']; }
@@ -49880,7 +49907,7 @@ var QFLOW=(function(){
       var it=st.list&&st.list[st.qi]; if(st.step===3&&it&&it.k==='emp'&&st.how.emp!=='ans'){ if(qfAuto()===false){ go(4); return; } render(); } else if(st.step===3&&it&&it.k==='emp') render(); }); }
   function npsKick(){ if(!empOn()||!ready()) return; var m=S.meta||{}, biz=String(m.bizNo||'').replace(/\D/g,''), nm=String(m.name||'').replace(/\(주\)|주식회사|㈜/g,'').trim(), key=biz+'|'+nm; if(!st.nps) st.nps={}; if(st.nps.key===key) return; st.nps={key:key, busy:false, r:null};
     if(biz.length<6||!nm){ st.nps.r={ok:false, error:'사업자번호·회사 이름을 못 읽음'}; return; }
-    var u=String(QA_API).replace(/cretop\/qa$/,'nps'); if(!u||u===QA_API){ st.nps.r={ok:false, error:'서버 없음'}; return; }
+    var u=String(QA_API).replace(/cretop\/qa$/,'nps'); if(!u||u===QA_API){ st.nps.r={ok:false, error:'서버 없음', pub:!!window.__JW_BRIDGE}; return; }
     npsGet(u,key,biz,nm,false);
   }
   
@@ -52735,6 +52762,1222 @@ window.__diag.blk.b3=1;
   window.MQK = { make: make, get: function (k) { return R[k]; }, fire: function (el) { if (!el) return; ['input', 'change'].forEach(function (t) { el.dispatchEvent(new Event(t, { bubbles: true })); }); }, comma: comma, num: num };
 })();
 
+</script>
+
+
+<script>
+(function(){
+"use strict";
+var SEVENX=(function(){ var module={exports:{}}, exports=module.exports;
+
+'use strict';
+module.exports = {
+
+  T1: { nm: '가업승계(현행 요건)', eff: { n: '300억~600억원', t: '가업상속공제 한도(경영 10년 이상)' },
+    sys: ['가업상속공제 : 피상속인 경영 10년 이상 20년 미만 한도 300억원, 20년 이상 400억원, 30년 이상 600억원(상증법 §18의2①)',
+      '증여세 과세특례 : 60세 이상 부모 → 18세 이상 자녀, 10억원 공제 뒤 세율 10%(과세표준 120억원 초과분 20%)(조특법 §30의6①)',
+      '개정안(2026.12.2. 국회 통과, 공포 전) : 2027.7.1.부터 경영기간 요건 30년(증여특례 20년) [확인 필요]'],
+    todo: ['회사 : 법인 등기부(대표 취임일), 주주명부 전달', '우리 : 가업상속공제, 증여특례 비교 계산(2027.6.30. 전 실행 검토)'],
+    dl: '20270630', dlw: '2027.6.30. (개정안 2027.7.1. 시행 전날, 공포 전 [확인 필요])' },
+  T2: { nm: '중소기업 특별세액감면', eff: { n: '30% / 15%', t: '법인세 감면율(수도권 밖 제조업 소기업 / 중기업)' },
+    sys: ['감면 업종(제조업 등) 중소기업의 그 사업장 소득 법인세 감면(조특법 §7①)',
+      '감면율 : 수도권 밖 소기업 30%, 수도권 밖 중기업 15%, 수도권 소기업 20%(도매, 소매업 등은 따로)',
+      '한도 연 1억원(상시근로자가 줄면 1명당 500만원씩 줄어듦)'],
+    todo: ['회사 : 최근 3년 법인세 신고서, 매출액 자료 전달', '세무사 : 소기업 여부(매출 기준)와 감면 신청 여부 확인'],
+    dl: '20281231', dlw: '2028.12.31. 이전에 끝나는 과세연도까지(조특법 §7①)' },
+  T3: { nm: '근로소득증대 세액공제', eff: { n: '20%', t: '직전 3년 평균 초과 임금증가분 공제(중견 10%)' },
+    sys: ['평균임금 증가율이 직전 3년 평균보다 크고 상시근로자 수가 줄지 않으면 법인세 공제(조특법 §29의4①)',
+      '공제액 = 직전 3년 평균 초과 임금증가분 × 20%(중견기업 10%)'],
+    todo: ['회사 : 최근 4년 급여대장(1인당 평균임금) 전달', '세무사 : 평균임금 증가율 계산, 공제 반영'],
+    dl: '20281231', dlw: '2028.12.31.이 속하는 과세연도까지(조특법 §29의4①)' },
+  T4: { nm: '법인전환 이월과세', eff: { n: '이월과세', t: '사업용고정자산 양도세(주택 제외)' },
+    sys: ['개인사업자가 사업용고정자산을 현물출자하거나 사업 양도양수로 법인전환하면 양도세 이월과세(조특법 §32①)',
+      '주택, 주택을 취득할 수 있는 권리는 제외',
+      '법인 설립등기일부터 5년 안에 주식 50% 이상 처분 등 사유가 생기면 이월과세액 납부(§32⑤)'],
+    todo: ['회사 : 개인 사업용 부동산 목록, 최근 장부 전달', '우리 : 법인전환 비용(양도세, 취득세) 비교 계산'],
+    dl: '', dlw: '없음(조문에 일몰 없음)' },
+  T5: { nm: '통합투자세액공제', eff: { n: '10%', t: '중소기업 설비 투자액 공제(+ 초과분 10%)' },
+    sys: ['중소기업이 기계장치 등 사업용 유형자산에 투자하면 투자액의 10% 법인세 공제(조특법 §24①2호가목4))',
+      '직전 3년 연평균 투자액을 넘는 금액의 10% 추가 공제(한도 = 기본공제의 2배)',
+      '신성장, 원천기술 사업화시설 12%, 국가전략기술 사업화시설 25%(중소기업)'],
+    todo: ['회사 : 최근 3년 유형자산 취득 목록(고정자산 대장) 전달', '세무사 : 공제 대상 자산 분류, 빠진 해는 경정청구'],
+    dl: '', dlw: '없음(일반 자산은 조문에 일몰 없음, 국가전략기술 시설은 2029.12.31.까지)' },
+  T6: { nm: '놓친 공제 경정청구', eff: { n: '5년', t: '지난 신고분 돌려받기' }, after: 'E1',
+    sys: ['법정신고기한이 지난 뒤 5년 안이면 더 낸 세금을 경정청구로 돌려받음(국기법 §45의2①)',
+      '돌려받는 금액 = 빠뜨린 공제, 감면액 그대로(예 : 수도권 밖 중소기업 1명 늘린 해 700만원~1,000만원)',
+      '그해 세금이 모자라 못 쓴 공제는 10년간 이월(조특법 §144①)'],
+    todo: ['회사 : 지난 5년 법인세 신고서 「공제감면세액 계산서」 전달', '우리 : 빠진 공제 찾아 경정청구 금액 계산'],
+    dl: 'T6', dlw: '' },
+  T7: { nm: '사회적기업 감면', eff: { n: '100% / 50%', t: '법인세 감면(2년 / 다음 2년)' },
+    sys: ['2028.12.31.까지 사회적기업 인증 → 최초 소득 과세연도부터 2년 법인세 100%, 다음 2년 50% 감면(조특법 §85의6①)',
+      '장애인 표준사업장은 2년 100%, 다음 2년 50%, 그 뒤 5년 30%(§85의6②)',
+      '사회적기업 감면 한도 = 1억원 + 취약계층 상시근로자 1명당 2천만원(§85의6③1호)'],
+    todo: ['회사 : 인증 여부, 인증서 사본 전달', '우리 : 인증 요건과 감면 효과 검토'],
+    dl: '20281231', dlw: '2028.12.31.까지 인증분(조특법 §85의6①)' },
+
+  E1: { nm: '통합고용세액공제', eff: { n: '1,000만원 / 700만원', t: '1명 늘면 공제(수도권 밖 청년등 / 그 밖)' },
+    sys: ['상시근로자가 직전 3년 중 1년보다 늘면 늘어난 1명당 법인세 공제(조특법 §29의8①)',
+      '중소기업 수도권 밖, 직전 연도 대비 1명당 : 청년등 1,000만원, 그 밖의 직원 700만원',
+      '늘린 인원을 유지하면 2년째 해 청년등 1,900만원, 3년째 해 2,000만원(그 밖의 직원 1,200만원, 1,300만원) — 수도권 밖',
+      '수도권은 직전 연도 대비 청년등 700만원, 그 밖의 직원 400만원'],
+    todo: ['회사 : 원천징수이행상황신고서(월별 인원) 전달', '세무사 : 법인세 신고 때 공제 반영'],
+    dl: '20281231', dlw: '2028.12.31.이 속하는 과세연도까지(조특법 §29의8①)' },
+  E2: { nm: '정규직 전환 세액공제', eff: { n: '1,300만원', t: '2024년 정규직 전환 1명당 세액공제(중견 900만원)' },
+    sys: ['2023.6.30. 당시 기간제, 단시간 근로자를 2024.1.1.~12.31. 정규직으로 전환하면 1명당 1,300만원(중견 900만원) 법인세 공제(조특법 §29의8④)',
+      '그해 상시근로자 수가 줄면 공제 안 됨, 전환일부터 2년 안에 근로관계가 끝나면 공제세액 납부(§29의8⑦)',
+      '정규직 전환 지원금(고용노동부) 금액 = 고시 원문 [확인 필요]'],
+    todo: ['회사 : 2024년 정규직 전환자 명단, 근로계약서 전달', '세무사 : 2024년분 공제 반영 여부 확인, 빠졌으면 경정청구'],
+    dl: '', dlw: '2024년 전환분만(조특법 §29의8④), 빠졌으면 경정청구 5년' },
+  E3: { nm: '육아휴직 장려금, 복귀 공제', eff: { n: '1,300만원', t: '육아휴직 복귀자 1명당 세액공제(중견 900만원)' },
+    sys: ['6개월 이상 연속 육아휴직한 직원(1년 이상 근무)을 2026.12.31.까지 복직시키면 1명당 1,300만원(중견 900만원) 법인세 공제(조특법 §29의8⑤)',
+      '최대주주와 특수관계인은 제외, 자녀 1명당 한 번(§29의8⑥)',
+      '출산육아기 고용안정장려금(고용노동부) 금액 = 고시 원문 [확인 필요]'],
+    todo: ['회사 : 최근 육아휴직, 복직 직원 명단 전달', '세무사 : 복직한 해 법인세 신고 때 공제 반영'],
+    dl: '20261231', dlw: '2026.12.31. 복직분까지(조특법 §29의8⑤)' },
+  E4: { nm: '고용촉진장려금', eff: { n: '장려금', t: '취업취약계층 채용 지원(금액 = 고시 확인 필요)' },
+    sys: ['취업지원프로그램 이수자, 중증장애인 등 취업이 특히 어려운 실업자를 피보험자로 고용하면 고용촉진장려금(고용보험법 시행령 §26①)',
+      '지원 금액, 기간 = 고용노동부 고시 원문 [확인 필요]'],
+    todo: ['회사 : 1년 안 채용 계획, 채용 예정자의 프로그램 이수 여부 확인', '우리 : 고용24 신청 요건과 금액(고시) 확인'],
+    dl: '', dlw: '없음(채용 뒤 신청)' },
+  E5: { nm: '두루누리 보험료 지원', eff: { n: '보험료 지원', t: '10명 미만 사업장 저임금 근로자' },
+    sys: ['근로자인 피보험자 월평균 10명 미만 사업장의 저임금 근로자 고용보험료 일부를 국가가 지원(징수법 §21①, 시행령 §28①1호가목)',
+      '보수, 재산, 소득 기준과 지원율 = 시행령, 고시 원문 [확인 필요]'],
+    todo: ['회사 : 월평균 근로자 수, 근로자별 보수 자료 확인', '우리 : 지원 대상 근로자와 지원율 확인'],
+    dl: '', dlw: '없음(신청한 달부터 지원)' },
+
+  R1: { nm: '연구원 인건비 공제', eff: { n: '25%', t: '중소기업 연구, 인력개발비 법인세 공제' },
+    sys: ['연구소(전담부서)의 연구원 인건비 등 연구, 인력개발비의 25%(중소기업) 법인세 공제(조특법 §10①3호나목)',
+      '또는 직전 연도보다 늘어난 금액의 50%(중소기업)를 고를 수 있음(§10①3호가목)',
+      '연구 전담 직원의 연구활동비 월 20만원까지 비과세(소득령 §12 12호다목)'],
+    todo: ['회사 : 연구소 인정서, 연구원 명단, 인건비 자료 전달', '세무사 : 연구원 인건비 공제 반영, 빠진 해는 경정청구'],
+    dl: '', dlw: '없음(일반 연구비는 조문에 일몰 없음)' },
+  R2: { nm: '특허 이전, 대여 감면', eff: { n: '50% / 25%', t: '특허 이전 / 대여 소득 법인세 감면' },
+    sys: ['중소, 중견기업이 자체 개발 특허를 특수관계인 아닌 내국인에게 2026.12.31.까지 이전하면 그 소득 법인세의 50% 감면(조특법 §12①)',
+      '대여하면 대여 소득 법인세의 25% 감면(§12③)',
+      '직전 4년 특허 손실은 소득에서 뺌(§12④), 개정안 기한 2027.12.31.(공포 전 [확인 필요])'],
+    todo: ['회사 : 이전, 대여 계약 상대방과 날짜 확정(올해 안)', '세무사 : 계약일이 기한 안인지, 특수관계인 아닌지 확인'],
+    dl: '20261231', dlw: '2026.12.31.까지 이전, 대여분(조특법 §12①③)' },
+  R3: { nm: '직무발명보상금', eff: { n: '700만원', t: '직원 1명 연 직무발명보상금 비과세 한도' },
+    sys: ['직원이 받는 직무발명보상금은 연 700만원까지 비과세(소득령 §17의3①)',
+      '법인의 지배주주등과 그 친족 등은 비과세 제외(소득령 §17의3②)',
+      '회사가 준 보상금을 연구개발비 공제에 넣는 것 = 조특령 별표6 원문 [확인 필요]'],
+    todo: ['회사 : 직무발명 보상 규정 만들기(없으면)', '세무사 : 보상금 비과세 처리, 연구개발비 공제 반영'],
+    dl: '', dlw: '없음(조문에 일몰 없음)' },
+  R4: { nm: '연구소 부동산 지방세 감면', eff: { n: '60%', t: '연구소 부동산 취득세, 재산세 감면(수도권 45%)' },
+    sys: ['중소기업이 기업부설연구소에 직접 쓰려고 취득하는 부동산 취득세 60% 감면(지특법 §46①1호)',
+      '과세기준일 현재 연구소에 직접 쓰는 부동산 재산세 60% 감면',
+      '수도권(인구감소지역 제외) 부동산은 45%, 부속토지는 건물 바닥면적 7배 안'],
+    todo: ['회사 : 연구소 건물 보유, 취득 계획 확인', '세무사 : 취득 때 감면 신청(취득세 신고)'],
+    dl: '20281231', dlw: '2028.12.31.까지(지특법 §46①)' },
+  R5: { nm: '신성장, 원천기술 공제율', eff: { n: '30%', t: '신성장, 원천기술 연구비 공제율(중소기업 기본)' },
+    sys: ['신성장, 원천기술 연구개발비 = 중소기업 30% + 매출 대비 연구비 비율 가산(최대 10%) 공제(조특법 §10①1호)',
+      '국가전략기술 연구개발비 = 중소기업 40% + 가산(최대 10%)(§10①2호)'],
+    todo: ['회사 : 연구 과제별 기술 분야 자료 전달', '세무사 : 신성장, 원천기술 해당 여부 확인 후 공제율 적용'],
+    dl: '20291231', dlw: '2029.12.31.까지 발생한 연구개발비(조특법 §10①)' },
+  R6: { nm: '국가R&D 출연금 익금불산입', eff: { n: '익금불산입', t: '국가R&D 출연금 법인세 과세 이연' },
+    sys: ['2026.12.31.까지 국가, 지자체, 공공기관에서 받은 연구개발 출연금을 구분경리하면 익금에 넣지 않을 수 있음(조특법 §10의2①)',
+      '연구개발비로 쓰거나 자산을 살 때 나눠 익금 산입(§10의2②)',
+      '개정안 상시화 = 공포 전 [확인 필요]'],
+    todo: ['회사 : 정부 과제 협약서, 출연금 입금 내역 전달', '세무사 : 구분경리 여부 확인, 익금불산입 반영'],
+    dl: '20261231', dlw: '2026.12.31.까지 받은 출연금(조특법 §10의2①)' },
+
+  C1: { nm: '이노비즈 중과 제외', eff: { n: '중과 제외', t: '대도시 부동산 취득세 일반세율' },
+    sys: ['대도시에서 법인 설립 5년 안, 지점 설치 등으로 부동산을 취득하면 취득세 중과 = 표준세율 3배 − 중과기준세율 2배(지방세법 §13②)',
+      '이노비즈(기술혁신형 중소기업) 사업은 중과 제외 업종(지방세법 시행령 §26①34호)',
+      '대도시 밖에서 대도시로 본점, 지점을 옮기는 경우는 제외'],
+    todo: ['회사 : 이노비즈 확인서, 대도시 부동산 취득 계획 확인', '세무사 : 취득 전 중과 제외 여부 확인'],
+    dl: '', dlw: '없음(조문에 일몰 없음)' },
+  C2: { nm: '벤처 집적시설 지방세 감면', eff: { n: '50%', t: '집적시설, 촉진지구 부동산 취득세 감면' },
+    sys: ['벤처기업집적시설 입주 벤처기업의 사업용 부동산 취득세 50%, 재산세 50%(수도권 밖 60%) 감면, 2026.12.31.까지(지특법 §58②)',
+      '벤처기업육성촉진지구 안 취득 부동산 취득세 50%(수도권 35%), 2028.12.31.까지(§58④1호)',
+      '촉진지구 재산세 5년간 35%(수도권 20%)(§58④2호), 집적시설 연장 = 개정 지특법 공포 전 [확인 필요]'],
+    todo: ['회사 : 벤처확인서, 입주(예정) 건물이 집적시설, 촉진지구인지 확인', '세무사 : 취득 때 감면 신청'],
+    dl: '20261231', dlw: '2026.12.31.(집적시설) / 2028.12.31.(촉진지구)' },
+  C3: { nm: '대표 개인 특허 법인 양도', eff: { n: '60%', t: '받은 금액 필요경비(기타소득) ⚠ 근로소득 위험' },
+    sys: ['개인 산업재산권을 양도하고 받은 대가 = 기타소득(소득세법 §21①7호)',
+      '받은 금액의 60%를 필요경비로 인정(소득령 §87 1의2호)',
+      '⚠ 회사 업무 관련 발명은 직무발명보상금(근로소득)으로 본 심판례 있음(조심 2022중7268), 시가는 감정평가로'],
+    todo: ['대표 : 개인 명의 특허 목록, 발명 경위 자료 전달', '우리 : 감정평가 의뢰 여부와 소득 구분 검토'],
+    dl: '', dlw: '없음(조문에 일몰 없음)' },
+  C4: { nm: '벤처 투자 소득공제', eff: { n: '100% / 70% / 30%', t: '벤처 투자 소득공제(3천만원 / 5천만원 / 초과)' },
+    sys: ['개인이 벤처기업등에 직접 투자(유상증자 참여)하면 투자액 소득공제(조특법 §16①4호)',
+      '3천만원 이하 100%, 3천만원 초과 5천만원 이하 70%, 5천만원 초과 30%, 종합소득금액의 50% 한도',
+      '남의 지분을 사는 방식은 제외, 3년 안에 이전, 회수하면 추징(§16②)'],
+    todo: ['회사 : 벤처확인서, 유상증자 계획 확인', '우리 : 대표 종합소득 기준 공제액 계산'],
+    dl: '20281231', dlw: '2028.12.31.까지 출자, 투자분(조특법 §16①)' },
+  C5: { nm: '주식매수선택권 비과세', eff: { n: '2억원', t: '주식매수선택권 행사이익 연 비과세 한도' },
+    sys: ['벤처기업 임직원이 2027.12.31. 이전에 받은 주식매수선택권 행사이익 연 2억원까지 소득세 비과세(조특법 §16의2①)',
+      '벤처기업별 누적 5억원 한도',
+      '벤처기업 우리사주조합 출자 연 1,500만원(일반 400만원)까지 근로소득 공제(§88의4①)'],
+    todo: ['회사 : 벤처확인서, 핵심 인력 보상 계획 확인', '세무사 : 정관, 부여 계약 검토와 비과세 신청'],
+    dl: '20271231', dlw: '2027.12.31. 이전 부여분(조특법 §16의2①)' },
+  C6: { nm: '법인 벤처 출자 공제', eff: { n: '5%', t: '벤처 출자액 법인세 공제' },
+    sys: ['법인이 창업기업, 벤처기업 등에 출자해 주식을 취득하면 취득가액의 5% 법인세 공제(조특법 §13의2①)',
+      '특수관계인 주식을 취득하면 공제 안 됨'],
+    todo: ['회사 : 여유자금 운용, 출자 계획 확인', '세무사 : 출자 대상 기업 요건과 특수관계 확인'],
+    dl: '20281231', dlw: '2028.12.31.까지 취득분(조특법 §13의2①)' },
+
+  S1: { nm: '창업기업 확인', eff: { n: '7년', t: '창업 지원사업 신청 자격(사업 개시 뒤)' },
+    sys: ['창업기업 = 중소기업 창업 뒤 사업 개시일부터 7년이 안 된 기업(중소기업창업 지원법 §2 3호)',
+      '정부 창업 지원사업(사업화 자금, 공간, 멘토링) 신청 자격, 지원 금액은 공고마다 다름'],
+    todo: ['회사 : 사업 개시일, 대표 나이 확인', '우리 : 맞는 창업 지원 공고 확인'],
+    dl: '', dlw: '없음(사업 개시 뒤 7년 안)' },
+  S2: { nm: '창업중소기업 감면', eff: { n: '50%~100%', t: '창업 법인세 감면(5년)' },
+    sys: ['2027.12.31. 이전 창업한 중소기업은 최초 소득 과세연도와 다음 4년, 5년간 법인세 감면(조특법 §6①)',
+      '2026년 이후 창업 : 수도권 밖 청년창업 100%, 수도권 밖 일반 창업 50%(§6①1호나목)',
+      '사업 승계, 법인전환 등은 창업으로 보지 않음(§6⑩)'],
+    todo: ['회사 : 설립 경위(승계, 전환 여부) 확인', '우리 : 감면 기간이 남았는지 확인'],
+    dl: '20271231', dlw: '2027.12.31. 이전 창업분(조특법 §6①)' },
+  S3: { nm: '창업벤처 감면', eff: { n: '50%', t: '창업벤처 법인세 감면(5년)' },
+    sys: ['창업 3년 안에 2027.12.31.까지 벤처 확인 → 확인 뒤 최초 소득 과세연도와 다음 4년, 5년간 법인세 50% 감면(조특법 §6②)',
+      '2026.12.31.까지 창업한 창업벤처 : 취득세 75% 감면, 재산세 3년 면제 + 다음 2년 50%(지특법 §58의3②)'],
+    todo: ['회사 : 벤처확인서, 확인일 자료 전달', '세무사 : 감면 기간, 요건 확인'],
+    dl: '20271231', dlw: '2027.12.31.까지 벤처 확인분(조특법 §6②)' },
+  S4: { nm: '자녀 법인 창업 감면', eff: { n: '100%', t: '수도권 밖 청년창업 법인세 감면(5년)' },
+    sys: ['2026년 이후 수도권 밖(또는 수도권 인구감소지역) 청년창업중소기업 5년간 법인세 100% 감면(조특법 §6①1호나목)',
+      '2026.12.31.까지 과밀억제권역 밖 창업 → 4년 안 취득 부동산 취득세 75%, 재산세 3년 면제 + 다음 2년 50%(지특법 §58의3①)',
+      '청년 나이 기준(조특령) = 원문 [확인 필요]'],
+    todo: ['대표 : 자녀 법인 설립 계획, 자녀 나이 확인', '우리 : 설립 지역, 업종별 감면 비교(올해 안 설립 여부)'],
+    dl: '20261231', dlw: '2026.12.31.까지 창업분(지특법 §58의3①)' },
+  S5: { nm: 'K-Startup 공고', eff: { n: '공고', t: '맞는 창업 지원 공고' },
+    sys: ['창업진흥원 K-Startup 모집 공고 중 업력, 지역, 대표 나이가 맞는 것',
+      '지원 금액, 방식은 공고마다 다름(법정 금액 없음)'],
+    todo: ['회사 : 대표 나이, 사업 개시일 확인', '우리 : 맞는 공고 다시 조회해 신청 일정 정리'],
+    dl: '', dlw: '없음(공고마다 마감)' },
+
+  B1: { nm: '이노비즈, 메인비즈', eff: { n: '인증', t: '정책자금, 보증, 조달 우대 + 대도시 취득세 중과 제외(이노비즈)' },
+    sys: ['이노비즈(기술혁신형), 메인비즈(경영혁신형) 확인 = 중소벤처기업부 고시 요건(업력, 심사 점수), 수수료, 우대 = 고시 원문 [확인 필요]',
+      '이노비즈 사업은 대도시 부동산 취득세 중과 제외(지방세법 시행령 §26①34호)'],
+    todo: ['회사 : 이노비즈, 메인비즈 신청 서류 준비(재무제표, 기술 자료)', '우리 : 신청 시기와 활용(정책자금, 대도시 부동산) 정리'],
+    dl: '', dlw: '없음(수시 신청)' },
+  B2: { nm: '성과공유 중소기업', eff: { n: '10% / 50%', t: '경영성과급 회사 공제 / 직원 소득세 감면' },
+    sys: ['성과공유 중소기업이 2027.12.31.까지 경영성과급을 주면 그 10% 법인세 공제(조특법 §19①)',
+      '직원은 그 성과급 소득세 50% 감면(총급여 7천만원 초과자, 최대주주 등 제외)(§19②)',
+      '상시근로자 수가 줄면 회사 공제 안 됨'],
+    todo: ['회사 : 성과급 지급 규정, 지급 내역 전달', '세무사 : 성과공유 확인 신청과 공제 반영'],
+    dl: '20271231', dlw: '2027.12.31.까지 지급분(조특법 §19①)' },
+  B3: { nm: '기업마당 맞춤 공고', eff: { n: '공고', t: '업종, 지역 맞는 지원사업' },
+    sys: ['중소벤처기업부 기업마당 지원사업 공고 중 업종, 지역이 맞는 것',
+      '지원 금액, 방식은 공고마다 다름(법정 금액 없음)'],
+    todo: ['회사 : 관심 분야(자금, 인력, 수출) 알려 주기', '우리 : 매달 맞춤 공고 추려 전달'],
+    dl: '', dlw: '없음(공고마다 마감)' },
+  B4: { nm: '중진공 정책자금', eff: { n: '정책자금', t: '2027년 1월 공고 뒤' },
+    sys: ['중소벤처기업진흥공단 정책자금 = 해마다 1월 공고로 업력, 업종별 자금 결정',
+      '금리, 한도 = 2027년 공고 전 [확인 필요]'],
+    todo: ['회사 : 자금 필요 시기, 용도 정리', '우리 : 2027년 1월 공고 뒤 맞는 자금 확인'],
+    dl: '', dlw: '2027년 1월 공고 뒤' },
+};
+
+return module.exports; })();
+var FS={existsSync:function(){return false;},readFileSync:function(){throw new Error("맥 전용");},writeFileSync:function(){},mkdirSync:function(){},statSync:function(){throw new Error("맥 전용");},readdirSync:function(){return [];}};
+var PATH={join:function(){return [].slice.call(arguments).filter(function(x){return x;}).join("/").replace(/\/+/g,"/");},dirname:function(p){return String(p).replace(/\/[^\/]*$/,"");},basename:function(p){return String(p).replace(/^.*\//,"");}};
+var CP={execFile:function(){throw new Error("맥 전용");},execFileSync:function(){throw new Error("맥 전용");}};
+function require(n){ if(n==="fs") return FS; if(n==="path") return PATH; if(n==="child_process") return CP; if(n==="os") return {homedir:function(){return "";}}; if(/지원거리_제도\.js$/.test(n)) return SEVENX; throw new Error("맥 전용 — "+n); }
+require.cache={}; require.resolve=function(n){ return n; }; require.main=null;
+var module={exports:{}}, exports=module.exports, __dirname="", __filename="", process={env:{},argv:[]};
+
+'use strict';
+const fs = require('fs'), path = require('path');
+const { execFile, execFileSync } = require('child_process');
+
+const D = 'https://apis.data.go.kr/';
+const KEYS = [];
+const CACHE = path.join(__dirname, '_지원거리캐시');
+const NPS = path.join(__dirname, '국민연금사업장.js');
+const T20 = 20000, T40 = 40000;
+
+function keyOf(name) {
+  try { return execFileSync('/usr/bin/security', ['find-generic-password', '-s', name, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+  catch (e) { return ''; }
+}
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
+const ymd = (s) => { const d = digits(s).slice(0, 8); return d.length === 8 && d > '18000101' ? d : ''; };
+const ymdTxt = (s) => (s ? s.slice(0, 4) + '.' + s.slice(4, 6) + '.' + s.slice(6, 8) + '.' : '');
+function xmlItems(txt) {
+  const out = []; const re = /<item>([\s\S]*?)<\/item>/g; let m;
+  while ((m = re.exec(txt))) { const o = {}; m[1].replace(/<(\w+)>([\s\S]*?)<\/\1>/g, (_, k, v) => { o[k] = v.trim(); return ''; }); out.push(o); }
+  return out;
+}
+function xmlTag(txt, t) { const m = String(txt).match(new RegExp('<' + t + '>([^<]*)</' + t + '>')); return m ? m[1].trim() : ''; }
+
+function keyErr(code, txt) {
+  return code === 401 || code === 403 || /SERVICE_KEY_IS_NOT_REGISTERED|등록되지 않은 서비스키|유효하지 않은 인증키|SERVICE ACCESS DENIED/.test(String(txt).slice(0, 600));
+}
+function errMsg(code, txt) {
+  const t = String(txt);
+  const m = t.match(/<returnAuthMsg>([^<]+)|"returnAuthMsg":\s*"([^"]+)"|"resultMsg":\s*"([^"]+)"|<resultMsg>([^<]+)|"msg":\s*"([^"]+)"/);
+  return 'HTTP ' + code + (m ? ' ' + m.slice(1).filter(Boolean)[0] : ' ' + t.replace(/\s+/g, ' ').slice(0, 80));
+}
+
+function makeGet(deps) {
+  const keys = deps.keys || KEYS.map(keyOf).filter(Boolean);
+  const fetchImpl = deps.fetch || (async (u, o) => { const r = await fetch(u, Object.assign({ signal: AbortSignal.timeout(o && o.timeout || T20) }, o && o.init)); return { status: r.status, text: await r.text() }; });
+  return async function get(url, params, o) {
+    o = o || {};
+    if (!keys.length) throw new Error('공공데이터포털 키 없음');
+    let last = '';
+    for (let i = 0; i < keys.length; i++) {
+      const q = new URLSearchParams(Object.assign({ [o.keyName || 'serviceKey']: keys[i] }, params));
+      let r;
+      for (let n = 0; ; n++) {
+        try { r = await fetchImpl(url + '?' + q.toString(), o); }
+        catch (e) { throw new Error(/abort|timeout/i.test(e.name + e.message) ? '시간 초과(' + Math.round((o.timeout || T20) / 1000) + '초)' : '연결 실패 ' + e.message); }
+        if (r.status !== 429 || n >= 4) break;
+        await new Promise((ok) => setTimeout(ok, 500 * (n + 1) + Math.floor(Math.random() * 300)));
+      }
+      if (r.status === 429) throw new Error('HTTP 429 요청이 너무 많음(잠시 뒤 다시)');
+      if (keyErr(r.status, r.text)) { last = errMsg(r.status, r.text) + ' — 활용신청 필요'; continue; }
+      return r;
+    }
+    throw new Error(last || '키 오류');
+  };
+}
+function within(ms, p, what) {
+  let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('시간 초과(' + Math.round(ms / 1000) + '초)' + (what ? ' — ' + what : ''))), ms); })]).finally(() => clearTimeout(t));
+}
+
+const SRC = {};
+SRC.nts = async (c, get, deps) => {
+  const keys = deps.keys || KEYS.map(keyOf).filter(Boolean); let last = '';
+  for (const k of keys) {
+    const f = deps.fetch || (async (u, o) => { const r = await fetch(u, Object.assign({ signal: AbortSignal.timeout(T20) }, o.init)); return { status: r.status, text: await r.text() }; });
+    const r = await f('bridge:nts?serviceKey=' + encodeURIComponent(k), { init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ b_no: [c.biz] }) } });
+    if (keyErr(r.status, r.text)) { last = errMsg(r.status, r.text); continue; }
+    const j = JSON.parse(r.text); const d = arr(j.data)[0] || {};
+    if (!d.b_stt && d.tax_type) return { data: { found: false, msg: d.tax_type }, raw: r.text };
+    return { data: { found: true, stt: d.b_stt || '', taxType: d.tax_type || '', end: d.end_dt || '' }, raw: r.text };
+  }
+  throw new Error(last || '키 오류');
+};
+SRC.kcomwel = async (c, get) => {
+  const r = await get(D + 'B490001/gySjbPstateInfoService/getGySjBoheomBsshItem', { v_saeopjaDrno: c.biz, opaBoheomFg: '2', pageNo: '1', numOfRows: '100' });
+  const code = xmlTag(r.text, 'resultCode'); if (code && code !== '00') throw new Error(errMsg(r.status, r.text));
+  const it = xmlItems(r.text).filter((x) => digits(x.saeopjaDrno) === c.biz);
+  const emp = it.reduce((s, x) => s + (+x.sangsiInwonCnt || 0), 0);
+  const est = it.map((x) => ymd(x.seongripDt)).filter(Boolean).sort()[0] || '';
+  const big = it.slice().sort((a, b) => (+b.sangsiInwonCnt || 0) - (+a.sangsiInwonCnt || 0))[0] || {};
+  return { data: { sites: it.length, emp: it.length ? emp : null, est, name: big.saeopjangNm || '', addr: big.addr || '', ind: big.gyEopjongNm || '' }, raw: r.text };
+};
+SRC.pps = async (c, get) => {
+  const r = await get(D + '1230000/ao/UsrInfoService02/getPrcrmntCorpBasicInfo02', { inqryDiv: '3', bizno: c.biz, pageNo: '1', numOfRows: '3', type: 'json' });
+  const j = JSON.parse(r.text); const h = (j.response || {}).header || {};
+  if (h.resultCode && h.resultCode !== '00') throw new Error('조달청 ' + h.resultCode + ' ' + h.resultMsg);
+  const x = arr(((j.response || {}).body || {}).items).filter((v) => digits(v.bizno) === c.biz)[0];
+  if (!x) return { data: { found: false }, raw: r.text };
+  return { data: { found: true, name: x.corpNm, open: ymd(x.opbizDt), emp: x.emplyeNum === '' || x.emplyeNum == null ? null : +x.emplyeNum, addr: [x.adrs, x.dtlAdrs].filter(Boolean).join(' '), rgn: x.rgnNm || '', mnfct: x.mnfctDivNm || '', biz: x.corpBsnsDivNm || '', rgst: ymd(x.rgstDt), hq: x.hdoffceDivNm || '' }, raw: r.text };
+};
+SRC.kipo = async (c, get) => {
+  const t0 = Date.now();
+  const one = async (p) => {
+    const r = await get(D + '1430000/PttRgstRtInfoInqSvc/getBusinessRightList', { searchType: '1', searchVal: c.biz, pageNo: String(p), numOfRows: '100', type: 'json' }, { timeout: p === 1 ? 25000 : 8000 });
+    const j = JSON.parse(r.text);
+    if (j.resultCode === '001' || /NODATA/.test(j.resultMsg || '')) return { j: { totalCount: 0, items: { rightList: [] } }, raw: r.text };
+    if (j.resultCode && j.resultCode !== '000') throw new Error('특허 ' + j.resultCode + ' ' + j.resultMsg);
+    return { j, raw: r.text };
+  };
+  const f = await one(1); const total = +f.j.totalCount || 0; let rows = arr((f.j.items || {}).rightList);
+  const pages = Math.ceil(total / 100), MAXP = 40;
+  const rest = []; for (let p = 2; p <= Math.min(pages, MAXP); p++) rest.push(p);
+
+  const until = t0 + 33000;
+  for (const p of rest) { if (Date.now() > until) break; try { rows = rows.concat(arr(((await one(p)).j.items || {}).rightList)); } catch (e) {  } }
+  const kind = (n) => { const k = String(n || '').slice(0, 2); return k === '10' ? '특허' : k === '20' ? '실용신안' : k === '30' ? '디자인' : /^4/.test(k) ? '상표' : '기타'; };
+  const live = (x) => /등록유지|존속/.test(x.rgstStatus || '') && !/소멸|만료|불납|포기|무효|취소/.test(x.rgstStatus || '');
+  const cut5 = String(+c.today.slice(0, 4) - 5) + c.today.slice(4);
+  const K = {}; rows.forEach((x) => { const k = kind(x.applNo); K[k] = K[k] || { all: 0, live: 0, recent: 0 }; K[k].all++; if (live(x)) K[k].live++; if ((x.applDate || '') >= cut5) K[k].recent++; });
+  const pats = rows.filter((x) => kind(x.applNo) === '특허' && live(x)).sort((a, b) => String(b.applDate).localeCompare(String(a.applDate)));
+  return { data: { total, seen: rows.length, sample: rows.length < total, kinds: K, recentPatents: pats.slice(0, 8).map((x) => ({ appl: x.applNo, applDate: x.applDate, title: x.title, status: x.rgstStatus, owner: x.rightHolderInfo || '' })) }, raw: f.raw };
+};
+SRC.mma = async (c, get, deps) => {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const f = path.join(CACHE, '병무청_지정업체_' + c.today + '.json');
+  let list = null, raw = '';
+  if (!deps.fetch) try { list = JSON.parse(fs.readFileSync(f, 'utf8')); raw = '(오늘 받아 둔 전체 목록 캐시 ' + list.length + '곳)'; } catch (e) {  }
+  if (!list) {
+    const r = await get(D + '1300000/jjEopChe/list2/getjjEopChe', { pageNo: '1', numOfRows: '20000' });
+    const code = xmlTag(r.text, 'resultCode'); if (code && code !== '00') throw new Error(errMsg(r.status, r.text));
+    list = xmlItems(r.text).map((x) => ({ b: digits(x.saeopjaDrno), n: x.eopcheNm, y: x.seonjeongYy, p: x.baejeongPcnt || '', g: x.gegyumoCd || '', e: x.eopjongGbcd || '', a: x.eopcheAddr || '' }));
+    raw = r.text.slice(0, 1500);
+    if (!deps.fetch) { fs.writeFileSync(f, JSON.stringify(list)); fs.readdirSync(CACHE).filter((x) => /^병무청_지정업체_\d{8}\.json$/.test(x) && x !== path.basename(f)).forEach((x) => { try { fs.unlinkSync(path.join(CACHE, x)); } catch (e) {  } }); }
+  }
+  const mine = list.filter((x) => x.b === c.biz);
+  return { data: { total: list.length, found: mine.length > 0, rows: mine.map((x) => ({ name: x.n, year: x.y, alloc: x.p, size: x.g, addr: x.a })) }, raw };
+};
+
+SRC.koita = async (c, get, deps) => {
+  const f = deps.fetch || (async (u, o) => { const r = await fetch(u, Object.assign({ signal: AbortSignal.timeout(T20) }, o.init)); return { status: r.status, text: new TextDecoder('euc-kr').decode(await r.arrayBuffer()) }; });
+  const body = new URLSearchParams({ currentPage: '1', s_yngugubn: '3', excel_yn: 'N', s_type: 'CUSTNAME', s_key: '', s_custsuno1: c.biz, recordCountPerPage: '100' }).toString();
+  const r = await f('https://www.rnd.or.kr/user/infoservice/search5.do', { init: { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Mozilla/5.0' }, body } });
+  if (r.status !== 200) throw new Error('HTTP ' + r.status);
+  const t = String(r.text), m = t.match(/총\s*(?:<[^>]*>\s*)*([0-9,]+)\s*(?:<[^>]*>\s*)*개/);
+  if (!m) throw new Error('검색 결과 모양을 못 읽음');
+  const rows = [], cell = (blk, k) => ((blk.match(new RegExp('<div class="td ' + k + '">([\\s\\S]*?)</div>')) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();
+  t.split('<div class="tr">').slice(1).forEach((blk) => { const n = cell(blk, 'num'); if (/^\d+$/.test(n)) rows.push({ corp: cell(blk, 'company'), name: cell(blk, 'department'), size: cell(blk, 'scale'), field: cell(blk, 'field'), kind: cell(blk, 'sort') }); });
+  return { data: { total: +m[1].replace(/,/g, ''), rows }, raw: t.slice(t.indexOf('총'), t.indexOf('총') + 1200) };
+};
+
+const NTIS_KIAT = path.join(CACHE, 'ntis_kiat', '15071136.csv');
+SRC.ntis = async (c, get, deps) => {
+  const out = { key: false, projects: [], kiat: [], notes: [] };
+  const key = deps.ntisKey !== undefined ? deps.ntisKey : (deps.fetch ? '' : '');
+  if (key) {
+    out.key = true;
+    const f = deps.fetch || (async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(T20) }); return { status: r.status, text: await r.text() }; });
+    const nm = String(c.name || '').replace(/\(\s*주\s*\)|㈜|주식회사/g, '').trim();
+    if (!nm) out.notes.push('회사 이름이 없어 NTIS 과제수행기관 검색 못 함');
+    else {
+      const q = new URLSearchParams({ apprvKey: key, collection: 'project', query: nm, SRWR: nm, searchField: 'PB', searchFd: 'PB', displayCount: '100', startPosition: '1', sortby: '', naviCount: '30' });
+      const r = await f('https://www.ntis.go.kr/rndopen/openApi/public_project?' + q.toString());
+      const t = String(r.text); if (/<error>|<ERROR>/i.test(t)) throw new Error('NTIS ' + (xmlTag(t, 'MESSAGE') || xmlTag(t, 'error') || 'HTTP ' + r.status));
+      const hits = t.split(/<HIT[^>]*>/).slice(1);
+      hits.forEach((h) => { const br = digits(xmlTag(h, 'CorporateRegistrationNumber')); if (br !== c.biz) return;
+        out.projects.push({ no: xmlTag(h, 'ProjectNumber'), title: (xmlTag(h, 'Korean') || '').replace(/&lt;[^&]*&gt;/g, ''), year: xmlTag(h, 'ProjectYear'), gov: +xmlTag(h, 'GovernmentFunds') || 0, total: +xmlTag(h, 'TotalFunds') || 0, ministry: (h.match(/<Ministry>\s*<Name>([^<]*)/) || [])[1] || '' }); });
+      out.total = +xmlTag(t, 'TOTALHITS') || 0;
+    }
+  }
+
+  if (!deps.fetch) {
+    let st = null; try { st = fs.statSync(NTIS_KIAT); } catch (e) {  }
+    if (!st || Date.now() - st.mtimeMs > 30 * 864e5) {
+      try { fs.mkdirSync(path.dirname(NTIS_KIAT), { recursive: true }); execFileSync('/usr/bin/python3', ['-I', path.join(__dirname, '공공파일', '받기.py'), '15071136', path.dirname(NTIS_KIAT)], { timeout: 60000 }); } catch (e) { out.notes.push('KIAT 파일 받기 실패 — ' + String(e.message).slice(0, 80)); }
+    }
+    try {
+      const txt = fs.readFileSync(NTIS_KIAT, 'utf8').replace(/^\uFEFF/, ''), L = txt.split(/\r?\n/), H = L[0].split(','), bi = H.indexOf('출원기관사업자등록번호'), yi = H.indexOf('성과발생년도'), ni = H.indexOf('발명의명칭'), oi = H.indexOf('출원등록기관');
+      for (let i = 1; i < L.length; i++) { if (L[i].indexOf(c.biz) < 0) continue; const x = L[i].split(','); if (!digits(x[bi]).split(/\D/).concat([digits(x[bi])]).some((v) => v.indexOf(c.biz) >= 0)) continue; out.kiat.push({ year: x[yi], org: x[oi], title: x.slice(ni).join(',').slice(0, 60) }); }
+      out.kiatFile = fs.statSync(NTIS_KIAT).mtime.toISOString().slice(0, 10);
+    } catch (e) { out.notes.push('KIAT 파일 읽기 실패 — ' + String(e.message).slice(0, 80)); }
+  }
+  return { data: out, raw: JSON.stringify(out).slice(0, 800) };
+};
+SRC.kised = async (c, get) => {
+  const r = await get(D + 'B552735/kisedCertService01/getCorporateInformation01', { 'cond[brno::EQ]': c.biz, page: '1', perPage: '10', returnType: 'json' });
+  const j = JSON.parse(r.text); const it = arr(j.data).filter((x) => digits(x.brno) === c.biz).sort((a, b) => String(b.confmdoc_isu_dt).localeCompare(String(a.confmdoc_isu_dt)));
+  return { data: { found: it.length > 0, issue: it[0] ? ymd(it[0].confmdoc_isu_dt) : '', expire: it[0] ? ymd(it[0].confmdoc_expr_dt) : '', name: it[0] ? it[0].ntrp_nm : '', type: it[0] ? it[0].ntrp_type_nm : '' }, raw: r.text };
+};
+function smpp(ep, kind) {
+  return async (c, get) => {
+    const r = await get(D + 'B550598/' + ep, { bsnmNo: c.biz, pageNo: '1', numOfRows: '10' });
+    const code = xmlTag(r.text, 'resultCode');
+    if (code === '90' || /매칭데이터가 존재하지/.test(r.text)) return { data: { found: false }, raw: r.text };
+    if (code && code !== '00') throw new Error(errMsg(r.status, r.text));
+    const it = xmlItems(r.text);
+    return { data: { found: it.length > 0, kind, rows: it.slice(0, 5).map((x) => ({ name: x.entrpsNm || '', valid: x.validPdDe || x.sportPd || '', early: x.earlyValidPdDe || '', prd: x.detailPrdnm || x.minduty || '' })) }, raw: r.text };
+  };
+}
+SRC.smppKi = smpp('smppKiCertInfo/getKiCertInfo', '창업기업 확인');
+SRC.smppPf = smpp('smppPfCertInfo/getPfCertInfo', '성능인증');
+SRC.smppWn = smpp('smppWnCertInfo/getWnCertInfo', '상생협력 확인');
+SRC.bizinfo = async (c, get) => {
+  const r = await get(D + '1421000/bizinfo/pblancBsnsService', { dataType: 'json', pageNo: '1', numOfRows: '100' });
+  const j = JSON.parse(r.text); const h = (j.response || {}).header || {};
+  if (h.resultCode && h.resultCode !== '00') throw new Error('기업마당 ' + h.resultCode + ' ' + h.resultMsg);
+  const it = arr((((j.response || {}).body || {}).items || {}).item);
+  return { data: { rows: it.map((x) => ({ t: x.pblancNm, url: x.pblancUrl, org: x.jrsdInsttNm, exc: x.excInsttNm, field: x.pldirSportRealmLclasCodeNm, trg: x.trgetNm, per: x.reqstBeginEndDe, tags: x.hashtags || '' })) }, raw: r.text.slice(0, 2000) };
+};
+SRC.kstartup = async (c, get) => {
+  const r = await get(D + 'B552735/kisedKstartupService02/getAnnouncementInformation02', { page: '1', perPage: '200', returnType: 'json', 'cond[rcrt_prgs_yn::EQ]': 'Y' });
+  const j = JSON.parse(r.text);
+  return { data: { total: j.totalCount, rows: arr(j.data).map((x) => ({ t: x.biz_pbanc_nm, url: x.detl_pg_url, org: x.pbanc_ntrp_nm, field: x.supt_biz_clsfc, rgn: x.supt_regin || '', enyy: x.biz_enyy || '', age: x.biz_trgt_age || '', trg: x.aply_trgt || '', s: x.pbanc_rcpt_bgng_dt, e: x.pbanc_rcpt_end_dt, sn: x.pbanc_sn })) }, raw: r.text.slice(0, 2000) };
+};
+SRC.kibo = async (c, get, deps, ctx) => {
+  const pats = ((ctx.kipo || {}).data || {}).recentPatents || [];
+  if (!pats.length) return { data: { rows: [], skipped: '살아 있는 특허 없음 — 부르지 않음' }, raw: '' };
+  const rows = []; let raw = '';
+  await Promise.all(pats.map(async (p) => {
+    const r = await get(D + 'B553694/KiboOpenApi/PatentNstcMapping', { appnum: p.appl });
+    if (!raw) raw = r.text.slice(0, 1200);
+    const j = JSON.parse(r.text); const it = (((j.response || {}).body) || {}).item;
+    if (it) rows.push({ appl: p.appl, title: p.title, l: it.lclsCdnm, m: it.mclsfCdnm, d: it.dtlDomCdnm });
+  }));
+  return { data: { rows, asked: pats.length }, raw };
+};
+SRC.nps = async (c, get, deps) => {
+  if (!c.name) throw new Error('회사 이름이 없어 못 부름(국민연금은 이름으로 거름)');
+  delete require.cache[require.resolve(NPS)]; const N = require(NPS);
+  const y = +c.today.slice(0, 4);
+  const r = await N.lookup({ biz: c.biz, name: c.name, years: [y - 3, y - 2, y - 1, y], old: false, pick: c.pick }, deps.npsDeps || {});
+  if (!r.ok) { const e = new Error(r.error); e.cands = r.candidates; throw e; }
+  return { data: r, raw: JSON.stringify({ chosen: r.chosen, apiRange: r.apiRange, years: Object.fromEntries(Object.entries(r.years).map(([k, v]) => [k, { filled: v.filled, avg: v.avg }])) }) };
+};
+SRC.dart = async (c) => {
+  if (!c.name) throw new Error('회사 이름이 없어 못 부름');
+  const out = await new Promise((ok, no) => execFile('python3', [path.join(__dirname, 'DART.py'), c.name, '--json'], { timeout: T20, maxBuffer: 8 << 20 }, (e, so, se) => (so ? ok(so) : no(new Error(String(se || (e && e.message) || '').trim().slice(-200))))));
+  if (/회사 목록에 .*없음/.test(out)) return { data: { found: false, why: 'DART 에 없음(공시 안 하는 회사)' }, raw: out.slice(0, 1500) };
+  const j = JSON.parse(out); const g = j['기업개황'] || {};
+  if (!g.bizr_no) return { data: { found: false, why: 'DART 에 없음(공시 안 하는 회사)' }, raw: out.slice(0, 1500) };
+  if (digits(g.bizr_no) !== c.biz) return { data: { found: false, why: 'DART 의 같은 이름 회사 사업자번호가 다름(' + g.corp_name + ' ' + g.bizr_no + ') — 안 씀' }, raw: out.slice(0, 1500) };
+  const fin = (j['재무'] || []).map((x) => ({ y: x['연도'], sales: (x['계정_원'] || {})['매출액'], assets: (x['계정_원'] || {})['자산총계'] }));
+  return { data: { found: true, name: g.corp_name, est: ymd(g.est_dt), cls: g.corp_cls, ind: g.induty_code, addr: g.adres, ceo: g.ceo_nm, fin }, raw: out.slice(0, 1500) };
+};
+const SRC_NAME = { ntis: '국가R&D 과제(NTIS·KIAT)', koita: '산기협 연구소·전담부서 검색', nts: '국세청 사업자 상태', kcomwel: '근로복지공단 고용보험', pps: '조달청 업체정보', kipo: '지식재산처 권리목록', mma: '병무청 전문연구요원 지정업체', kised: '창업진흥원 창업기업확인서', smppKi: '유통원 창업기업 확인서', smppPf: '유통원 성능인증', smppWn: '유통원 상생협력 확인서', bizinfo: '기업마당 지원사업 공고', kstartup: 'K-Startup 공고', kibo: '기보 특허 기술분류', nps: '국민연금 가입 사업장', dart: 'DART 기업개황' };
+const SRC_T = { kipo: T40, nps: T40, kibo: T20 + 5000 };
+
+const SIDO = [['전남광주', '전남광주'], ['서울', '서울'], ['부산', '부산'], ['대구', '대구'], ['인천', '인천'], ['광주', '광주'], ['대전', '대전'], ['울산', '울산'], ['세종', '세종'], ['경기', '경기'], ['강원', '강원'], ['충북', '충북'], ['충청북', '충북'], ['충남', '충남'], ['충청남', '충남'], ['전북', '전북'], ['전라북', '전북'], ['전남', '전남'], ['전라남', '전남'], ['경북', '경북'], ['경상북', '경북'], ['경남', '경남'], ['경상남', '경남'], ['제주', '제주']];
+
+function sameSido(a, sd) { if (!a || !sd) return false; if (a === sd) return true; const g = ['전남', '광주', '전남광주']; return g.includes(a) && g.includes(sd) && (a === '전남광주' || sd === '전남광주'); }
+function sidoOf(addr) { const a = String(addr || '').trim(); for (const [k, v] of SIDO) if (a.indexOf(k) === 0) return v; return ''; }
+
+function facts(c, S, emp) {
+  const ok = (k) => S[k] && S[k].ok ? S[k].data : null;
+  const F = { biz: c.biz, today: c.today, src: {} };
+  const nts = ok('nts'), kc = ok('kcomwel'), pps = ok('pps'), kp = ok('kipo'), mma = ok('mma'), ki = ok('kised'), sk = ok('smppKi'), pf = ok('smppPf'), wn = ok('smppWn'), nps = ok('nps'), dart = ok('dart'), kb = ok('kibo');
+  F.name = c.name || (pps && pps.found && pps.name) || (kc && kc.name) || (ki && ki.name) || '';
+  F.status = nts ? (nts.found ? nts.stt + (nts.end ? ' (' + ymdTxt(nts.end) + ')' : '') : '국세청에 없는 번호') : null;
+  F.alive = nts ? nts.found && /계속/.test(nts.stt) : null;
+  F.taxType = nts && nts.taxType || '';
+
+  const nm = [F.name, kc && kc.name, pps && pps.name, nps && nps.chosen && nps.chosen.name].filter(Boolean).join(' ');
+  F.corp = (dart && dart.found) || /주식회사|\(주\)|㈜|유한회사|\(유\)|법인/.test(nm) || (ki && ki.type === '법인기업') ? '법인' : (ki && ki.type === '개인기업') ? '개인' : nm ? '개인 추정(이름에 법인 표시 없음)' : '';
+
+  const ests = [];
+  if (dart && dart.found && dart.est) ests.push({ d: dart.est, s: 'DART 설립일' });
+  if (pps && pps.found && pps.open) ests.push({ d: pps.open, s: '조달청 개업일' });
+  if (kc && kc.est) ests.push({ d: kc.est, s: '고용보험 성립일' });
+  if (nps && nps.chosen && ymd(nps.chosen.adopted)) ests.push({ d: ymd(nps.chosen.adopted), s: '국민연금 적용일' });
+  ests.sort((a, b) => a.d.localeCompare(b.d));
+  F.estAll = ests;
+  const main = ests.find((x) => /DART|조달/.test(x.s)) || ests[0];
+  F.est = main ? main.d : ''; F.estSrc = main ? main.s : '';
+  if (F.est) { const t = c.today; F.age = Math.floor(((+t.slice(0, 4) - +F.est.slice(0, 4)) + ((+t.slice(4, 8) - +F.est.slice(4, 8)) / 10000)) * 10) / 10; let n = +t.slice(0, 4) - +F.est.slice(0, 4); if (t.slice(4) < F.est.slice(4)) n--; F.ageY = n; } else { F.age = null; F.ageY = null; }
+
+  const addr = (pps && pps.found && pps.addr) || (dart && dart.found && dart.addr) || (nps && nps.chosen && nps.chosen.addr) || (kc && kc.addr) || '';
+  F.addr = addr; F.sido = sidoOf(addr) || (pps && sidoOf(pps.rgn)) || '';
+  F.addrSrc = (pps && pps.found && pps.addr) ? '조달청' : (dart && dart.found && dart.addr) ? '금융감독원 DART' : (nps && nps.chosen && nps.chosen.addr) ? '국민연금공단' : (kc && kc.addr) ? '근로복지공단' : (pps ? '조달청' : '');
+  F.capital = F.sido ? ['서울', '경기', '인천'].includes(F.sido) : null;
+  F.overcrowd = F.sido === '서울' ? true : F.sido && !['경기', '인천'].includes(F.sido) ? false : null;
+
+  F.emp = { kcomwel: kc ? kc.emp : null, pps: pps && pps.found ? pps.emp : null, nps: null, sites: kc ? kc.sites : null };
+  F.npsYears = null;
+  if (nps) {
+    const ys = Object.keys(nps.years).sort(); F.npsYears = ys.map((y) => ({ y: +y, avg: nps.years[y].avg, filled: nps.years[y].filled }));
+    const lastYm = (nps.apiRange || [])[1]; const lm = lastYm && nps.months[lastYm]; F.emp.nps = lm && lm.cnt != null ? lm.cnt : null; F.emp.npsYm = lastYm || '';
+    F.npsChosen = nps.chosen;
+  }
+  F.empBest = F.emp.kcomwel != null ? F.emp.kcomwel : F.emp.nps != null ? F.emp.nps : F.emp.pps;
+  F.empBestSrc = F.emp.kcomwel != null ? '고용보험 상시인원' : F.emp.nps != null ? '국민연금 가입자' : F.emp.pps != null ? '조달청 종업원수' : '';
+
+  F.empAns = emp && Object.keys(emp).length ? emp : null;
+  F.empYears = (F.npsYears || []).map((x) => Object.assign({ src: 'nps' }, x));
+  if (F.empAns) {
+    Object.keys(F.empAns).forEach((y) => { const ex = F.empYears.filter((x) => x.y === +y)[0]; if (ex && ex.avg != null) return; if (ex) { ex.avg = F.empAns[y]; ex.src = 'ans'; ex.filled = 12; } else F.empYears.push({ y: +y, avg: F.empAns[y], filled: 12, src: 'ans' }); });
+    F.empYears.sort((p, q) => p.y - q.y);
+    if (F.empBest == null) { const L = F.empYears.filter((x) => x.src === 'ans' && x.avg != null).pop(); if (L) { F.empBest = L.avg; F.empBestSrc = '질문 답(직원 수)'; } }
+  }
+  const lblOf = (xs) => { const k = [...new Set(xs.map((x) => x.src))]; return k.length === 1 && k[0] === 'ans' ? '질문 답(직원 수)' : k.includes('ans') ? '국민연금·질문 답(직원 수)' : '국민연금'; };
+
+  F.trend = null;
+  { const v = F.empYears.filter((x) => x.avg != null); if (v.length >= 2) { const a = v[v.length - 2], b = v[v.length - 1]; F.trend = { from: a.y, to: b.y, a: a.avg, b: b.avg, diff: Math.round((b.avg - a.avg) * 100) / 100, partial: b.filled < 12 || a.filled < 12, src: lblOf([a, b]) }; } }
+  F.incYears = F.empYears.filter((x, i, A) => i > 0 && x.avg != null && A[i - 1].avg != null && x.avg > A[i - 1].avg).map((x) => x.y);
+  { const all = []; F.empYears.forEach((x, i, A) => { if (i > 0 && x.avg != null && A[i - 1].avg != null && x.avg > A[i - 1].avg) all.push(x, A[i - 1]); }); F.incSrc = all.length ? lblOf(all) : '국민연금'; }
+  F.trendLbl = (F.trend ? F.trend.src : '국민연금') + ' 인원'; F.trendAvg = F.trend && F.trend.src !== '국민연금' ? '년 ' : '년 평균 '; F.incLbl = F.incSrc + ' 인원';
+  F.industry = (nps && nps.chosen && nps.chosen.industry) || (kc && kc.ind) || '';
+  F.indSrc = (nps && nps.chosen && nps.chosen.industry) ? '국민연금공단' : (kc && kc.ind) ? '근로복지공단' : '';
+  F.mnfct = pps && pps.found ? pps.mnfct : '';
+
+  F.pat = kp ? { total: kp.total, seen: kp.seen, sample: kp.sample, kinds: kp.kinds, recent: kp.recentPatents } : null;
+
+  F.patLive = kp && !kp.sample ? ((kp.kinds['특허'] || {}).live || 0) : null;
+  F.patRecent = kp && !kp.sample ? ((kp.kinds['특허'] || {}).recent || 0) + ((kp.kinds['실용신안'] || {}).recent || 0) : null;
+  F.patMany = kp && kp.sample ? kp.total : null;
+  F.nstc = kb && kb.rows ? kb.rows : null; F.nstcAsked = kb && kb.asked ? kb.asked : 0;
+
+  F.mma = mma ? mma.rows : null;
+  const kt = S.koita && S.koita.ok ? S.koita.data : null;
+  const nt = S.ntis && S.ntis.ok ? S.ntis.data : null;
+  F.ntis = nt ? { key: nt.key, projects: nt.projects, kiat: nt.kiat, total: nt.total } : null;
+  F.lab = kt ? { n: kt.total, labs: kt.rows.filter((x) => /연구소/.test(x.kind)).length, depts: kt.rows.filter((x) => /전담/.test(x.kind)).length, rows: kt.rows.slice(0, 10) } : null;
+  F.startCert = (ki && ki.found) ? { src: '창업진흥원', issue: ki.issue, expire: ki.expire } : (sk && sk.found && sk.rows[0]) ? { src: '유통원', valid: sk.rows[0].valid, early: sk.rows[0].early } : (ki || sk) ? false : null;
+  F.pf = pf ? pf.found : null; F.wn = wn ? wn.found : null;
+  F.pps = pps ? pps.found : null;
+  F.dart = dart && dart.found ? { cls: dart.cls, fin: dart.fin } : dart ? false : null;
+
+  if (c.size && /^(sme|mid|large)$/.test(c.size)) { F.size = c.size; F.sizeWhy = '규모 칸에서 고름'; }
+  else if (F.empBest != null) { F.size = F.empBest >= 1000 ? 'large' : F.empBest >= 300 ? 'mid' : 'sme'; F.sizeWhy = '가정 — ' + F.empBestSrc + ' ' + F.empBest.toLocaleString('ko-KR') + '명으로만 어림(1,000명↑ 일반 · 300명↑ 중견 · 그 아래 중소) · 실제 중소기업 판정은 업종별 매출·자산·관계기업 기준 → 규모 칸에서 바꿈'; }
+  else { F.size = 'sme'; F.sizeWhy = '가정 — 인원 자료가 없어 중소로 둠 → 규모 칸에서 바꿈'; }
+  F.sizeTxt = { sme: '중소기업', mid: '중견기업', large: '일반기업' }[F.size];
+  return F;
+}
+
+function annPick(F, S) {
+  const out = { kstartup: [], bizinfo: [], kstartupTotal: 0, bizinfoTotal: 0 };
+  const today = F.today, sd = F.sido;
+  const ks = S.kstartup && S.kstartup.ok ? S.kstartup.data.rows : null;
+  if (ks) {
+    out.kstartupTotal = ks.length;
+    const bucket = F.ageY == null ? null : F.ageY < 1 ? '1년미만' : F.ageY < 2 ? '2년미만' : F.ageY < 3 ? '3년미만' : F.ageY < 5 ? '5년미만' : F.ageY < 7 ? '7년미만' : F.ageY < 10 ? '10년미만' : null;
+    out.kstartup = ks.filter((x) => (!x.e || x.e >= today)
+      && (!x.enyy || (F.age != null && (x.enyy.match(/(\d+)년미만/g) || []).some((v) => F.age < parseInt(v, 10))))
+      && (!x.rgn || /전국/.test(x.rgn) || (sd && x.rgn.split(/[,\s]+/).some((v) => sameSido(sidoOf(v) || v, sd))))
+      && (!x.trg || /일반기업|1인 창조기업|일반인/.test(x.trg)))
+      .sort((a, b) => String(a.e || '99999999').localeCompare(String(b.e || '99999999')))
+      .map((x) => ({ t: x.t, url: x.url, org: x.org, field: x.field, rgn: x.rgn, enyy: x.enyy, end: x.e, why: [x.enyy ? '업력 조건 ' + x.enyy.replace(/,/g, '·') : '업력 제한 없음', x.rgn ? '지역 ' + x.rgn : ''].filter(Boolean).join(' · ') }));
+    out.kstartupBucket = bucket || (F.ageY == null ? '업력 모름' : '10년↑');
+  }
+  const bi = S.bizinfo && S.bizinfo.ok ? S.bizinfo.data.rows : null;
+  if (bi) {
+    out.bizinfoTotal = bi.length;
+    const allSido = ['전남광주', '서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
+    out.bizinfo = bi.filter((x) => {
+      const end = digits(String(x.per || '').split('~')[1] || ''); if (end.length === 8 && end < today) return false;
+      const head = (String(x.t).match(/^\s*\[([^\]]+)\]/) || [])[1] || '';
+      const tagS = allSido.filter((s) => (',' + x.tags + ',').indexOf(',' + s + ',') >= 0);
+
+      let local = head ? allSido.filter((s) => head.indexOf(s) >= 0) : [];
+      if (!local.length) { const o = sidoOf(x.org); if (o) local = [o]; }
+      if (!local.length && tagS.length === 1) local = tagS;
+      if (local.length && !local.some((v) => sameSido(v, sd))) return false;
+      if (F.ageY != null && F.ageY >= 7 && /창업/.test(x.field || '') && /예비|초기|청년창업/.test(x.t)) return false;
+      return true;
+    }).map((x) => ({ t: x.t, url: x.url, org: x.org, field: x.field, trg: x.trg, per: x.per, why: [x.field, x.trg].filter(Boolean).join(' · ') }));
+  }
+  return out;
+}
+
+const Y = 'yes', A = 'ask', N = 'no';
+const sz = (F) => F.sizeTxt + (F.sizeWhy && /^가정/.test(F.sizeWhy) ? '(가정)' : '');
+const ageTxt = (F) => (F.ageY == null ? '업력 모름' : '업력 ' + F.ageY + '년(' + F.estSrc + ' ' + ymdTxt(F.est) + ')');
+const GEORI_ALL = [
+
+  { id: 'T1', g: '세금', name: '가업승계 — 현행 요건으로 할 수 있는 마지막 기간',
+    judge: (F) => F.ageY == null ? [A, '설립일을 못 불러옴 → 대표 경영 기간 확인'] : F.ageY >= 10 ? [Y, ageTxt(F) + ' — 경영기간 10년 요건 넘음(대표 취임일은 등기로 확인)'] : [N, ageTxt(F) + ' — 경영기간 10년 미만'],
+    say: ['대표 회사가 업력 ○○년이라 지금 법으로는 가업상속공제·증여세 과세특례 대상 경영기간(10년)을 넘었습니다', '국회 통과 개정안은 2027.7.1. 부터 경영기간 요건이 30년(증여특례 20년)으로 바뀝니다 — 업력 10~30년 회사는 2027.6.30. 전 실행 여부를 먼저 검토하셔야 합니다'],
+    law: ['상증법 §18의2① 「피상속인이 10년 이상 계속하여 경영한 기업 … 10년 이상 20년 미만: 300억원 … 30년 이상: 600억원」', '조특법 §30의6① 「60세 이상의 부모로부터 가업 … 10억원을 공제하고 세율을 100분의 10」', '개편(2027.7.1. 시행) = 2026.12.2. 국회 통과 · 공포 전 → 확인 필요'],
+    ask: ['대표가 대표이사로 일하신 기간(취임일)은요?', '부모님(주주) 나이가 60세 이상이신가요?'], doc: '세금거리 §1(24줄)' },
+  { id: 'T2', g: '세금', name: '중소기업 특별세액감면(조특법 §7)',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 중소기업만 감면'] : [A, sz(F) + ' · ' + (F.capital == null ? '지역 모름' : F.capital ? '수도권(' + F.sido + ')' : '수도권 밖(' + F.sido + ')') + (F.industry ? ' · 업종 ' + F.industry : '') + ' → 감면 업종·소기업 여부와 신고서 확인'],
+    say: ['제조업 · 수도권 밖 · 소기업이면 법인세의 30% 감면(한도 1억)입니다 — 지난 5년 신고에서 빠졌으면 경정청구로 돌려받으실 수 있습니다', '통합고용세액공제와 같은 해에 함께 받을 수 있는지(중복 제한)는 세무조정계산서로 확인해 드리겠습니다'],
+    law: ['조특법 §7① 「2028년 12월 31일 이전에 끝나는 과세연도까지 … 소기업이 수도권 외 … 100분의 30 … 한도 … 1억원」', '소기업 매출 기준(중소기업기본법 시행령 별표) — 확인 필요'],
+    ask: ['지난 5년 법인세 신고서의 「공제감면세액 계산서」를 볼 수 있나요?'], doc: '세금거리 §3(60줄) · 전수 1-2(89줄)' },
+  { id: 'T3', g: '세금', name: '근로소득증대 세액공제(조특법 §29의4)',
+    judge: (F) => !F.trend ? [A, '인원 추이를 못 봄 → 원천세 급여 자료로 확인'] : F.trend.diff >= 0 ? [A, F.trendLbl + ' ' + F.trend.from + F.trendAvg + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명(줄지 않음) → 평균임금 증가율은 급여 자료로'] : [N, F.trendLbl + ' ' + F.trend.from + '년 ' + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명으로 줄어듦 — 「상시근로자 수가 직전 … 보다 크거나 같을 것」 요건 어려움(어림)'],
+    say: ['인원을 줄이지 않고 평균임금을 직전 3년 평균보다 더 올리신 경우 초과분의 20%(중견 10%)를 법인세에서 공제받습니다'],
+    law: ['조특법 §29의4① 「2028년 12월 31일이 속하는 과세연도까지 직전 3년 평균 초과 임금증가분의 100분의 20(중견기업의 경우에는 100분의 10)」', '요건 「상시근로자 수가 직전 … 보다 크거나 같을 것」'],
+    ask: ['지난 3년 직원 1인당 평균 급여가 얼마나 올랐나요?'], doc: '세금거리 §4(71줄)' },
+  { id: 'T4', g: '세금', name: '법인전환 이월과세(조특법 §32)',
+    judge: (F) => F.corp === '법인' ? [N, '이미 법인'] : F.alive === false ? [N, '사업자 상태 ' + (F.status || '') ] : /개인/.test(F.corp) ? [A, '개인사업자 추정' + (F.empBest != null ? ' · 인원 ' + F.empBest + '명' : '') + ' → 사업용 부동산·소득 규모 확인'] : [A, '법인/개인 구분 못 함'],
+    say: ['개인사업 규모가 커지신 경우 사업용 부동산을 현물출자로 법인에 넘기며 양도세를 이월과세 받는 법인전환을 검토하실 때입니다'],
+    law: ['조특법 §32① 「사업용고정자산을 현물출자하거나 … 법인 … 으로 전환하는 경우 … 이월과세를 적용받을 수 있다. 다만 … 주택 … 은 제외」', '⑤ 「설립등기일부터 5년 이내 … 주식 … 100분의 50 이상을 처분하는 경우」 추징'],
+    ask: ['사업용 부동산(공장·사옥)이 개인 명의인가요?'], doc: '세금거리 §6(93줄)' },
+  { id: 'T5', g: '세금', name: '통합투자세액공제(조특법 §24)',
+    judge: (F) => [A, '공공자료로는 설비 투자액이 안 보임' + (F.dart && F.dart.fin && F.dart.fin.length ? ' · DART 재무(외감) 있음 → 유형자산 증가 확인' : '') ],
+    say: ['설비를 산 해에는 중소기업 투자액의 10%(직전 3년 평균 초과분 10% 추가)를 공제받습니다'],
+    law: ['조특법 §24①2호가목 「4) … 그 밖의 자산 … 가) 중소기업의 경우: 100분의 10 … 다) 중견기업 100분의 5」, 나목 「직전 3년간 연평균 투자 … 초과하는 … 100분의 10」'],
+    ask: ['최근 3년 기계·설비를 산 해가 있나요?'], doc: '세금거리 §9(119줄)' },
+  { id: 'T6', g: '세금', name: '지난 5년 놓친 공제 돌려받기(경정청구)',
+    judge: (F) => F.incYears && F.incYears.length ? [Y, F.incLbl + '이 늘어난 해 : ' + F.incYears.join(', ') + (F.incSrc === '국민연금' ? '년(해마다 있는 달 평균 · 어림)' : F.incSrc === '질문 답(직원 수)' ? '년(질문 답)' : '년(해마다 있는 달 평균, 질문 답 · 어림)') + ' → 고용 공제 신고 여부 점검'] : [A, '인원 증가 해를 못 봄 → 신고서 「공제감면세액 계산서」로 점검'],
+    say: ['연구소 인정일 뒤 연구비, 고용 증가, 육아휴직 복귀 공제를 신고서에서 빠뜨렸으면 5년 안에 돌려받습니다', '2021~2024년에 인원이 늘었으면 옛 고용증대·사회보험료 세액공제를 빠뜨렸는지 — 2021년분(12월 결산 법인)은 2027.3.31. 이 마지막입니다'],
+    law: ['국기법 §45의2① 「법정신고기한이 지난 후 5년 이내에 … 청구할 수 있다」', '조특법 §144① 「다음 과세연도 개시일부터 10년 이내에 끝나는 각 과세연도에 이월하여」'],
+    ask: ['지난 5년 법인세 신고서의 「공제감면세액 계산서」를 볼 수 있나요?'], doc: '세금거리 §2(42줄) · 전수 6-3(312줄)' },
+  { id: 'T7', g: '세금', name: '사회적기업·장애인 표준사업장 감면(조특법 §85의6)',
+    judge: () => [A, '인증 목록 API 없음(🔑) — 인증 받았는지 질문'],
+    say: ['사회적기업이나 장애인 표준사업장 인증을 받으시면 처음 소득이 난 해부터 2년간 법인세 100%, 그 다음 2년 50%를 감면받습니다'],
+    law: ['조특법 §85의6① 「2028년 12월 31일까지 사회적기업으로 인증받은 … 2년 이내 … 100분의 100 … 그 다음 2년 … 100분의 50」'],
+    ask: ['사회적기업·장애인 표준사업장 인증을 받으신 적이 있나요?'], doc: '세금거리 §10(125줄)', low: true },
+
+  { id: 'E1', g: '고용', name: '통합고용세액공제(조특법 §29의8①)', amount: true,
+    judge: (F, R) => {
+      if (!F.trend) { const s = R.src.nps; return [A, s && s.cands && s.cands.length ? '국민연금 사업장 후보 ' + s.cands.length + '곳(' + s.cands.slice(0, 2).map((x) => x.name).join(', ') + ') — 본사 사업장이 따로 등록됐을 수 있음 → 후보를 고르거나 원천세 자료로' : '국민연금 인원을 못 불러옴 → 원천세 자료로']; }
+      const e = R.est; const amt = e ? ' · 어림 ' + e.won.toLocaleString('ko-KR') + '원(' + e.year + '년 · ' + e.size + ' · 청년등 0% 가정)' : '';
+      if (F.trend.diff > 0 && e && e.won === 0) return [A, F.trendLbl + ' ' + F.trend.from + F.trendAvg + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명(+' + F.trend.diff + ')이지만 ' + e.size + '·청년등 0% 가정이면 어림 0원 — ' + (F.size === 'large' ? '일반기업은 청년등 증가분만 공제 → 청년 인원 확인' : '최소 증가 인원 미달 등 → 원천세 자료로 확인')];
+      return F.trend.diff > 0 ? [Y, F.trendLbl + ' ' + F.trend.from + F.trendAvg + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명(+' + F.trend.diff + ')' + amt] : [A, F.trendLbl + ' ' + F.trend.from + '년 ' + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명(늘지 않음)' + amt + ' → 전전·전전전 해 대비는 원천세 자료로'];
+    },
+    say: ['연금 가입자 기준으로 20○○년에 ○명 늘었습니다 — 통합고용세액공제 대상인지 원천세 신고서로 확인해 드리겠습니다'],
+    law: ['조특법 §29의8① 「2026년 12월 31일이 속하는 과세연도부터 2028년 12월 31일이 속하는 과세연도까지 … 상시근로자의 수가 직전 3개 과세연도 … 중 1개 이상 과세연도의 상시근로자의 수보다 증가한 경우」', '계산 = 고용세액공제 시뮬레이터'],
+    ask: ['직원 중 청년(15~34세)·장애인·60세 이상은 몇 명인가요?', '원천징수이행상황신고서(월별 인원)를 받을 수 있나요?'], doc: '세금거리 §2(42줄)', goyong: true },
+  { id: 'E2', g: '고용', name: '정규직 전환 지원금 + 정규직 전환 세액공제(옛)',
+    judge: (F) => F.empBest == null ? [A, '인원 모름'] : F.empBest < 5 ? [N, F.empBestSrc + ' ' + F.empBest + '명 — 지원금은 피보험자 5인 이상'] : F.empBest < 30 ? [Y, F.empBestSrc + ' ' + F.empBest + '명 — 30인 미만 지원 구간'] : [A, F.empBestSrc + ' ' + F.empBest.toLocaleString('ko-KR') + '명 — 장려금 금액 원문은 30인 미만 구간만 → 2024년 전환분 세액공제(경정청구)만 확인'],
+    say: ['30인 미만 회사가 기간제 직원을 정규직으로 바꾸면 1인당 월 20만원(연 240만원)을 받고, 장려금으로 월 40만원(연 480만원)을 1년간 따로 받습니다. 피보험자의 30%까지입니다', '2024년에 정규직으로 바꾼 직원이 있으면 1인당 1,300만원 세액공제를 빠뜨렸는지 경정청구로 확인하겠습니다'],
+    law: ['고용노동부 고시 2026-52 별표 6 「30인 미만 기업 20만원 240만원」, 「30인 미만 기업 40만원 480만원」, 「전체 피보험자 수 5인 이상인 경우에 한함」', '조특법 §29의8④ 「2024년 1월 1일부터 2024년 12월 31일까지 … 전환」 → 1,300만원(중견 900만원)'],
+    ask: ['2024년에 기간제를 정규직으로 바꾼 직원이 있나요?'], doc: '전수 4-1(199줄)' },
+  { id: 'E3', g: '고용', name: '육아휴직 — 출산육아기 장려금 + 복귀자 세액공제',
+    judge: (F) => F.empBest === 0 ? [N, '직원 없음'] : [A, '공공자료에 육아휴직 자료 없음 → 인사 자료 질문' + (F.size === 'large' ? ' · 복귀자 공제는 중소·중견만' : '')],
+    say: ['직원에게 육아휴직을 허용하면(만 12개월 이내 자녀) 첫 3개월은 월 100만원, 그 뒤는 월 30만원을 받습니다', '6개월 넘게 육아휴직한 직원이 복귀하면 1인당 1,300만원 세액공제입니다(2026.12.31. 복직분까지, 개정안은 2027년까지)'],
+    law: ['고시 2026-52 별표 5 「첫 3개월 100만원 / 이후 육아휴직 기간 30만원」', '조특법 §29의8⑤ 「육아휴직 기간이 연속하여 6개월 이상」, 「1,300만원(중견기업의 경우에는 900만원)」'],
+    ask: ['최근 육아휴직을 쓰고 복귀한 직원이 있나요?'], doc: '전수 4-2(210줄)' },
+  { id: 'E4', g: '고용', name: '고용촉진장려금(취업취약계층 채용)',
+    judge: (F) => F.empBest === 0 ? [N, '직원 없음'] : [A, '채용 계획 질문(지정 프로그램 이수자)'],
+    say: ['취업이 어려운 분(장기실업, 중증장애 등 지정 프로그램 이수자)을 채용하시면 1인당 연 720만원(중소)을 받습니다'],
+    law: ['고시 2026-52 별표 3 「우선지원대상기업 720만원 360만원 / 중견기업 720만원 360만원 / 대규모기업 360만원 180만원」'],
+    ask: ['앞으로 1년 안에 채용 계획이 있으신가요?'], doc: '전수 4-3(220줄)', low: true },
+  { id: 'E5', g: '고용', name: '두루누리 사회보험료 지원',
+    judge: (F) => F.empBest == null ? [A, '인원 모름'] : F.empBest < 10 ? [Y, F.empBestSrc + ' ' + F.empBest + '명 — 10명 미만'] : [N, F.empBestSrc + ' ' + F.empBest.toLocaleString('ko-KR') + '명 — 10명 미만 사업장만'],
+    say: ['근로자 10명 미만 사업장은 저임금 직원의 고용보험료와 국민연금 일부를 나라가 대신 내 줍니다'],
+    law: ['징수법 §21①, 시행령 §28①1호 가목 「근로자인 피보험자 … 의 수가 월평균 10명 미만」 · 보수 기준·지원율 고시 → 확인 필요'],
+    ask: [], doc: '전수 4-5(234줄)' },
+
+  { id: 'R1', g: '연구개발·특허', name: '연구소 인정 → 연구원 인건비 공제(조특법 §10)',
+    judge: (F) => {
+      const m = F.mma && F.mma.length ? '병무청 전문연구요원 지정업체(' + F.mma.map((x) => x.year + '년 선정').join(', ') + ') = 연구소 있음 간접 표시' : '';
+      const p = F.patLive ? '살아 있는 특허 ' + F.patLive + '건' : F.patMany ? '특허 등 ' + F.patMany.toLocaleString('ko-KR') + '건(너무 많아 앞 ' + F.pat.seen + '건만 받음)' : '';
+      const lb = F.lab && F.lab.n > 0 ? '산기협 공개 검색 : ' + [F.lab.labs ? '연구소 ' + F.lab.labs + '곳' : '', F.lab.depts ? '전담부서 ' + F.lab.depts + '곳' : ''].filter(Boolean).join(' · ') + '(' + F.lab.rows.slice(0, 2).map((x) => x.name).join(', ') + (F.lab.n > 2 ? ' 등' : '') + ') = 이미 인정' : '';
+      if (lb) return [Y, lb + (m ? ' · ' + m : '') + ' → 인정일 뒤 연구원 인건비 공제·연구활동비 비과세를 챙기는지 확인'];
+      const nl = F.lab && F.lab.n === 0 ? ' · 산기협 공개 검색에 없음(비공개일 수 있음)' : '';
+      if (m) return [Y, m + (p ? ' · ' + p : '') + nl + ' → 연구원 인건비를 공제에 넣었는지 점검'];
+      if (p) return [A, p + ' · 지정업체 아님' + nl + ' → 연구소(전담부서) 인정 여부 질문'];
+      return [A, (F.pat ? '특허 없음' : '특허 목록 못 불러옴') + nl + ' → 연구 인력 질문'];
+    },
+    say: ['연구소(전담부서) 인정을 받으면 연구원 인건비의 25%(중소)를 법인세에서 공제받습니다. 오너 가족 임원은 빠집니다', '연구원이 소기업 3명(창업 3년 안 2명), 중기업 5명, 중견 7명이면 연구소, 1명만 있어도 연구개발전담부서로 인정받습니다', '중소·벤처기업 연구소(전담부서)에서 연구에 직접 종사하는 직원의 연구활동비는 월 20만원까지 비과세됩니다'],
+    law: ['조특법 §10①3호 「나. … 중소기업인 경우: 100분의 25」, 「가. … 직전 과세연도 … 초과 … 중소기업의 경우에는 100분의 50」', '조특규 §7③ 「주주인 임원으로서 … 지배주주등 및 … 100분의 10을 초과하여 소유하는 주주 … 특수관계인」 제외', '연구소법 시행령 §6 「소기업 … 3명 … 창업일부터 3년까지는 2명」 「중기업 … 5명」 「중견기업 … 7명」 「연구개발부서: 1명 이상」', '소득령 §12 12호다목 「중소기업 또는 벤처기업의 기업부설연구소 … 연구개발전담부서 … 에서 연구활동에 직접 종사하는 자」 연구활동비 「월 20만원 이내」 비과세 (인증 활용 보탬 · 전수 11-7)'],
+    ask: ['연구소나 연구개발전담부서 인정서가 있으신가요? 인정일은 언제인가요?', '연구만 하는 직원이 몇 명이고, 그중 대표 가족이나 10% 넘는 주주가 있나요?'], doc: '전수 5-1(243줄) · 세금거리 §7(101줄) · 전수 11-7(556줄)' },
+  { id: 'R2', g: '연구개발·특허', name: '특허 팔기·빌려주기 감면(조특법 §12)',
+    judge: (F) => F.patMany ? [A, '특허 등 ' + F.patMany.toLocaleString('ko-KR') + '건 — 너무 많아 일부만 받음 → 팔거나 빌려줄 계획 질문'] : F.patLive == null ? [A, '특허 목록 못 불러옴'] : F.patLive > 0 ? [A, '살아 있는 특허 ' + F.patLive + '건' + (F.pat.sample ? '(표본)' : '') + ' → 남(특수관계인 아님)에게 팔거나 빌려줄 계획 질문'] : [N, '살아 있는 특허 없음'],
+    say: ['자체 개발 특허를 남에게 팔면 소득의 50%, 빌려주면 25%를 감면합니다. 현행 2026.12.31.까지, 개정안은 2027.12.31.까지입니다'],
+    law: ['조특법 §12① 「2026년 12월 31일까지 내국인에게 이전(… 특수관계인에게 이전한 경우는 제외) … 100분의 50」, ③ 대여 「100분의 25」', '개정안 「제12조제1항및제3항중 "2026년12월31일"을각각 "2027년12월31일"로」 — 공포 전'],
+    ask: ['회사 특허를 남에게 팔거나 빌려준 적·계획이 있나요?'], doc: '전수 1-1(58줄) · 세금거리 §7(101줄)',
+    due: [{ d: '20261231', what: '특허 이전 50%·대여 25% 감면', basis: '이전·대여일', note: '개정안 2027.12.31.(조특법 국회 통과 · 공포 전)' }] },
+  { id: 'R3', g: '연구개발·특허', name: '직무발명보상금',
+    judge: (F) => F.patMany ? [A, '특허 등 ' + F.patMany.toLocaleString('ko-KR') + '건 — 최근 출원 수는 일부만 받아 못 셈 → 보상 규정 질문'] : F.patRecent == null ? [A, '특허 목록 못 불러옴'] : F.patRecent > 0 ? [Y, '최근 5년 특허·실용신안 출원 ' + F.patRecent + '건' + (F.pat.sample ? '(표본)' : '') + ' → 보상 규정이 있으면 비과세·공제'] : [A, '최근 5년 출원 없음 → 보상 규정 질문'],
+    say: ['직무발명 보상 규정을 만들면 직원은 연 700만원까지 비과세, 회사는 보상금을 연구개발비 세액공제에 넣을 수 있습니다. 지배주주와 그 친족은 비과세에서 빠집니다'],
+    law: ['소득령 §17의3① 「연 700만원 이하의 금액」, ② 지배주주등과 친족 제외', '조특령 별표6 1호 다목 「직무발명보상금 지급으로 발생한 금액」'],
+    ask: ['직원 발명에 보상하는 규정이 있나요?'], doc: '전수 5-3(267줄)' },
+  { id: 'R4', g: '연구개발·특허', name: '연구소 부동산 지방세 감면(지특법 §46)',
+    judge: (F) => { const lb = F.lab && F.lab.labs > 0 ? '산기협 공개 검색 : 기업부설연구소 ' + F.lab.labs + '곳 인정(이미 인정 — 연구소 건물 감면 챙기는지 확인) · ' : F.lab && F.lab.n > 0 ? '산기협 공개 검색 : 전담부서만 ' + F.lab.depts + '곳(§46① 감면은 기업부설연구소만) · ' : '';
+      return F.size === 'large' ? [A, lb + sz(F) + ' — 감면율 다름(중소 60% 기준) → 확인 필요'] : [A, lb + '연구소 건물 취득·보유 질문' + (F.capital ? ' · 수도권(' + F.sido + ') → 45%' : F.capital === false ? ' · 수도권 밖 → 60%' : '')]; },
+    say: ['연구소로 쓰는 건물을 사면 취득세와 재산세를 60%(수도권 45%) 감면합니다'],
+    law: ['지특법 §46① 1호 중소기업 「취득세의 100분의 60[수도권 … 100분의 45] … 재산세의 100분의 60 … 2028년 12월 31일까지 경감」'],
+    ask: ['연구소로 쓰는 건물을 회사가 가지고 있거나 살 계획이 있나요?'], doc: '전수 5-1(243줄) · 11-7(556줄)', low: true,
+    due: [{ d: '20281231', what: '연구소 부동산 취득세·재산세 60%(수도권 45%)', basis: '취득일' }] },
+  { id: 'R5', g: '연구개발·특허', name: '특허 기술분야 → 신성장·원천기술 공제율 확인',
+    judge: (F) => F.nstc && F.nstc.length ? [A, '기보 특허 기술분류 : ' + Array.from(new Set(F.nstc.map((x) => x.l + '>' + x.m))).join(', ') + ' → 신성장·원천·국가전략 기술 해당 여부 확인'] : F.nstcAsked ? [A, '살아 있는 특허 최근 ' + F.nstcAsked + '건을 기보 분류에서 찾았으나 없음(최근 등록분은 아직 없을 수 있음) → 특허 제목으로 기술분야 확인'] : F.patMany ? [A, '특허가 너무 많아 일부만 받음 → 기술분야 질문'] : [N, F.pat ? '살아 있는 특허 없음' : '특허 목록 못 불러옴'],
+    say: ['특허 기술분야가 신성장·원천기술이면 연구비 공제율이 중소 30%(국가전략 40%)로 올라갑니다'],
+    law: ['조특법 §10①1·2호 「중소기업에 해당하는 경우: 100분의 30」(신성장), 「100분의 40」(국가전략)'],
+    ask: [], doc: '전수 1-1(54줄) · 9(358줄)' },
+  { id: 'R6', g: '연구개발·특허', name: '국가R&D 출연금 익금불산입(조특법 §10의2)',
+    judge: (F) => {
+      const n = F.ntis, k = n && n.kiat && n.kiat.length ? 'KIAT(산업부) 과제 성과 지식재산 ' + n.kiat.length + '건(' + [...new Set(n.kiat.map((x) => x.year))].sort().join(', ') + '년)' : '';
+      if (n && n.projects && n.projects.length) { const ys = [...new Set(n.projects.map((x) => x.year))].sort(), gov = n.projects.reduce((t, x) => t + x.gov, 0);
+        return [Y, 'NTIS 수행 과제 ' + n.projects.length + '건(' + ys.join(', ') + '년 · 정부투자연구비 합 ' + gov.toLocaleString('ko-KR') + '원' + (n.projects[0].ministry ? ' · ' + n.projects[0].ministry : '') + ')' + (k ? ' · ' + k : '') + ' → 출연금 구분경리·익금불산입 했는지 확인']; }
+      if (k) return [Y, k + ' = 정부 R&D 과제 수행 이력' + (n.key ? '' : ' · NTIS 키 없어 다른 부처 과제는 못 봄') + ' → 출연금 구분경리·익금불산입 했는지 확인'];
+      if (n && n.key) return [A, 'NTIS 수행 과제 검색 결과 없음(이름 「' + '과제수행기관명」 기준) → 질문'];
+      return [A, 'NTIS 과제 이력 API 키 없음 → 질문'];
+    },
+    say: ['정부 R&D 과제를 수행한 이력이 있으면 그 출연금은 익금에 넣지 않을 수 있고(구분경리 조건), 개정안으로 이 특례가 상시화됩니다'],
+    law: ['조특법 §10의2① 「2026년 12월 31일까지 연구개발 등을 목적으로 국가 … 로부터 출연금 … 구분경리하는 경우 … 익금에 산입하지 아니할 수 있다」'],
+    ask: ['정부 R&D 과제나 지원사업을 받은 적이 있나요? 출연금은 따로 회계 처리했나요?'], doc: '전수 5-2(259줄)', low: true },
+
+  { id: 'C1', g: '인증 활용', name: '이노비즈 → 대도시 부동산 취득세 중과 제외',
+    judge: (F) => {
+      if (F.size !== 'sme') return [N, sz(F) + ' — 이노비즈는 중소기업만'];
+      if (F.overcrowd === false) return [N, '소재지 ' + F.sido + ' — 대도시(과밀억제권역) 밖이라 중과 대상 아님'];
+      if (F.overcrowd == null) return [A, (F.sido ? F.sido + ' — 시군에 따라 과밀억제권역 여부가 다름' : '소재지 모름') + ' → 대도시 안 부동산 취득 계획 질문'];
+      if (F.ageY == null) return [A, '서울(대도시) · 업력 모름 → 설립일과 취득 계획 질문'];
+      if (F.ageY < 3) return [A, '서울(대도시) ' + ageTxt(F) + ' — 설립 5년 안 취득은 중과 대상이나 이노비즈는 업력 3년↑ 신청 → 3~5년 차 취득 계획 질문'];
+      if (F.ageY < 5) return [Y, '서울(대도시) ' + ageTxt(F) + ' — 설립 5년 안 부동산 취득은 중과 대상 · 업력 3년↑로 이노비즈 신청 자격'];
+      return [A, '서울(대도시) ' + ageTxt(F) + ' — 설립 5년 지나 본점 취득 중과는 해당 없음 · 새 지점·분사무소 설치 취득분만 중과 → 지점 계획 질문'];
+    },
+    say: ['이노비즈 확인을 받은 회사가 서울 등 대도시 안에서 사업용 부동산을 취득하시면 취득세 중과 대신 일반세율이 적용됩니다. 다만 대도시 밖에서 본점을 옮겨 오며 취득하는 부동산은 제외됩니다', '대도시에서 설립한 지 5년이 안 된 법인과 새로 설치하는 지점은 부동산 취득세가 중과되므로, 취득 전에 이노비즈 확인을 먼저 받으시는 것이 유리합니다'],
+    law: ['지방세법 시행령 §26①34호 「기술혁신형 중소기업으로 선정된 기업이 경영하는 사업. 다만, 법인의 본점ㆍ주사무소ㆍ지점ㆍ분사무소를 대도시 밖에서 대도시로 전입하는 경우는 제외」', '지방세법 §13② 중과 「표준세율의 100분의 300에서 중과기준세율의 100분의 200을 뺀 세율」 · 시행령 §27③ 「설립ㆍ설치ㆍ전입 이후 5년 이내에 하는 … 모든 부동산 취득」', '적용배제 : 조심 2021지0788(2022.10.14.) 대도시 전입 뒤 이노비즈 확인 → 전입분 중과 유지 / 인정 : 조심 2023지0171(2023.03.30.) 이노비즈 제조업 사용분 중과 제외', '사후관리 : 지방세법 §13③1호가목 취득일부터 1년 안 직접 사용하지 않으면 중과 추징'],
+    ask: ['이노비즈 확인서가 있나요? 유효기간은요?', '대도시(서울 등) 안에서 사옥·공장·지점 부동산을 살 계획이 있나요? 대도시 밖에서 본점을 옮겨 온 적이 있나요?'], doc: '전수 11-1(509줄)' },
+  { id: 'C2', g: '인증 활용', name: '벤처 집적시설·촉진지구 입주 부동산 지방세 감면(지특법 §58②④)',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 벤처기업은 중소기업만'] : [A, '벤처 확인·입주 여부는 공공자료로 안 보임 → 질문' + (F.capital === false ? ' · 수도권 밖 재산세 60%' : '')],
+    say: ['지정된 벤처기업집적시설에 입주한 벤처기업이 사업용 부동산을 취득하시면 취득세 50%, 재산세 50%(수도권 밖 60%)를 감면받는데, 현행 기한은 올해 12월 31일 취득분까지입니다', '벤처기업육성촉진지구 안에서 취득하시면 취득세 50%(수도권 35%)를 2028년 12월 31일까지 감면받습니다'],
+    law: ['지특법 §58② 「벤처기업집적시설에 입주하는 벤처기업이 … 취득세의 100분의 50을, … 재산세의 100분의 50(수도권 외의 지역 … 100분의 60)을 각각 2026년 12월 31일까지 경감」 — 연장은 개정 지특법 공포 전 → 확인 필요', '지특법 §58④1호 촉진지구 「취득세의 100분의 50[수도권 … 100분의 35]을 2028년 12월 31일까지 경감」, 2호 재산세 5년간 35%(수도권 20%)'],
+    ask: ['벤처기업 확인서가 있나요?', '지정된 벤처기업집적시설이나 촉진지구에 입주했거나 입주 계획이 있나요?'], doc: '전수 11-2(519줄)',
+    due: [{ d: '20261231', what: '벤처 집적시설 입주 취득세 50%(지특법 §58②)', basis: '취득일', note: '확인 필요 — 개정 지특법 공포 전' }, { d: '20281231', what: '벤처 촉진지구 취득세 50%(지특법 §58④)', basis: '취득일' }] },
+  { id: 'C3', g: '인증 활용', name: '대표 개인 특허권 → 법인 양도(기타소득 60% 필요경비) ⚠ 심판례 두 값',
+    judge: (F) => F.corp !== '법인' ? [N, F.corp ? F.corp + ' — 법인에 양도하는 거리' : '법인/개인 구분 못 함'] : [A, '대표·가족 개인 명의 특허는 회사 사업자번호로 안 보임' + (F.pat && F.pat.total ? ' · 회사 명의 특허 등 ' + F.pat.total.toLocaleString('ko-KR') + '건' : '') + ' → 개인 특허·발명 경위 질문'],
+    say: ['대표 개인 명의 특허를 회사에 시가로 양도하시면 기타소득으로 받은 금액의 60%가 필요경비로 인정됩니다. 다만 회사 업무와 관련된 발명은 근로소득으로 과세된 심판례가 있어 발명 경위와 감정평가를 먼저 갖추셔야 합니다', '양도대금을 유상증자 출자로 전환하시면 벤처기업 투자 소득공제도 함께 검토할 수 있습니다'],
+    law: ['소득세법 §21①7호 「산업재산권 … 을 양도하거나 대여하고 그 대가로 받는 금품」 = 기타소득 · 소득령 §87 1의2 「받은 금액의 100분의 60에 상당하는 금액을 필요경비」', '⚠ 기타소득 인정 : 조심 2022인6377(2023.03.07.) 대표가 연구소 소속 이력 없고 직무범위 밖 → 근로소득 처분 취소 / 근로소득 : 조심 2022중7268(2023.03.15.) 법인 주된 사업과 연관, 출원 몇 개월 뒤 법인에 양도 → 직무발명보상금 · 추천안 = 사업 관련 발명은 근로소득 위험 전제로 검토', '시가 : 법인세법 §52①② 특수관계인 고가 양수 = 부당행위계산 → 감정평가 필수', '사전-2025-법규소득-0650(2025.09.15.) 벤처기업 대표 산업재산권 양도대금 가수금 → 출자전환 = 조특법 §16 소득공제 가능'],
+    ask: ['대표이나 가족분 개인 명의 특허가 있나요? 언제, 어떤 경위로 발명하셨나요(회사 업무와 관계)?', '특허 가치 감정평가를 받은 적이 있나요?'], doc: '전수 11-3(526줄)' },
+  { id: 'C4', g: '인증 활용', name: '벤처기업 직접 투자 소득공제 — 대표 출자(조특법 §16)',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 투자 대상 벤처기업등은 중소기업'] : F.corp !== '법인' ? [N, '법인 출자 거리 · ' + (F.corp || '법인/개인 모름')] : [A, '벤처 확인 여부 질문(창업 3년 안 중소기업 등 포함)' + (F.ageY != null && F.ageY < 3 ? ' · ' + ageTxt(F) : '')],
+    say: ['벤처기업 유상증자에 직접 참여하시면 3천만원까지는 전액, 3천만원~5천만원은 70%, 그 위는 30%를 종합소득금액의 50% 한도로 공제받습니다. 3년 안에 지분을 넘기시면 추징됩니다'],
+    law: ['조특법 §16①4호 「「벤처기업육성에 관한 특별법」에 따라 벤처기업등에 투자하는 경우」 · ① 「2028년 12월 31일까지 … 3천만원 이하분은 100분의 100, 3천만원 초과분부터 5천만원 이하분까지는 100분의 70, 5천만원 초과분은 100분의 30 … 종합소득금액의 100분의 50을 한도」 · 타인 지분 양수 방식 제외', '§16②3호 출자일부터 3년 안 이전·회수 시 추징', '사전-2025-법규소득-0650(2025.09.15.) 벤처기업 대표이사 채권 출자전환 = 공제 가능'],
+    ask: ['벤처기업 확인서가 있나요?', '대표이나 가족분이 유상증자에 참여할 계획이 있나요?'], doc: '전수 11-4(538줄)',
+    due: [{ d: '20281231', what: '벤처 투자 소득공제(조특법 §16)', basis: '출자·투자일' }] },
+  { id: 'C5', g: '인증 활용', name: '벤처 임직원 보상 — 주식매수선택권 비과세·우리사주(조특법 §16의2, §88의4)',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 벤처기업은 중소기업만'] : F.corp !== '법인' ? [N, '주식회사 거리 · ' + (F.corp || '법인/개인 모름')] : [A, '벤처 확인 여부·핵심 인력 보상 계획 질문' + (F.empBest != null ? ' · ' + F.empBestSrc + ' ' + F.empBest.toLocaleString('ko-KR') + '명' : '')],
+    say: ['벤처기업 임직원이 받은 주식매수선택권은 행사이익 연 2억원까지 소득세가 비과세되어, 급여 대신 핵심 인력 보상 수단으로 쓰실 수 있습니다', '벤처기업 우리사주조합에 출자하는 직원은 연 1,500만원(일반 400만원)까지 소득공제를 받습니다'],
+    law: ['조특법 §16의2① 「벤처기업 … 임원 또는 종업원 … 2027년 12월 31일 이전에 부여받은 주식매수선택권 … 연간 2억원 이내의 금액에 대해서는 소득세를 과세하지 아니한다 … 총 누적 금액은 5억원을 초과하지 못한다」', '조특법 §88의4① 우리사주조합 출자 소득공제 「400만원(… 벤처기업등의 우리사주조합원의 경우에는 1천500만원)」'],
+    ask: ['벤처기업 확인서가 있나요?', '핵심 직원에게 주식으로 보상할 계획이 있나요?'], doc: '전수 11-5(545줄)', low: true,
+    due: [{ d: '20271231', what: '벤처 주식매수선택권 비과세(조특법 §16의2)', basis: '부여일' }] },
+  { id: 'C6', g: '인증 활용', name: '법인 여유자금으로 벤처 출자 — 법인세 5% 공제(조특법 §13의2)',
+    judge: (F) => F.corp !== '법인' ? [N, '법인세 거리 · ' + (F.corp || '법인/개인 모름')] : [A, '여유자금 운용 계획 질문(특수관계인 주식 취득분 제외)'],
+    say: ['회사 여유자금으로 특수관계가 없는 벤처기업에 신주로 출자하시면 출자액의 5%를 법인세에서 공제받습니다'],
+    law: ['조특법 §13의2① 「2028년 12월 31일까지 … 벤처기업 … 에 출자함으로써 취득한 주식 … 취득가액의 100분의 5에 상당하는 금액을 해당 사업연도의 법인세에서 공제 … 특수관계인의 주식 또는 출자지분을 취득하는 경우 … 공제하지 아니한다」'],
+    ask: ['회사 여유자금으로 다른 벤처기업에 투자할 계획이 있나요?'], doc: '전수 11-6(551줄)', low: true,
+    due: [{ d: '20281231', what: '법인 벤처 출자 5% 공제(조특법 §13의2)', basis: '주식 취득일' }] },
+
+  { id: 'S1', g: '창업', name: '창업기업 확인(창업 7년 안) → 창업 지원사업 자격',
+    judge: (F) => { const c = F.startCert ? ' · 확인서 있음(' + F.startCert.src + ' ' + (F.startCert.expire ? '만료 ' + ymdTxt(F.startCert.expire) : F.startCert.valid || '') + ')' : ''; return F.ageY == null ? [A, '업력 모름' + c] : F.ageY < 7 ? [Y, ageTxt(F) + c] : [N, ageTxt(F) + ' — 7년 넘음' + c]; },
+    say: ['창업 7년이 안 된 회사는 「창업기업」으로 정부 창업 지원사업(사업화 자금, 공간, 멘토링)에 신청할 수 있습니다. 확인서는 서류를 낸 뒤 10일 안에 나옵니다'],
+    law: ['창업법 §2 3호 「"창업기업"이란 중소기업을 창업하여 사업을 개시한 날부터 7년이 지나지 아니한 기업」', '창업기업 확인 규정(중기부 고시 2025-70) §7① 「10일 … 이내」'],
+    ask: ['법인 설립일(개인사업자였다면 개업일)과 대표 나이는요?'], doc: '전수 2-1(111줄)' },
+  { id: 'S2', g: '창업', name: '창업중소기업 감면(조특법 §6①)',
+    judge: (F) => F.ageY == null ? [A, '업력 모름'] : F.ageY < 5 ? [A, ageTxt(F) + ' — 감면 기간(최초 소득 연도 + 4년) 안일 수 있음 → 창업 인정·지역·청년 확인'] : [N, ageTxt(F) + ' — 이 회사는 감면 기간 지남(자녀 새 법인은 S4)'],
+    say: ['기존 사업을 옮기거나 법인전환하는 것은 창업으로 보지 않습니다'],
+    law: ['조특법 §6① 「2027년 12월 31일 이전에 … 창업한 중소기업 … 최초로 소득이 발생한 과세연도 … 그 다음 과세연도의 개시일부터 4년 이내」', '§6⑩ 창업으로 보지 않는 경우(사업 승계·법인전환 등)'],
+    ask: ['설립 때 다른 사업을 이어받거나 개인사업을 법인으로 바꾼 것인가요?'], doc: '세금거리 §5(81줄)' },
+  { id: 'S3', g: '창업', name: '벤처 확인 → 창업벤처 감면(조특법 §6②) + 지방세',
+    judge: (F) => F.ageY == null ? [A, '업력 모름'] : F.ageY < 3 ? [Y, ageTxt(F) + ' — 창업 3년 안'] : [N, ageTxt(F) + ' — 창업 3년 넘음(벤처 확인 자체는 가능, 감면은 3년 안 확인분)'],
+    say: ['창업 3년 안에 벤처 확인을 받으면 창업감면이 없는 지역이어도 법인세 50%를 5년간 감면받습니다', '확인 수수료는 70만원 안이고, 심사는 연구개발형, 혁신성장형 45일, 벤처투자형 30일, 유효 3년입니다'],
+    law: ['조특법 §6② 「창업 후 3년 이내에 … 2027년 12월 31일까지 벤처기업으로 확인받은 기업 … 100분의 50」', '지특법 §58의3② 「2026년 12월 31일까지 창업하는 벤처기업 … 창업일부터 3년 이내에 … 벤처기업으로 확인받은 기업 … 취득세의 100분의 75」, 재산세 3년 면제 + 2년 50% — 기한 = 창업일 기준 · 2027년 이후 창업분 연장은 개정 지특법 공포 전 → 확인 필요'],
+    ask: ['벤처, 이노비즈, 메인비즈, 성과공유 확인서 중 받은 것이 있나요? 받은 날은요?'], doc: '전수 3-2(158줄) · 2-3(136줄) · 11-7(556줄)',
+    due: [{ d: '20261231', what: '창업벤처 취득세 75%·재산세 감면(지특법 §58의3②)', basis: '창업일', note: '확인 필요 — 개정 지특법 공포 전' }, { d: '20271231', what: '창업 3년 안 벤처 확인 → 법인세 50%(조특법 §6②)', basis: '벤처 확인일' }] },
+  { id: 'S4', g: '창업', name: '자녀 새 법인 창업 — 창업감면·지방세',
+    judge: (F) => [A, '가업승계 고객이면 자녀 새 법인 계획 질문' + (F.overcrowd === true ? ' · 지금 회사는 과밀억제권역(서울)' : '')],
+    say: ['승계용으로 자녀분이 새 법인을 세우시면 수도권 밖 청년 창업은 5년간 법인세 100% 감면 대상이 될 수 있습니다(청년 나이·업종 요건)', '자녀분 법인을 과밀억제권역 밖에 올해 안에 세우고 사옥을 사면 취득세 75% 감면입니다(2027년 창업분은 개정 확인 필요)'],
+    law: ['조특법 §6① 2026.1.1. 이후 창업 「수도권 외의 지역 … 청년창업중소기업 100분의 100」', '지특법 §58의3① 「2026년 12월 31일까지 과밀억제권역 외의 지역에서 창업하는 중소기업 … 취득세의 100분의 75를 경감」', '창업법 §2 11호 「청년창업기업 … 39세 이하」'],
+    ask: ['자녀분이 새 법인을 세울 계획이 있나요? 자녀분 나이는요?'], doc: '세금거리 §5(81줄) · 전수 2-3(136줄) · 11-7(556줄)',
+    due: [{ d: '20261231', what: '창업중소기업 취득세 75%(과밀억제권역 밖 · 지특법 §58의3①)', basis: '창업일', note: '확인 필요 — 개정 지특법 공포 전' }] },
+  { id: 'S5', g: '창업', name: 'K-Startup 창업 지원사업 맞춤 공고',
+    judge: (F, R) => { const a = R.ann; if (!a || a.kstartupTotal === 0 && !(R.src.kstartup || {}).ok) return [A, 'K-Startup 공고 못 불러옴']; return a.kstartup.length ? [Y, '모집 중 ' + a.kstartupTotal + '건 중 업력(' + a.kstartupBucket + ')·지역(' + (F.sido || '모름') + ') 맞는 ' + a.kstartup.length + '건'] : [N, '모집 중 ' + a.kstartupTotal + '건 중 업력(' + a.kstartupBucket + ')·지역 맞는 공고 없음']; },
+    say: ['대표 회사 업력 ○년, ○○도, 대표 나이 기준으로 지금 모집 중인 창업 지원 공고 ○건을 추려 드리겠습니다'],
+    law: ['창업진흥원 K-Startup 조회서비스(데이터셋 15125364) · 금액은 공고마다 다름'],
+    ask: ['대표 나이(만 39세 이하 여부)는요?'], doc: '전수 2-2(125줄)', ann: 'kstartup' },
+
+  { id: 'B1', g: '중소기업 지원 공고', name: '이노비즈·메인비즈 확인',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 중소기업만'] : F.ageY == null ? [A, '업력 모름'] : F.ageY >= 3 ? [Y, ageTxt(F) + ' — 업력 3년 넘어 신청 자격(심사 700점↑)'] : [N, ageTxt(F) + ' — 업력 3년 미만'],
+    say: ['업력 3년이 넘으면 이노비즈(기술)나 메인비즈(경영)를 신청할 수 있습니다. 수수료는 이노비즈 70만원, 메인비즈 50만원(부가세 별도)이고 3년간 유효합니다', '세법에 직접 걸린 혜택은 적고, 정책자금, 보증, 공공조달 우대가 주된 이득입니다'],
+    law: ['이노비즈 운영규정(중기부 고시 2026-44) §3① 「중소기업 중 업력이 3년 이상인 기업」, §11① 「700점 이상」, §18① 「70만원」', '메인비즈(고시 2026-45) §3① 업력 3년 이상, §18① 「50만원」', '우대 내용 = 고시에 없음 → 확인 필요', '세법 혜택 = 이노비즈 대도시 취득세 중과 제외(지방세법 시행령 §26①34호) → 인증 활용 C1'],
+    ask: ['벤처, 이노비즈, 메인비즈, 성과공유 확인서 중 받은 것이 있나요?'], doc: '전수 3-3(171줄) · 11-7(556줄)' },
+  { id: 'B2', g: '중소기업 지원 공고', name: '성과공유 중소기업(조특법 §19)',
+    judge: (F) => F.size !== 'sme' ? [N, sz(F) + ' — 중소기업만'] : [A, '성과급 제도·확인 여부 질문(확인 목록 API 없음)'],
+    say: ['성과급 제도를 확인받으면 회사는 성과급의 10%를 공제받고, 직원은 소득세 50%를 감면받습니다'],
+    law: ['조특법 §19① 「2027년 12월 31일까지 … 경영성과급의 100분의 10」, ② 「소득세의 100분의 50」'],
+    ask: ['직원에게 경영성과급을 주시나요?'], doc: '전수 1-1(65줄)' },
+  { id: 'B3', g: '중소기업 지원 공고', name: '기업마당 지원사업 맞춤 공고',
+    judge: (F, R) => { const a = R.ann; if (!(R.src.bizinfo || {}).ok) return [A, '기업마당 공고 못 불러옴']; return a.bizinfo.length ? [Y, '최근 공고 ' + a.bizinfoTotal + '건 중 마감 안 됨·지역(' + (F.sido || '전국') + ') 맞는 ' + a.bizinfo.length + '건'] : [N, '맞는 공고 없음']; },
+    say: ['업종, 지역에 맞는 정부, 지자체 지원 공고를 매달 추려 드리겠습니다'],
+    law: ['중기부 데이터셋 15157820 — 업력·나이 칸은 없고 지원대상·태그 글자로만 거름(K-Startup보다 정확도 낮음)'],
+    ask: [], doc: '전수 3-1(147줄)', ann: 'bizinfo' },
+  { id: 'B4', g: '중소기업 지원 공고', name: '중진공 정책자금(2027 공고)',
+    judge: (F) => F.size === 'large' ? [N, sz(F) + ' — 중소기업 자금'] : [A, '2027년 공고 전 — 1월 공고 뒤 업력·업종으로'],
+    say: ['정책자금은 해마다 1월 공고에서 업력, 업종별로 정해집니다. 2027년 공고가 나오면 맞는 자금을 짚어 드리겠습니다'],
+    law: ['중진법 §66, §67 · 금리·한도 = 2027년 공고 전 → 확인 필요'],
+    ask: [], doc: '전수 3-4(185줄)', low: true },
+];
+
+const OFF_G = new Set(process.env.JIWON_ALL === '1' ? [] : ['인증 활용']);
+
+const OFF_ID = new Set(process.env.JIWON_ALL === '1' ? [] : ['T1']);
+const GEORI = GEORI_ALL.filter((g) => !OFF_G.has(g.g) && !OFF_ID.has(g.id));
+const GROUPS = ['세금', '고용', '연구개발·특허', '인증 활용', '창업', '중소기업 지원 공고'].filter((g) => !OFF_G.has(g));
+
+const JQ = [
+  { k: 'ceo10', g: '세금', q: '대표(최대주주)이 이 회사를 10년 이상 계속 경영하셨나요?', y: '대표 경영 10년↑', n: '대표 경영 10년 안 됨', ids: ['T1'], cover: { T1: [0] } },
+  { k: 'parent60', g: '세금', q: '주식을 물려줄 부모님(대표) 나이가 60세 이상이신가요?', y: '부모 60세↑', n: '부모 60세 안 됨', ids: ['T1'], cover: { T1: [1] } },
+  { k: 'salaryUp', g: '세금', q: '올해 직원 평균임금 증가율이 직전 3년 평균 증가율보다 높은가요?', y: '평균임금 증가율 직전 3년 평균보다 높음', n: '평균임금 증가율 높지 않음', ids: ['T3'], cover: { T3: [0] } },
+  { k: 'bizRe', g: '세금', q: '사업용 부동산(공장·사옥)이 대표 개인 명의인가요?', y: '사업용 부동산 개인 명의', n: '개인 명의 사업용 부동산 없음', ids: ['T4'], cover: { T4: [0] } },
+  { k: 'invest', g: '세금', q: '최근 3년 안에 기계·설비를 산 해가 있나요?', y: '최근 3년 설비 투자 있음', n: '최근 3년 설비 투자 없음', ids: ['T5'], cover: { T5: [0] } },
+  { k: 'social', g: '세금', q: '사회적기업이나 장애인 표준사업장 인증을 받았나요?', y: '사회적기업·표준사업장 인증 있음', n: '인증 없음', ids: ['T7'], cover: { T7: [0] } },
+  { k: 'conv2024', g: '고용', q: '2024년에 기간제 직원을 정규직으로 바꾼 적이 있나요?', y: '2024년 정규직 전환 있음', n: '2024년 정규직 전환 없음', ids: ['E2'], cover: { E2: [0] } },
+  { k: 'parental', g: '고용', q: '최근 육아휴직(6개월↑)을 쓰고 복귀한 직원이 있나요?', y: '육아휴직 복귀자 있음', n: '육아휴직 복귀자 없음', ids: ['E3'], cover: { E3: [0] } },
+  { k: 'hirePlan', g: '고용', q: '앞으로 1년 안에 직원을 뽑을 계획이 있나요?', y: '1년 안 채용 계획 있음', n: '채용 계획 없음', ids: ['E4'], cover: { E4: [0] } },
+  { k: 'lab', g: '연구개발·특허', q: '기업부설연구소나 연구개발전담부서 인정서가 있나요?', y: '연구소·전담부서 인정서 있음', n: '연구소·전담부서 인정서 없음', ids: ['R1', 'R4'], cover: { R1: [0] } },
+  { k: 'rndStaff', g: '연구개발·특허', q: '연구만 하는 직원이 있나요? (대표 가족, 10% 넘는 주주는 빼고)', y: '연구전담 직원 있음(가족·10% 초과 주주 빼고)', n: '연구전담 직원 없음(가족·10% 초과 주주 빼면)', ids: ['R1'], cover: { R1: [1] } },
+  { k: 'patDeal', g: '연구개발·특허', q: '회사 특허를 남(특수관계인 아닌 곳)에게 팔거나 빌려준 적·계획이 있나요?', y: '특허 이전·대여 있음(계획 포함)', n: '특허 이전·대여 없음', ids: ['R2'], cover: { R2: [0] } },
+  { k: 'inventComp', g: '연구개발·특허', q: '직원 발명에 보상하는 규정(직무발명보상 규정)이 있나요?', y: '직무발명보상 규정 있음', n: '직무발명보상 규정 없음', ids: ['R3'], cover: { R3: [0] } },
+  { k: 'labBldg', g: '연구개발·특허', q: '연구소로 쓰는 건물을 회사가 가지고 있거나 살 계획이 있나요?', y: '연구소 건물 보유·취득 계획 있음', n: '연구소 건물 없음', ids: ['R4'], cover: { R4: [0] } },
+  { k: 'govRnd', g: '연구개발·특허', q: '정부 R&D 과제나 출연금 지원사업을 받은 적이 있나요?', y: '정부 R&D 과제 있음', n: '정부 R&D 과제 없음', ids: ['R6'], cover: { R6: [0] } },
+  { k: 'venture', g: '인증 활용', q: '벤처기업 확인서가 있나요?', y: '벤처 확인서 있음', n: '벤처 확인서 없음', ids: ['C2', 'C4', 'C5', 'S3'], cover: { C2: [0], C4: [0], C5: [0] } },
+  { k: 'inno', g: '인증 활용', q: '이노비즈 확인서가 있나요?', y: '이노비즈 있음', n: '이노비즈 없음', ids: ['C1', 'B1'], cover: { C1: [0] } },
+  { k: 'bigCityRe', g: '인증 활용', q: '대도시(서울 등 과밀억제권역) 안에서 사옥·공장·지점 부동산을 살 계획이 있나요?', y: '대도시 안 부동산 취득 계획 있음', n: '대도시 안 취득 계획 없음', ids: ['C1'], cover: {} },
+  { k: 'ventureZone', g: '인증 활용', q: '지정된 벤처기업집적시설이나 벤처기업육성촉진지구에 입주했거나 입주 계획이 있나요?', y: '집적시설·촉진지구 입주(예정)', n: '집적시설·촉진지구 입주 없음', ids: ['C2'], cover: { C2: [1] } },
+  { k: 'privPat', g: '인증 활용', q: '대표이나 가족분 개인 명의 특허가 있나요?', y: '대표·가족 개인 특허 있음', n: '개인 명의 특허 없음', ids: ['C3'], cover: {} },
+  { k: 'capInc', g: '인증 활용', q: '대표이나 가족분이 회사 유상증자에 참여할 계획이 있나요?', y: '대표·가족 유상증자 계획 있음', n: '유상증자 계획 없음', ids: ['C4'], cover: { C4: [1] } },
+  { k: 'stockComp', g: '인증 활용', q: '핵심 직원에게 주식(주식매수선택권·우리사주)으로 보상할 계획이 있나요?', y: '주식 보상 계획 있음', n: '주식 보상 계획 없음', ids: ['C5'], cover: { C5: [1] } },
+  { k: 'vcInvest', g: '인증 활용', q: '회사 여유자금으로 다른 벤처기업에 신주로 투자할 계획이 있나요?', y: '벤처 출자 계획 있음', n: '벤처 출자 계획 없음', ids: ['C6'], cover: { C6: [0] } },
+  { k: 'succession', g: '창업', q: '회사를 세울 때 다른 사업을 이어받거나 개인사업을 법인으로 바꾼 것인가요?', y: '사업 승계·법인전환으로 설립', n: '새로 창업', ids: ['S2'], cover: { S2: [0] } },
+  { k: 'childCorp', g: '창업', q: '자녀분이 새 법인을 세울 계획이 있나요?', y: '자녀 새 법인 계획 있음', n: '자녀 새 법인 계획 없음', ids: ['S4'], cover: {} },
+  { k: 'bonus', g: '중소기업 지원 공고', q: '직원에게 경영성과급을 주시나요?', y: '경영성과급 있음', n: '경영성과급 없음', ids: ['B2'], cover: { B2: [0] } },
+];
+const JQK = Object.fromEntries(JQ.map((x) => [x.k, x]));
+const STN = { yes: '해당 가능', ask: '확인 필요', no: '해당 없음' };
+
+const NEED_SRC = { T3: ['nps'], T5: ['dart'], T6: ['nps'], E1: ['nps'], R1: ['mma', 'kipo', 'koita'], R2: ['kipo'], R3: ['kipo'], R4: ['koita'], R5: ['kibo', 'kipo'], R6: ['ntis'], S1: ['kised', 'smppKi'], S5: ['kstartup'], B3: ['bizinfo'], C3: ['kipo'] };
+
+function normAns(a) {
+  let o = a; if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = {}; } }
+  const out = {}; if (!o || typeof o !== 'object') return out;
+  Object.keys(o).forEach((k) => { if (!JQK[k]) return; const v = String(o[k]).toLowerCase(); if (v === 'yes' || v === 'y' || v === '예') out[k] = 'yes'; else if (v === 'no' || v === 'n' || v === '아니오') out[k] = 'no'; });
+
+  const em = empOf(o.emp); if (em) out.emp = Object.keys(em).sort().map((y) => y + ':' + em[y]).join('/');
+  return out;
+}
+function empOf(e) {
+  let o = e; if (o == null || o === '') return null;
+  if (typeof o === 'string') { const t = {}; o.split(/[\/,]/).forEach((p) => { const m = /^\s*(\d{4})\s*[:=]\s*([\d.]+)\s*$/.exec(p); if (m) t[m[1]] = m[2]; }); o = t; }
+  if (typeof o !== 'object') return null;
+  const out = {}; Object.keys(o).forEach((y) => { const n = String(o[y]).replace(/,/g, '').trim(); if (!/^\d{4}$/.test(y) || +y < 1990 || +y > 2100 || n === '' || !isFinite(+n) || +n < 0 || +n > 1e6) return; out[y] = Math.round(+n * 100) / 100; });
+  return Object.keys(out).length ? out : null;
+}
+const ansKeyOf = (n) => Object.keys(n).sort().map((k) => k + '=' + n[k]).join(',');
+
+const ARULE = {
+  T1: { keys: ['ceo10', 'parent60'], lift: true, f: (F, st, a) => {
+    const g = a('parent60') === 'no' ? '증여특례(조특법 §30의6① 부모 60세↑) 안 됨 · 가업상속공제만' : a('parent60') === 'yes' ? '증여특례 부모 나이 요건 맞음' : '';
+    if (a('ceo10') === 'no') return [N, '상증법 §18의2① 「10년 이상 계속하여 경영」 못 채움'];
+    if (a('ceo10') === 'yes') return [Y, g || '경영기간 10년 요건 맞음(취임일 정본 = 법인등기부)'];
+    return g ? [st, g] : null; } },
+  T3: { keys: ['salaryUp'], f: (F, st, a) => a('salaryUp') === 'no' ? [N, '§29의4① 「평균임금 증가율이 직전 3개 과세연도 … 평균보다 클 것」 못 채움'] : a('salaryUp') === 'yes' ? (F.trend && F.trend.diff < 0 ? [A, '임금 요건은 맞으나 국민연금 인원이 줄어 「상시근로자 수 … 크거나 같을 것」 → 원천세로 확인'] : [Y, '임금 요건 맞음 · 상시근로자 수 유지는 원천세로']) : null },
+  T4: { keys: ['bizRe'], f: (F, st, a) => a('bizRe') === 'yes' ? [Y, '현물출자 대상 사업용고정자산 있음(§32① · 주택 제외)'] : a('bizRe') === 'no' ? [N, '이월과세 받을 사업용 부동산 없음'] : null },
+  T5: { keys: ['invest'], f: (F, st, a) => a('invest') === 'yes' ? [Y, '투자한 해 공제·경정청구 점검(§24)'] : a('invest') === 'no' ? [N, '투자하는 해에 다시'] : null },
+  T7: { keys: ['social'], f: (F, st, a) => a('social') === 'yes' ? [Y, '§85의6① 인증 기업 → 최초 소득 연도부터 감면 기간 확인'] : a('social') === 'no' ? [N, '§85의6① 인증받은 기업만'] : null },
+  E2: { keys: ['conv2024'], f: (F, st, a) => {
+    if (a('conv2024') === 'yes') return [Y, '§29의8④ 2024년 전환분 세액공제(1인 1,300만원 · 중견 900만원) 경정청구 점검'];
+    if (a('conv2024') !== 'no') return null;
+    if (F.empBest != null && F.empBest >= 5 && F.empBest < 30) return [st, '2024년 전환분 세액공제는 없음 · 앞으로 전환 지원금(30인 미만)만'];
+    if (F.empBest != null && F.empBest >= 30) return [N, '30인↑ 지원금 구간 밖 · 2024년 전환분 없음'];
+    return [st, '2024년 전환분 세액공제 없음 · 지원금은 인원 확인']; } },
+  E3: { keys: ['parental'], f: (F, st, a) => a('parental') === 'yes' ? (F.size === 'large' ? [A, '복귀자 공제(§29의8⑤)는 중소·중견만 → 장려금만 확인'] : [Y, '§29의8⑤ 복귀자 1인 1,300만원(중견 900만원) · 복직일 확인']) : a('parental') === 'no' ? [N, '육아휴직이 생기면 다시(장려금·복귀 공제)'] : null },
+  E4: { keys: ['hirePlan'], f: (F, st, a) => a('hirePlan') === 'yes' ? [Y, '취업취약계층(지정 프로그램 이수자)을 뽑을 때 장려금'] : a('hirePlan') === 'no' ? [N, '채용 계획이 생기면 다시'] : null },
+  R1: { keys: ['lab', 'rndStaff'], f: (F, st, a) => {
+    if (a('rndStaff') === 'no') return [N, '공제 대상 연구원 인건비 없음(조특규 §7③ 지배주주등·10% 초과 주주·특수관계인 제외)'];
+    if (a('lab') === 'yes') return [Y, '인정일 뒤 연구원 인건비 공제·연구활동비 비과세 반영 점검'];
+    if (a('lab') === 'no' && a('rndStaff') === 'yes') return [Y, '인정 신청하면 공제 — 연구소법 시행령 §6 인원(소기업 3명 · 전담부서 1명↑)'];
+    if (a('lab') === 'no') return [A, '인정서 없음 → 연구전담 인원 확인'];
+    return null; } },
+  R2: { keys: ['patDeal'], f: (F, st, a) => a('patDeal') === 'yes' ? [Y, '§12 이전 50%·대여 25% 감면(특수관계인 제외 · 이전·대여일 기한)'] : a('patDeal') === 'no' ? [N, '이전·대여 계획이 생기면 다시'] : null },
+  R3: { keys: ['inventComp'], f: (F, st, a) => {
+    if (a('inventComp') === 'yes') return [Y, '보상금 비과세(소득령 §17의3 연 700만원)·연구비 공제(조특령 별표6) 반영 점검'];
+    if (a('inventComp') !== 'no') return null;
+    if (F.patRecent > 0 || F.patMany) return [Y, '최근 출원이 있어 규정을 만들면 비과세·공제'];
+    if (F.patRecent === 0) return [N, '최근 5년 출원도 없음'];
+    return [st, '특허 목록을 못 봐 출원 여부 확인']; } },
+  R4: { keys: ['labBldg', 'lab'], f: (F, st, a) => {
+    if (a('labBldg') === 'no') return [N, '연구소 건물 취득·보유가 생기면 다시'];
+    if (a('labBldg') !== 'yes') return a('lab') === 'no' ? [st, '§46① 기업부설연구소 인정이 먼저'] : null;
+    if (a('lab') === 'no') return [A, '§46① 기업부설연구소 인정이 먼저'];
+    if (F.size === 'large') return [A, '중소 아님 — 감면율 다름 → 확인 필요'];
+    return [Y, '§46①1호 취득세·재산세 60%(수도권 45%) · 2028.12.31.까지']; } },
+  R6: { keys: ['govRnd'], f: (F, st, a) => a('govRnd') === 'yes' ? [Y, '§10의2① 출연금 구분경리 여부 확인'] : a('govRnd') === 'no' ? [N, '과제를 받으면 다시'] : null },
+  C1: { keys: ['inno', 'bigCityRe'], f: (F, st, a) => {
+    if (a('bigCityRe') === 'no') return [N, '중과 대상 취득 없음'];
+    if (a('bigCityRe') === 'yes') return a('inno') === 'yes' ? [Y, '시행령 §26①34호 중과 제외(대도시 밖 → 대도시 전입분 제외 · 1년 안 직접 사용)'] : [Y, '취득 전에 이노비즈 확인을 먼저 받으면 중과 제외(전입분 제외)'];
+    return a('inno') ? [st, a('inno') === 'yes' ? '취득 계획 확인' : '취득 계획이 있으면 이노비즈 먼저'] : null; } },
+  C2: { keys: ['venture', 'ventureZone'], f: (F, st, a) => {
+    if (a('ventureZone') === 'no') return [N, '§58②④ 입주 벤처기업만'];
+    if (a('venture') === 'no') return [N, '§58②④ 벤처기업만 — 확인을 받으면 다시'];
+    if (a('venture') === 'yes' && a('ventureZone') === 'yes') return [Y, '취득일 기준 기한 확인(집적시설 2026.12.31. · 촉진지구 2028.12.31.)'];
+    return null; } },
+  C3: { keys: ['privPat'], f: (F, st, a) => a('privPat') === 'yes' ? [Y, '⚠ 소득구분 두 값(조심 2022인6377 기타소득 / 2022중7268 근로소득) · 추천 = 근로소득 위험 전제, 발명 경위·감정평가 먼저'] : a('privPat') === 'no' ? [N, '양도할 개인 특허 없음'] : null },
+  C4: { keys: ['venture', 'capInc'], f: (F, st, a) => {
+    if (a('capInc') === 'no') return [N, '출자 계획이 생기면 다시'];
+    if (a('venture') === 'no') return F.ageY != null && F.ageY < 3 ? [A, '벤처 확인 없음 · 창업 3년 안 — §16 「벤처기업등」 범위(시행령) 확인 필요'] : [N, '§16①4호 벤처기업등 투자만 — 확인을 받으면 다시'];
+    if (a('venture') === 'yes' && a('capInc') === 'yes') return [Y, '§16① 3천만원 100% · 5천만원까지 70% · 그 위 30%(종합소득 50% 한도 · 3년 안 이전 추징)'];
+    return null; } },
+  C5: { keys: ['venture', 'stockComp'], f: (F, st, a) => {
+    if (a('stockComp') === 'no') return [N, '보상 계획이 생기면 다시'];
+    if (a('venture') === 'no') return [N, '§16의2·§88의4 벤처기업 특례만 — 확인을 받으면 다시'];
+    if (a('venture') === 'yes' && a('stockComp') === 'yes') return [Y, '§16의2① 행사이익 연 2억 비과세(2027.12.31. 부여분까지) · §88의4 우리사주 1,500만원'];
+    return null; } },
+  C6: { keys: ['vcInvest'], f: (F, st, a) => a('vcInvest') === 'yes' ? [Y, '§13의2① 신주 취득가액 5%(특수관계인 주식 제외)'] : a('vcInvest') === 'no' ? [N, '출자 계획이 생기면 다시'] : null },
+  S2: { keys: ['succession'], f: (F, st, a) => a('succession') === 'yes' ? [N, '§6⑩ 사업 승계·법인전환은 창업으로 보지 않음'] : a('succession') === 'no' ? (F.overcrowd === false ? [Y, '창업 인정 · 과밀억제권역 밖 → 감면율은 창업 연도·청년 여부로'] : [A, '창업 인정 · 지역(과밀억제권역)·청년 여부로 감면율 확인']) : null },
+  S3: { keys: ['venture'], f: (F, st, a) => a('venture') === 'yes' && st !== N ? [st, '확인일이 창업 3년 안인지, 감면 신청했는지 점검'] : null },
+  S4: { keys: ['childCorp'], f: (F, st, a) => a('childCorp') === 'yes' ? [Y, '자녀 나이(청년 39세 이하)·창업 지역으로 감면율 확인'] : a('childCorp') === 'no' ? [N, '계획이 생기면 다시'] : null },
+  B1: { keys: ['inno'], f: (F, st, a) => a('inno') === 'yes' && st !== N ? [st, '이노비즈 있음 → 유효기간·메인비즈 확인'] : null },
+  B2: { keys: ['bonus'], f: (F, st, a) => a('bonus') === 'yes' ? [Y, '성과공유기업 확인받으면 §19 회사 10% 공제 · 직원 소득세 50% 감면'] : a('bonus') === 'no' ? [N, '경영성과급 제도를 두면 다시'] : null },
+};
+
+function applyAns(g, F, st, why, n) {
+  const ask = (g.ask || []).filter((q, i) => !JQ.some((x) => n[x.k] && (x.cover[g.id] || []).includes(i)));
+  const R = ARULE[g.id]; if (!R) return { state: st, why, ans: '', ask };
+  const used = R.keys.filter((k) => n[k]); if (!used.length) return { state: st, why, ans: '', ask };
+  let r = null; try { r = R.f(F, st, (k) => n[k] || null); } catch (e) { r = [st, '답 반영 실패 — ' + e.message]; }
+  if (r == null) return { state: st, why, ans: '', ask };
+  let [ns, note] = Array.isArray(r) ? r : [r, ''];
+  if (st === N && ns !== N && !R.lift) { ns = N; note = '공공자료로 해당 없음이라 그대로'; }
+  const line = '답 : ' + used.map((k) => JQK[k][n[k] === 'yes' ? 'y' : 'n']).join(', ') + ' → ' + STN[ns] + (note ? '(' + note + ')' : '');
+  return { state: ns, why: why + ' · ' + line, ans: line, ask };
+}
+
+function questionsFor(items, n) {
+  const s0 = Object.fromEntries((items || []).map((x) => [x.id, x.state0 || x.state]));
+  return JQ.map((x) => ({ k: x.k, g: x.g, q: x.q, ids: x.ids, show: x.ids.some((id) => s0[id] && s0[id] !== N), ans: (n || {})[x.k] || '' }));
+}
+
+function fillSay(t, id, F, R) {
+  if (id === 'T1' && F.ageY != null) return t.replace('업력 ○○년', '업력 ' + F.ageY + '년');
+  if (id === 'E1' && F.trend) return F.trend.diff > 0 ? t.replace('20○○년에 ○명 늘었습니다', F.trend.to + '년에 ' + F.trend.from + '년보다 평균 ' + F.trend.diff + '명 늘었습니다' + (F.trend.src === '국민연금' ? '(있는 달 평균)' : '(' + F.trend.src + ')')) : t.replace('20○○년에 ○명 늘었습니다', F.trend.to + '년 평균 인원이 ' + F.trend.from + '년보다 늘지 않았습니다' + (F.trend.src === '국민연금' ? '(있는 달 평균)' : '(' + F.trend.src + ')')).replace(' — 통합고용세액공제 대상인지', ' — 그 전 해와 비교해 통합고용세액공제 대상인지');
+  if (id === 'S5') { const n = R.ann && R.ann.kstartup ? R.ann.kstartup.length : null; let x = t; if (F.ageY != null) x = x.replace('업력 ○년', '업력 ' + F.ageY + '년'); if (F.sido) x = x.replace('○○도', F.sido); if (n != null) x = x.replace('공고 ○건', '공고 ' + n + '건'); return x; }
+  return t;
+}
+
+const SEVEN_PATH = path.join(__dirname, '지원거리_제도.js');
+function splitTop(t, sep) {
+  const out = []; let dep = 0, cur = '';
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if ('(「['.includes(ch)) dep++; else if (')」]'.includes(ch)) dep = Math.max(0, dep - 1);
+    if (dep === 0 && t.startsWith(sep, i)) { out.push(cur); cur = ''; i += sep.length - 1; continue; }
+    cur += ch;
+  }
+  out.push(cur); return out.map((x) => x.trim()).filter(Boolean);
+}
+
+const SRC7 = [[/국민연금/, '국민연금공단'], [/고용보험/, '근로복지공단'], [/DART/, '금융감독원 DART'], [/조달청/, '조달청'], [/기보|기술분류/, '기술보증기금'],
+  [/병무청|전문연구요원/, '병무청'], [/산기협/, '한국산업기술진흥협회'], [/NTIS|국가R&D 과제/, 'NTIS'], [/창업기업 확인서|창업진흥원/, '창업진흥원'], [/성능인증|상생협력|유통원/, '중소기업유통센터'],
+  [/특허|실용신안|상표|디자인권/, '지식재산처'], [/계속사업자|휴업|폐업|사업자 상태/, '국세청']];
+const SRC7_ID = { S5: '창업진흥원 K-Startup', B3: '중소벤처기업부 기업마당' };
+function srcOf7(t, id, F) {
+  if (SRC7_ID[id] && /공고/.test(t)) return SRC7_ID[id];
+  for (const [re, nm] of SRC7) if (re.test(t)) return nm;
+  if (/업력|설립|개업/.test(t)) return /국민연금/.test(F.estSrc) ? '국민연금공단' : /DART/.test(F.estSrc) ? '금융감독원 DART' : /조달/.test(F.estSrc) ? '조달청' : /고용보험/.test(F.estSrc) ? '근로복지공단' : '';
+  if (/수도권|소재지|경북|경남|전북|전남|충북|충남|강원|제주|서울|경기|인천|부산|대구|광주|대전|울산|세종|지역/.test(t)) return F.addrSrc || '';
+  if (/업종|제조업/.test(t)) return F.indSrc || '';
+  if (/인원|가입자|명/.test(t)) return F.empBestSrc ? (/고용보험/.test(F.empBestSrc) ? '근로복지공단' : /국민연금/.test(F.empBestSrc) ? '국민연금공단' : /조달/.test(F.empBestSrc) ? '조달청' : '') : '';
+  return '';
+}
+
+function pub7(x, F) {
+  const w = String((x.whyPub != null ? x.whyPub : x.why) || '').split(' · 답 :')[0], out = [];
+  splitTop(w, ' · ').forEach((p0) => {
+    let p = p0.replace(/\(🔑\)/g, '').trim();
+    p = p.split(' — ')[0].split(' = ')[0].trim();
+    const ar = p.split(' → '); let k = 1;
+    while (k < ar.length && /^\d/.test(ar[k].trim())) k++;
+    p = ar.slice(0, k).join(' → ').trim();
+    if (!p || /^어림|가정|추정|질문|API|못 불러|판정 실패|구분 못|모름|없음 →|못 함/.test(p) || /가정|추정|질문|API 없음|API 키|안 보임|공고 전|%/.test(p)) return;
+    if (!/\d|계속사업자|수도권|대도시|업종|특허|확인서|지정|검색|공고|소재지/.test(p)) return;
+    const src = srcOf7(p, x.id, F);
+    if (!src) return;
+    out.push({ t: p, src });
+  });
+  return out;
+}
+
+function t6Due(t) { const y = +t.slice(0, 4), md = t.slice(4); let Y = y - 6; while (String(Y + 6) + '0331' < t) Y++; return { d: String(Y + 6) + '0331', y: Y }; }
+function seven(items, F, t) {
+  let T7 = {};
+  try { delete require.cache[require.resolve(SEVEN_PATH)]; T7 = require(SEVEN_PATH); } catch (e) { T7 = {}; }
+  items.forEach((x) => {
+    const g = T7[x.id] || {};
+    x.nm = g.nm || x.name; x.sys = (g.sys || []).slice(); x.todo = x.useTodo ? x.useTodo.slice() : (g.todo || []).slice(); x.eff = g.eff ? { n: g.eff.n, t: g.eff.t } : null; x.after = g.after || '';
+
+    let dl = '', dlw = g.dlw || '';
+    if (x.due && x.due.length) { const d0 = x.due.slice().sort((p, q) => p.d.localeCompare(q.d))[0]; dl = d0.d; }
+    else if (g.dl === 'T6') { const z = t6Due(t); dl = z.d; dlw = z.y + '년분 경정청구 마지막 날(12월 결산 가정 · 국기법 §45의2①)'; }
+    else if (g.dl && g.dl >= t) dl = g.dl;
+    x.dl = dl; x.dlw = dlw;
+    x.ok7 = pub7(x, F);
+  });
+
+  const SO = { yes: 0, ask: 1, no: 2 }, base = GEORI.map((g) => g.id);
+  const key = (x) => [SO[x.state], -(x.amount && isFinite(x.amount.won) ? x.amount.won : 0), x.dl || '99999999', base.indexOf(x.id)];
+  const cmp = (p, q) => { const a = key(p), b = key(q); for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; };
+  const sorted = items.slice().sort(cmp), out = [];
+  const tail = sorted.filter((x) => x.after && sorted.some((y) => y.id === x.after && y.state === x.state));
+  sorted.forEach((x) => { if (tail.includes(x)) return; out.push(x); tail.filter((z) => z.after === x.id).forEach((z) => out.push(z)); });
+  out.forEach((x, i) => { x.rank7 = i + 1; });
+}
+
+async function scan(a, deps) {
+  deps = deps || {};
+  const biz = digits(a.biz);
+  if (biz.length !== 10) return { ok: false, error: '사업자번호 10자리가 필요해요' };
+  const t = deps.today || (() => { const d = new Date(); return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); })();
+  const c = { biz, name: String(a.name || '').trim().slice(0, 60), size: a.size || '', pick: a.pick, today: t };
+  const get = makeGet(deps), t0 = Date.now();
+  const n = normAns(a.ans);
+
+  const CK = [biz, c.name, c.size, c.pick || '', t].join('|');
+  const MEM = deps.fetch ? null : (globalThis.__jiwonScanMem = globalThis.__jiwonScanMem || new Map());
+  const hit = MEM && Object.keys(n).length && a.reuse !== false ? MEM.get(CK) : null;
+  let S = {};
+  if (hit && Date.now() - hit.at < 30 * 60 * 1000) { S = hit.S; c.name = hit.name; c.nameFrom = hit.nameFrom; }
+  else {
+  const run = async (k) => {
+    const s = Date.now();
+    try { const r = await within(SRC_T[k] || T20, SRC[k](c, get, deps, S), SRC_NAME[k]); S[k] = { ok: true, ms: Date.now() - s, data: r.data, raw: String(r.raw || '').slice(0, 1500) }; }
+    catch (e) { S[k] = { ok: false, ms: Date.now() - s, error: '못 불러옴 — ' + e.message, cands: e.cands }; }
+  };
+  const only = deps.only ? new Set(deps.only) : null;
+  const want = (k) => !only || only.has(k);
+
+  await Promise.all(['nts', 'kcomwel', 'pps', 'kipo', 'mma', 'koita', 'kised', 'smppKi', 'smppPf', 'smppWn', 'bizinfo', 'kstartup'].filter(want).map(run));
+
+  if (!c.name) c.name = ((S.pps || {}).data || {}).name || ((S.kcomwel || {}).data || {}).name || ((S.kised || {}).data || {}).name || '';
+  c.nameFrom = a.name ? '입력' : c.name ? '공공자료에서 찾음' : '';
+  await Promise.all(['nps', 'dart', 'kibo', 'ntis'].filter(want).map(run));
+  if (MEM) { MEM.set(CK, { at: Date.now(), S, name: c.name, nameFrom: c.nameFrom }); for (const [k, v] of MEM) if (Date.now() - v.at > 30 * 60 * 1000 || MEM.size > 20) MEM.delete(k); }
+  }
+  const F = facts(c, S, empOf(n.emp));
+  const R = { src: S, ann: annPick(F, S), est: null };
+
+  if (S.nps && S.nps.ok) {
+    try { delete require.cache[require.resolve(NPS)]; const N = require(NPS); const e = N.estimate(S.nps.data, { year: +t.slice(0, 4), size: F.size, nc: F.capital === false, youth_pct: 0 }); delete e.cnt; R.est = e; }
+    catch (e) { R.estErr = e.message; }
+    try { R.hire = hireCalc(F, S.nps.data, t); } catch (e) { R.hire = { err: '1명 더 뽑으면 계산 못 함 — ' + e.message }; }
+  }
+  const items = GEORI.map((g) => {
+    let st, why; try { [st, why] = g.judge(F, R); } catch (e) { st = A; why = '판정 실패 — ' + e.message; }
+    const st0 = st, w = applyAns(g, F, st, why, n); st = w.state;
+    return { id: g.id, g: g.g, name: g.name, state: st, state0: st0, why: w.why, ans: w.ans, say: g.say.map((t) => fillSay(t, g.id, F, R)), law: g.law, ask: w.ask, doc: g.doc, low: !!g.low, amount: g.amount && R.est && st !== N ? { won: R.est.won, year: R.est.year, size: R.est.size, why: R.est.why } : null, goyong: !!g.goyong, ann: g.ann || null, due: (g.due || []).filter((d) => d.d >= t), hire: g.id === 'E1' && R.hire && st !== N ? R.hire : null };
+  });
+
+  const ONLY = deps.only ? new Set(deps.only) : null;
+  if (ONLY) items.forEach((x) => {
+    if (x.state === N && !/못 불러옴/.test(x.why)) return;
+    const need = (NEED_SRC[x.id] || []).filter((k) => !(k === 'nps' && F.trend)).filter((k) => !ONLY.has(k)); if (!need.length) return;
+    if (x.state === N) { x.state = A; x.state0 = A; }
+    x.macOnly = need.map((k) => SRC_NAME[k]);
+    const m = /못 불러옴(?:\s*(→[\s\S]*))?$/.exec(x.why), head = '맥 보고서에서만 조회(' + x.macOnly.join(', ') + ')';
+    x.why = m && m.index < 40 ? head + (m[1] ? ' ' + m[1] : '') : head + ' · ' + x.why;
+  });
+  const TX = normTax(a.tax); if (TX) applyTax(items, F, TX, t);
+  seven(items, F, t);
+  if (TX) items.forEach((x) => { if (x.taxWhy) { const m = /^(세무조정계산서 [\d·]+년) : ([\s\S]*)$/.exec(x.taxWhy); (x.ok7 = x.ok7 || []).unshift({ t: m ? m[2] : x.taxWhy, src: m ? m[1] : '세무조정계산서' }); } });
+  const order = { yes: 0, ask: 1, no: 2 };
+  items.sort((p, q) => GROUPS.indexOf(p.g) - GROUPS.indexOf(q.g) || order[p.state] - order[q.state] || (p.low - q.low));
+  const sources = Object.keys(SRC_NAME).filter((k) => S[k]).map((k) => ({ id: k, name: SRC_NAME[k], ok: S[k].ok, ms: S[k].ms, error: S[k].error || '', raw: S[k].raw || '' }));
+  const npsC = S.nps && !S.nps.ok && S.nps.cands && S.nps.cands.length ? S.nps.cands : null;
+
+  const until5 = String(+t.slice(0, 4) + 5) + t.slice(4);
+  const schedule = [];
+  items.forEach((x) => { if (x.state !== N) x.due.forEach((d) => { if (d.d <= until5) schedule.push({ d: d.d, what: d.what, basis: d.basis, note: d.note || '', id: x.id, g: x.g, state: x.state }); }); });
+  schedule.sort((p, q) => p.d.localeCompare(q.d) || p.id.localeCompare(q.id));
+  const nAns = Object.keys(n).length, nCh = items.filter((x) => x.state !== x.state0).length;
+  const OUT = { ok: true, biz, name: c.name, nameFrom: c.nameFrom, today: t, ms: Date.now() - t0, facts: F, items, groups: GROUPS, schedule, ann: R.ann, estimate: R.est, sources, npsCandidates: npsC,
+    tax: TX, taxKey: taxKeyOf(TX),
+    ansIn: n, ansKey: ansKeyOf(n), reused: !!(hit && S === hit.S), questions: questionsFor(items, n),
+    macOnly: deps.only ? Object.keys(SRC_NAME).filter((k) => !deps.only.includes(k)).map((k) => SRC_NAME[k]) : null,
+    notes: ['공공자료 기준 어림 · 확정은 자료 확인 후', '규모 : ' + F.sizeTxt + ' — ' + F.sizeWhy, '금액은 시뮬레이터가 있는 통합고용만(고용세액공제 시뮬레이터 엔진 · 청년등 0% 가정)'].concat(TX ? ['세무조정계산서 ' + TX.years.map((y) => y.year).join(', ') + '년 공제감면 반영 — 이미 신고한 공제는 「신고함」으로 표시'] : []).concat(nAns ? ['질문 답 ' + nAns + '개 반영 — 판정 바뀐 거리 ' + nCh + '개(거리마다 「답 : … → 판정」)'] : []) };
+
+  if (process.env.JIWON_DUMP) try { fs.writeFileSync(process.env.JIWON_DUMP, JSON.stringify(OUT)); } catch (e) {}
+  return OUT;
+}
+
+const TAXK = { goyong: '통합고용세액공제', goyongReg: '통합고용(정규직 전환)', goyongBack: '통합고용(육아휴직 복귀)', goyongOld: '고용증대 세액공제(§29의7)', social: '사회보험료 세액공제(§30의4)', sme7: '중소기업 특별세액감면(§7)', invest: '통합투자세액공제(§24)', rnd: '연구·인력개발비 세액공제(§10)', startup6: '창업중소기업 세액감면(§6)' };
+function normTax(v) {
+  if (!v) return null;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return null; } }
+  if (!Array.isArray(v)) return null;
+  const years = v.map((x) => {
+    const y = +(x && x.year); if (!(y >= 2000 && y <= 2100)) return null;
+    const c = {}; Object.keys(TAXK).forEach((k) => { const n = x.credits && +x.credits[k]; c[k] = n > 0 && isFinite(n) ? Math.round(n) : 0; });
+    return { year: y, credits: c, file: String((x && x.file) || '').slice(0, 120), read: !!(x && x.credits) };
+  }).filter(Boolean).sort((p, q) => p.year - q.year);
+  const seen = new Set(); const u = years.filter((x) => !seen.has(x.year) && seen.add(x.year));
+  return u.length ? { years: u } : null;
+}
+function taxKeyOf(TX) { return TX ? TX.years.map((y) => y.year + ':' + Object.keys(TAXK).map((k) => y.credits[k] || 0).join('/')).join(',') : ''; }
+function applyTax(items, F, TX, t) {
+  const won = (n) => Math.round(n).toLocaleString('ko-KR') + '원';
+  const Y_ = TX.years.filter((y) => y.read), by = {}; Y_.forEach((y) => { by[y.year] = y.credits; });
+  if (!Y_.length) return;
+  const last = Y_[Y_.length - 1].year, yrs = Y_.map((y) => y.year);
+  const has = (k) => Y_.filter((y) => y.credits[k] > 0);
+  const list = (k) => has(k).map((y) => y.year + '년 ' + won(y.credits[k])).join(', ');
+  const it = (id) => items.find((x) => x.id === id);
+  const set = (x, st, why) => { if (!x) return; x.taxWhy = why; if (x.whyPub == null) x.whyPub = x.why; x.why = (st && st !== x.state) || st === N ? why : why + ' · (공공자료 : ' + x.why + ')';    if (st && st !== x.state) { x.taxFrom = x.state; x.state = st; x.state0 = st; if (st === N) { x.amount = null; x.hire = null; } } };
+  const src = '세무조정계산서 ' + yrs.join('·') + '년';
+
+  const useOn = (x, k, why) => { if (!x) return; const v = by[last] && by[last][k]; if (!(v > 0)) return false; set(x, Y, why); x.onUse = { year: last, won: v, k: TAXK[k] }; x.amount = null; x.useTodo = ['회사: 다음 신고에도 계속 적용, 요건 유지 확인']; return true; };
+  const gk = ['goyong', 'goyongOld', 'social'];
+
+  const e1 = it('E1');
+  if (e1) {
+    const ey = e1.amount && e1.amount.year ? +e1.amount.year : (F.trend ? F.trend.to : null);
+    if (ey && by[ey] !== undefined) {
+      if (by[ey].goyong > 0) { set(e1, Y, src + ' : ' + ey + '년 신고에 통합고용 ' + won(by[ey].goyong) + ' 신고 — 적용 중(그 해 신고 때 3개 연도 비교로 한 번에 계산) · 앞으로 인원이 늘면 다시'); e1.onUse = { year: ey, won: by[ey].goyong, k: TAXK.goyong }; e1.amount = null; e1.useTodo = ['회사: 다음 신고에도 계속 적용 — 인원 유지, 늘면 추가 공제']; }
+      else set(e1, e1.state, src + ' : ' + ey + '년 신고에 통합고용 없음' + (e1.state === Y ? ' → 빠졌으면 경정청구(5년)' : ''));
+    } else set(e1, null, src + ' : 신고한 통합고용 ' + (has('goyong').length ? list('goyong') : '없음') + (ey ? ' · 어림한 ' + ey + '년은 아직 신고 전' : ''));
+  }
+
+  if (has('goyongReg').length && !useOn(it('E2'), 'goyongReg', src + ' : 통합고용(정규직 전환) ' + list('goyongReg') + ' 신고함 — 적용 중')) set(it('E2'), null, src + ' : 통합고용(정규직 전환) ' + list('goyongReg') + ' 신고함');
+  if (has('goyongBack').length && !useOn(it('E3'), 'goyongBack', src + ' : 통합고용(육아휴직 복귀) ' + list('goyongBack') + ' 신고함 — 적용 중')) set(it('E3'), null, src + ' : 통합고용(육아휴직 복귀) ' + list('goyongBack') + ' 신고함');
+
+  const t2 = it('T2');
+  if (t2 && t2.state !== N) {
+    const got = has('sme7'), miss = Y_.filter((y) => !(y.credits.sme7 > 0)).map((y) => y.year);
+    if (got.length && !miss.length) useOn(t2, 'sme7', src + ' : 해마다 중소기업 특별세액감면 받음(' + list('sme7') + ') — 적용 중');
+    else if (got.length) set(t2, A, src + ' : ' + list('sme7') + ' 받음 · ' + miss.join(', ') + '년은 없음 → 그 해 감면 요건(업종·소기업·한도) 확인 후 경정청구(5년)');
+    else set(t2, t2.state, src + ' : 모든 해 중소기업 특별세액감면 없음 → 감면 업종·소기업이면 경정청구(5년)');
+  }
+
+  if (has('invest').length && !useOn(it('T5'), 'invest', src + ' : 통합투자세액공제 ' + list('invest') + ' 신고함 — 적용 중 → 공제 안 받은 투자 해만 점검')) set(it('T5'), null, src + ' : 통합투자세액공제 ' + list('invest') + ' 신고함(그 해 발생분) → 공제 안 받은 투자 해만 점검');
+  if (has('rnd').length && !useOn(it('R1'), 'rnd', src + ' : 연구·인력개발비 세액공제 ' + list('rnd') + ' 공제함 — 적용 중')) set(it('R1'), null, src + ' : 연구·인력개발비 세액공제 ' + list('rnd') + ' 공제함 → 연구소 인건비 공제는 이미 활용 중');
+  if (has('startup6').length && !useOn(it('S2'), 'startup6', src + ' : 창업중소기업 세액감면 ' + list('startup6') + ' 받음 — 적용 중')) set(it('S2'), null, src + ' : 창업중소기업 세액감면 ' + list('startup6') + ' 받음');
+
+  const t6 = it('T6');
+  if (t6) {
+    const inc = (F.incYears || []).filter((y) => y < +t.slice(0, 4));
+    const chk = inc.filter((y) => by[y] !== undefined), notFiled = inc.filter((y) => by[y] === undefined);
+    const miss = chk.filter((y) => !gk.some((k) => by[y][k] > 0)), done = chk.filter((y) => gk.some((k) => by[y][k] > 0));
+    const gTxt = (y) => gk.filter((k) => by[y][k] > 0).map((k) => TAXK[k] + ' ' + won(by[y][k])).join(' + ');
+    const doneTxt = done.map((y) => y + '년 ' + gTxt(y)).join(' · ');
+    const allG = yrs.filter((y) => gTxt(y)), noG = yrs.filter((y) => !gTxt(y));
+    const allTxt = allG.length ? '고용 공제 신고함 ' + allG.map((y) => y + '년 ' + gTxt(y)).join(' · ') + (noG.length ? ' / 없음 ' + noG.join(', ') + '년' : '') : '모든 해 고용 공제 신고 없음';
+    if (miss.length) set(t6, Y, src + ' : ' + F.incLbl + '이 늘어난 ' + miss.join(', ') + '년 신고에 고용 공제 없음 → 경정청구 검토' + (doneTxt ? ' · 신고함 ' + doneTxt : '') + (notFiled.length ? ' · ' + notFiled.join(', ') + '년은 세무조정계산서 없음' : ''));
+    else if (done.length && !notFiled.length) set(t6, A, src + ' : 인원이 늘어난 해 고용 공제 모두 신고함(' + doneTxt + ') → 남은 점검 = 연구비, 육아휴직 복귀');
+    else set(t6, null, src + ' : ' + allTxt + (notFiled.length ? ' · 인원이 늘어난 ' + notFiled.join(', ') + '년은 세무조정계산서 없음 → 그 해 신고서 확인' : inc.length ? '' : ' → 인원이 늘어난 해에 없으면 경정청구(5년)'));
+  }
+}
+
+const SIBF = '사회보험료_엔진.js';
+const GOYONG = '고용세액공제_시뮬레이터.html';
+function hireCalc(F, nps, t) {
+  const p = nps && nps.pay; if (!p) return { err: '국민연금 고지금액을 못 받아 평균 보수 어림 못 함 → 연봉을 알려 주시면 계산' };
+  [SIBF, path.join(path.dirname(SIBF), '건강보험료_엔진.js')].forEach((f) => { delete require.cache[require.resolve(f)]; });
+  const SIB = require(SIBF), y0 = +p.ym.slice(0, 4), r0 = SIB.npsRate(y0);
+  if (!r0) return { err: p.ym + ' 국민연금 요율이 엔진 표 밖 — 평균 보수 어림 못 함' };
+  const base = Math.round(p.ntc / p.cnt / (r0 * 2)), salary = base * 12, Y = +t.slice(0, 4);
+  const n = Math.max(1, Math.round(F.empBest || p.cnt)), size = n < 150 ? 'u150' : n >= 1000 ? 'o1000' : F.size === 'sme' ? 'prior150' : 'u1000';
+  const src = fs.readFileSync(GOYONG, 'utf8').match(/<script id="gyc-engine">([\s\S]*?)<\/script>/)[1], g = {};
+  new Function('globalThis', 'module', src)(g, undefined);
+  const cnt = {}; for (let k = 3; k >= 1; k--) cnt[Y - k] = { t: n * 100, y8: 0 }; cnt[Y] = { t: (n + 1) * 100, y8: 0 };
+  const c = g.GYC.calcNew(cnt, Y, { size: F.size || 'sme', nc: F.capital === false, minTest: 'layer' });
+  const code = (nps.chosen && nps.chosen.industryCd) || '';
+  let ntsName = ''; try { ntsName = ((JSON.parse(fs.readFileSync(path.join(path.dirname(SIBF), '자료', '경비율.json'), 'utf8')).최신 || {}).표 || {})[code] || ''; ntsName = ntsName ? ntsName[0] : ''; } catch (e) {  }
+  const credit = c.credit || 0, h = SIB.hireOne(salary, credit, { year: Y, biz: { code, name: ntsName || (nps.chosen && nps.chosen.industry) || '' }, size });
+  const ia = h.ins.iaRate;
+  return { year: Y, salary, base, cost: h.cost, credit, net: h.net, netIns: h.netIns, line: h.line, detail: h.ins.lines, checks: h.ins.checks,
+    assume: ['평균 보수 = 국민연금 ' + p.ym.slice(0, 4) + '.' + p.ym.slice(4) + ' 고지금액 ' + p.ntc.toLocaleString('ko-KR') + '원 ÷ ' + p.cnt + '명 ÷ ' + (r0 * 200).toFixed(1) + '% = 기준소득월액 ' + base.toLocaleString('ko-KR') + '원 × 12 (상한에 걸린 사람은 낮게 잡힘)',
+      '산재 업종 = 국민연금 업종코드 ' + (code || '없음') + (ntsName ? '(국세청 「' + ntsName + '」)' : '') + ' → ' + ia.name + ' ' + (ia.rate * 100).toFixed(1) + '%(' + ia.how + ')',
+      '고용안정 요율 = ' + SIB.SIZE[size] + '(인원 ' + n + '명 기준)', '공제 = 직전 3년 ' + n + '명 그대로 → ' + Y + '년 ' + (n + 1) + '명(청년등 외 1명 증가) · ' + (F.capital === false ? '수도권 밖' : '수도권') + ' · ' + (F.sizeTxt || F.size)] };
+}
+
+function summary(r) {
+  if (!r.ok) return '[결론] 안 됨 — ' + r.error;
+  const F = r.facts, L = [], S = { yes: '해당 가능', ask: '확인 필요', no: '해당 없음' };
+  const cnt = (s) => r.items.filter((x) => x.state === s).length;
+  L.push('[결론] ' + (r.name || '이름 모름') + ' (' + r.biz.slice(0, 3) + '-' + r.biz.slice(3, 5) + '-' + r.biz.slice(5) + ') — 해당 가능 ' + cnt('yes') + ' · 확인 필요 ' + cnt('ask') + ' · 해당 없음 ' + cnt('no') + ' · 공공자료 기준 어림 · 확정은 자료 확인 후');
+  L.push('[사실] 상태 ' + (F.status || '못 불러옴') + (F.taxType ? ' · ' + F.taxType : '') + ' · ' + (F.corp || '법인/개인 모름') + ' · ' + (F.ageY != null ? '업력 ' + F.ageY + '년(' + F.estSrc + ' ' + ymdTxt(F.est) + ')' : '업력 모름') + ' · 지역 ' + (F.sido || '모름') + (F.capital != null ? (F.capital ? '(수도권)' : '(수도권 밖)') : ''));
+  L.push('       인원 ' + (F.empBest != null ? F.empBestSrc + ' ' + F.empBest.toLocaleString('ko-KR') + '명' : '모름') + (F.trend ? ' · ' + F.trend.src + ' ' + F.trend.from + F.trendAvg + F.trend.a + '명 → ' + F.trend.to + '년 ' + F.trend.b + '명' + (F.trend.partial ? '(있는 달 평균)' : '') : '') + ' · 규모 ' + F.sizeTxt + ' (' + F.sizeWhy + ')');
+  if (F.pat) L.push('       특허 등 ' + F.pat.total.toLocaleString('ko-KR') + '건' + (F.pat.sample ? '(너무 많아 앞 ' + F.pat.seen + '건만 받음 · 아래 수는 옛 권리 표본이라 판정에 안 씀)' : '') + ' — ' + Object.entries(F.pat.kinds).map(([k, v]) => k + ' ' + v.all + '(살아 있음 ' + v.live + ' · 5년 안 출원 ' + v.recent + ')').join(', '));
+  L.push('       연구소·전담부서(산기협 공개 검색) ' + (F.lab == null ? '못 불러옴' : F.lab.n ? '있음 — ' + F.lab.rows.map((x) => x.name + '(' + x.kind + ')').join(', ') + (F.lab.n > F.lab.rows.length ? ' 외 ' + (F.lab.n - F.lab.rows.length) + '곳' : '') : '공개 검색에 없음(비공개일 수 있음)'));
+  L.push('       전문연구요원 지정 ' + (F.mma == null ? '못 불러옴' : F.mma.length ? '있음(' + F.mma.map((x) => x.year + '년').join(', ') + ')' : '없음') + ' · 창업기업 확인서 ' + (F.startCert == null ? '못 불러옴' : F.startCert ? '있음' : '없음') + ' · 조달 등록 ' + (F.pps == null ? '못 불러옴' : F.pps ? '있음' : '없음'));
+  r.groups.forEach((g) => {
+    const it = r.items.filter((x) => x.g === g); if (!it.length) return;
+    L.push('[' + g + ']');
+    it.forEach((x) => L.push('  ' + (x.state === 'yes' ? '●' : x.state === 'ask' ? '◐' : '○') + ' ' + S[x.state] + ' — ' + x.name + ' : ' + x.why + (x.state !== 'no' ? '\n      할 말 : ' + x.say[0] + '\n      근거 : ' + x.law[0] + ' (' + x.doc + ')' : '')
+      + (x.hire ? (x.hire.err ? '\n      1명 더 : ' + x.hire.err : '\n      1명 더 : ' + x.hire.line + '\n        가정 : ' + x.hire.assume.join(' / ') + '\n        보험료 : ' + x.hire.detail.join(' · ')) : '')));
+  });
+  if (r.schedule && r.schedule.length) {
+    L.push('[기한 일정] 기한 가까운 순');
+    r.schedule.forEach((s) => L.push('  ' + ymdTxt(s.d) + ' — ' + s.what + ' · 기준 ' + s.basis + (s.note ? ' · ' + s.note : '') + ' (' + s.id + ')'));
+  }
+  if (r.ann.kstartup.length || r.ann.bizinfo.length) {
+    L.push('[맞춤 공고]');
+    r.ann.kstartup.slice(0, 5).forEach((x) => L.push('  K-Startup · ' + x.t + ' · 마감 ' + ymdTxt(x.end) + ' · ' + x.why));
+    r.ann.bizinfo.slice(0, 5).forEach((x) => L.push('  기업마당 · ' + x.t + ' · ' + (x.per || '') + ' · ' + (x.org || '')));
+  }
+  const bad = r.sources.filter((s) => !s.ok);
+  L.push('[불러온 자료] ' + r.sources.filter((s) => s.ok).map((s) => s.name).join(', ') + (bad.length ? '\n[못 불러옴] ' + bad.map((s) => s.name + ' — ' + s.error.replace(/^못 불러옴 — /, '')).join(' / ') : ''));
+  if (r.npsCandidates) L.push('[국민연금 후보] ' + r.npsCandidates.slice(0, 8).map((x) => x.no + '. ' + x.name + ' · ' + (x.addr || '')).join(' / ') + ' → pick 번호로 다시');
+  if (r.ansKey) L.push('[질문 답] ' + Object.keys(r.ansIn).map((k) => k === 'emp' ? '직원 수 ' + r.ansIn.emp : JQK[k] ? JQK[k][r.ansIn[k] === 'yes' ? 'y' : 'n'] : k).join(', ') + ' — 판정 바뀐 거리 ' + r.items.filter((x) => x.state !== x.state0).map((x) => x.id + ' ' + STN[x.state0] + '→' + STN[x.state]).join(', '));
+  const qs = (r.questions || []).filter((q) => q.show && !q.ans);
+  if (qs.length) L.push('[물어볼 질문 ' + qs.length + '개 · 예/아니오] ' + qs.map((q) => q.k + ' ' + q.q).join(' / '));
+  L.push('[가정] ' + r.notes.join(' / '));
+  L.push('[확인 필요] 거리·근거 정본 = 기획팀/세법파트/사업자번호_세금거리_261204.md · 사업자번호_지원거리_전수_261204.md(인증 활용 = 11절) · 2026.12.2. 국회 통과 조특법 개정안 공포 전 · 지특법 일몰(§58의3, §58②) 연장은 개정 지특법 공포 전');
+  return L.join('\n');
+}
+
+module.exports = { normTax, applyTax, taxKeyOf, TAXK, scan, summary, seven, pub7, t6Due, GEORI, GROUPS, facts, annPick, sidoOf, sameSido, SRC_NAME, JQ, ARULE, normAns, applyAns, questionsFor, ansKeyOf };
+
+if (require.main === module) {
+  const av = process.argv.slice(2), get = (k) => { const i = av.indexOf(k); return i >= 0 ? av[i + 1] : null; };
+  const pos = av.filter((x, i) => !x.startsWith('--') && !(i > 0 && /^--(규모|골라|답)$/.test(av[i - 1])));
+  scan({ biz: pos[0], name: pos[1] || '', size: get('--규모') || '', pick: get('--골라'), ans: get('--답') || '' }).then((r) => {
+    if (av.includes('--json')) { if (!av.includes('--raw')) (r.sources || []).forEach((s) => { s.raw = s.raw.slice(0, 300); }); process.stdout.write(JSON.stringify(r)); }
+    else process.stdout.write(summary(r) + '\n');
+  }).catch((e) => { process.stdout.write('[결론] 실패 — ' + e.message + '\n'); process.exitCode = 1; });
+}
+
+window.JWENG=module.exports;
+})();
 </script>
 
 <div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-05<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>

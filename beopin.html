@@ -3143,10 +3143,50 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     '#erBox .er-u{font-size:12pt;color:var(--ink3,#7A848F)}#erBox table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12pt}#erBox td,#erBox th{border-bottom:1px solid var(--rule,#E5E1DA);padding:7px 6px;text-align:right}' +
     '#erBox td:first-child,#erBox th:first-child{text-align:left}#erBox .er-src{font-size:12pt;color:var(--ink3,#7A848F);margin-top:8px}#erBox .er-ok{font-weight:700}#erBox ul{margin:8px 0 0 18px;padding:0}';
   
-  var BIZ_ON = /^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname);
+  
+  var ER_BRIDGE = 'https://taxcalc-bridge.taxcalc-kr.workers.dev';
+  var BIZ_ON = (/^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname)) || !!ER_BRIDGE;
+  var ER_MEM = {};
+  function brGet(nm, q, body) {
+    var u = ER_BRIDGE.replace(/\/+$/, '') + '/' + nm + (q ? '?' + q : ''), k = u + '|' + (body || '');
+    if (ER_MEM[k]) return Promise.resolve(ER_MEM[k]);
+    return fetch(u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body } : {}).then(function (r) { return r.text().then(function (t) { var v = { status: r.status, text: t }; if (r.status === 200) ER_MEM[k] = v; return v; }); });
+  }
+  
+  function indCands(ind) {
+    var sec = /제조업$/.test(ind) ? '제조' : /도매업$/.test(ind) ? '도매' : /소매업$/.test(ind) ? '소매' : '';
+    var n = ind.replace(/^(그 외 |기타 )+/, '').replace(/(제조|도매|소매|서비스)?업$/, '').trim(), L = ERATE.search(ind, 30);
+    if (!L.length) L = ERATE.search(n, 30);
+    if (!L.length) { var M = {}, toks = n.replace(/([가-힣])(\d)/g, '$1 $2').split(/[\s,·]+/).filter(function (t) { return t.length >= 2 && !/^(및|그|외|기타|업)$/.test(t); });
+      toks.forEach(function (t) { ERATE.search(t, 400).forEach(function (r) { (M[r.code] = M[r.code] || { r: r, s: 0 }).s++; }); });
+      var A = Object.keys(M).map(function (k) { return M[k]; }).sort(function (a, b) { return b.s - a.s; }), top = A.length ? A[0].s : 0;
+      L = A.filter(function (x) { return x.s === top; }).map(function (x) { return x.r; }); }
+    if (sec) { var S = L.filter(function (r) { return r.name.indexOf(sec + ' /') === 0; }); if (S.length) L = S; }
+    return L.slice(0, 30);
+  }
+  function xmlFirst(t, tag) { var m = String(t).match(new RegExp('<' + tag + '>([^<]*)</' + tag + '>')); return m ? m[1].trim() : ''; }
+  function bizLoadBridge(b, m) {
+    m.textContent = '국세청, 고용보험, 조달청 자료 불러오는 중…';
+    var nts = brGet('nts', '', JSON.stringify({ b_no: [b] })).then(function (r) { if (r.status === 429) throw new Error('cap'); var d = ((JSON.parse(r.text) || {}).data || [])[0] || {}; return { stt: d.b_stt || '', tax: d.tax_type || '' }; }).catch(function (e) { return { err: e.message }; });
+    var kc = brGet('kcomwel', 'v_saeopjaDrno=' + b + '&opaBoheomFg=2&pageNo=1&numOfRows=100').then(function (r) { if (r.status === 429) throw new Error('cap'); return { name: xmlFirst(r.text, 'saeopjangNm'), ind: xmlFirst(r.text, 'gyEopjongNm') }; }).catch(function (e) { return { err: e.message }; });
+    var pp = brGet('pps', 'inqryDiv=3&bizno=' + b + '&pageNo=1&numOfRows=3&type=json').then(function (r) { if (r.status === 429) throw new Error('cap'); var j = JSON.parse(r.text), it = (((j.response || {}).body || {}).items); it = Array.isArray(it) ? it[0] : it; return { name: it && it.corpNm || '' }; }).catch(function (e) { return { err: e.message }; });
+    Promise.all([nts, kc, pp]).then(function (R) {
+      var N = R[0], K = R[1], P = R[2];
+      if ([N, K, P].every(function (x) { return x.err === 'cap'; })) { m.textContent = '오늘 조회가 많아요 — 업종을 직접 골라 주세요'; return; }
+      var name = K.name || P.name || '', st = N.stt || (N.tax && !N.stt ? N.tax : ''), tax = N.stt ? N.tax : '';
+      var corp = /주식회사|\(주\)|㈜|유한회사|\(유\)|법인/.test(name) ? '법인' : name ? '개인 추정' : '';   
+      var ind = K.ind || '', L = ind ? indCands(ind) : [];
+      var g = L.length === 1 ? L[0] : null;
+      if (g) { $('erQ').value = g.code + ' ' + g.name; run(); } else if (ind) { $('erQ').value = ''; $('erL').innerHTML = L.map(function (r) { return '<option value="' + r.code + ' ' + esc(r.name) + '">'; }).join(''); }
+      var head = [name, st || '상태 못 불러옴', tax, corp].filter(Boolean).join(', ');
+      m.textContent = head + ' / ' + (g ? '업종 ' + g.code + ' ' + g.name + '(고용보험 업종 「' + ind + '」으로 찾음 — 맞는지 확인)' : ind ? '고용보험 업종 「' + ind + '」 — 경비율 업종 하나로 못 정함, ' + (L.length ? '후보 ' + L.length + '개 중 고르기(업종 칸 목록)' : '업종 직접 고르기') : '고용보험 사업장 없음 — 업종 직접 고르기')
+        + (corp === '법인' ? ' · 지금 법인이라 개인사업자 추계 비교는 참고만' : '') + ' · 수입금액은 직접';
+    });
+  }
   function bizLoad() {
     var b = String($('erBiz').value).replace(/\D/g, ''), m = $('erBizMsg');
     if (b.length !== 10) { m.textContent = '사업자번호 10자리를 넣어 주세요'; return; }
+    if (ER_BRIDGE) return bizLoadBridge(b, m);
     m.textContent = '국세청, 국민연금 자료 불러오는 중…';
     Promise.reject(new Error('공개판에선 쓸 수 없음')).then(function (r) { return r.json(); }).then(function (r) {
       var F = (r && r.facts) || {}, C = F.npsChosen || {}, cd = C.industryCd || '', g = cd && ERATE.get(cd);
