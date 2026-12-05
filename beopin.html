@@ -1827,7 +1827,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     function cmp() { var a = cat(); for (;;) { ws(); var op = null; ['<=', '>=', '<>', '=', '<', '>'].some(function (o) { if (s.substr(i, o.length) === o) { op = o; return true; } return false; }); if (!op) return a; i += op.length; a = { op: op, a: a, b: cat() }; } }
     function cat() { var a = add(); for (;;) { ws(); if (s[i] === '&') { i++; a = { op: '&', a: a, b: add() }; } else return a; } }
     function add() { var a = mul(); for (;;) { ws(); var c = s[i]; if (c === '+' || c === '-') { i++; a = { op: c, a: a, b: mul() }; } else return a; } }
-    function mul() { var a = prim(); for (;;) { ws(); var c = s[i]; if (c === '*' || c === '/') { i++; a = { op: c, a: a, b: prim() }; } else return a; } }
+    function mul() { var a = pw(); for (;;) { ws(); var c = s[i]; if (c === '*' || c === '/') { i++; a = { op: c, a: a, b: pw() }; } else return a; } }
+    function pw() { var a = prim(); for (;;) { ws(); if (s[i] === '^') { i++; a = { op: '^', a: a, b: prim() }; } else return a; } }   
     function prim() {
       ws(); var c = s[i], m;
       if (c === '(') { i++; var e = expr(); ws(); if (s[i] !== ')') err(')'); i++; return e; }
@@ -1888,6 +1889,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
       case '-': return N(a) - N(b);
       case '*': return N(a) * N(b);
       case '/': return N(a) / N(b);
+      case '^': return Math.pow(N(a), N(b));
       case '&': return (typeof a === 'number' ? String(a) : String(a == null ? '' : a)) + (typeof b === 'number' ? String(b) : String(b == null ? '' : b));
       case '=': return typeof a === 'string' || typeof b === 'string' ? String(a) === String(b) : N(a) === N(b);
       case '<>': return typeof a === 'string' || typeof b === 'string' ? String(a) !== String(b) : N(a) !== N(b);
@@ -2202,6 +2204,36 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     else b.IN('LOCRED', '지방소득세 감면', num(r.locRed), { law: '지방세특례제한법' });
   }
   
+  function cgtMulti(M, id, label, its, MM, T, P) {
+    P = P || 'YQ';
+    var sel = function (B, col) { var f = '', cl = ''; for (var i = 0; i < T.t.length; i++) { var v = '{$YT' + i + col + '}'; if (i === T.t.length - 1) { f += v; break; } f += 'IF(' + B + '<={$YT' + (i + 1) + 'L},' + v + ','; cl += ')'; } return f + cl; };
+    var GN = {}; (MM.groups || []).forEach(function (g) { GN[g.k] = g.n; });
+    var kdOf = function (k) { var m = /^f(\d+)$/.exec(k), h = /^h(\d+)$/.exec(k); return { n: GN[k] || k, flat: m ? +m[1] : 0, add: h ? +h[1] : k === 'nb' ? 10 : (k === 'nb20' || k === 'nbR') ? 20 : 0 }; };
+    return M.block(id, label, function (b) {
+      var left = '{$' + P + 'BD}', m2 = [];
+      its.forEach(function (x, j) { var n = j + 1, q = function (k) { return '{' + x.id + ':' + k + '}'; };
+        b.F('K' + n, n + '. ' + x.n + ' — 고른 세율 종류', 'IF(AND(' + q('FLAT') + '>0,' + q('NF') + '=' + q('NAT') + '),"f"&' + q('FLAT') + ',IF(AND(' + q('BEX') + '="예",' + q('NBS') + '=' + q('NAT') + '),IF(' + q('ADD') + '=0,"b",IF(' + q('HVON') + '="예","h"&' + q('ADD') + ',IF(' + q('ADD') + '=10,"nb","nbR"))),"f70"))', null, { fmt: 't', law: '소득세법 §104⑤' });
+        b.F('I' + n, '  양도소득금액', 'MAX(0,' + q('INC') + ')', null, { law: '소득세법 §95①' });
+        b.F('D' + n, '  기본공제(앞 건부터 남은 한도 · 연 1회)', 'IF(' + q('DEDY') + '="예",MIN(' + left + ',{I' + n + '}),0)', null, { law: '소득세법 §103①②' }); left = left + '-{D' + n + '}';
+        b.F('B' + n, '  과세표준', '{I' + n + '}-{D' + n + '}', null, { law: '소득세법 §92②' }); });
+      b.F('SB', '과세표준 합계', its.map(function (x, j) { return '{B' + (j + 1) + '}'; }).join('+'), MM.sumBase, { law: '소득세법 §92②' });
+      b.F('M1', '① 합계 과세표준 × 기본세율', 'IF({SB}<=0,0,INT(({SB}*' + sel('{SB}', 'R') + '-' + sel('{SB}', 'D') + '*100)/100))', MM.m1, { law: '소득세법 §104⑤1호' });
+      (MM.groups || []).forEach(function (g, gi) { var kd = kdOf(g.k), gb = its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{B' + (j + 1) + '},0)'; }).join('+');
+        b.F('GB' + gi, '  그룹 「' + kd.n + '」 과세표준', gb, g.base, {});
+        if (kd.flat) b.F('GR' + gi, '  그룹 「' + kd.n + '」 세율(%)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':FLAT},0)'; }).join(',') + ')', kd.flat, { fmt: 'n' });
+        else b.F('GR' + gi, '  그룹 「' + kd.n + '」 가산세율(%p)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':ADD},0)'; }).join(',') + ')', kd.add, { fmt: 'n' });
+        b.F('GT' + gi, '  그룹 「' + kd.n + '」 세액', kd.flat ? 'INT({GB' + gi + '}*{GR' + gi + '}/100)' : 'IF({GB' + gi + '}<=0,0,INT(({GB' + gi + '}*(' + sel('{GB' + gi + '}', 'R') + '+{GR' + gi + '})-' + sel('{GB' + gi + '}', 'D') + '*100)/100))', g.nat, { law: '소득세법 §104⑤2호' });
+        m2.push('{GT' + gi + '}'); });
+      b.F('M2', '② 세율 그룹별 세액 합', m2.join('+') || '0', MM.m2, { law: '소득세법 §104⑤2호' });
+      b.F('NAT', '산출세액(① ② 중 큰 것)', 'MAX({M1},{M2})', MM.nat, { law: '소득세법 §104⑤' });
+      b.F('EF', '전자신고세액공제(한 번)', 'IF({' + its[0].id + ':EFY}="예",MIN({$YEFL},{NAT}),0)', MM.efile, { law: '조특법 §104의8①' });
+      b.F('NP', '양도소득세', '{NAT}-{EF}', MM.natPay, { law: '소득세법 §92③' });
+      b.F('LOC', '지방소득세(산출세액 × 10%)', 'INT({NAT}/10)', MM.loc, { law: '지방세법 §103의3' });
+      b.F('TOT', '총 납부액(양도소득세 + 지방소득세)', '{NP}+{LOC}', MM.total, {});
+      b.F('TOT10', '낼 세액(10원 미만 버림)', 'INT({NP}/10)*10+INT({LOC}/10)*10', MM.total10 != null ? MM.total10 : Math.floor(MM.natPay / 10) * 10 + Math.floor(MM.loc / 10) * 10, { law: '국고금 관리법 §47①', big: 1 });
+    });
+  }
+  
   function fmtV(v) { return typeof v === 'number' ? (Math.abs(v) < 1 && v !== 0 ? (v * 100).toFixed(4) + '%' : (Math.round(v * 100) / 100).toLocaleString('ko-KR')) : String(v); }
 
   
@@ -2471,7 +2503,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     return seq.then(function () { first.out = first.fill(ws0, H0, R) || []; return wb.xlsx.writeBuffer(); }).then(function (buf) {
       return { buf: buf, blob: typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null, name: file + '_' + stamp().f + '.xlsx', parts: R, first: first.out, M: R[0].M, ADDR: R[0].ADDR }; });
   }
-  var API = { cgtTB: cgtTB, cgtJudge: cgtJudge, cgtRate: cgtRate, cgtRed: cgtRed, YK: YK, acqTB: acqTB, acqRows: acqRows, ACQN: ACQN, ser: ser, dSer: dSer, parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, many: many, saveBlob: saveBlob, wire: wire, strip: strip };
+  var API = { cgtTB: cgtTB, cgtJudge: cgtJudge, cgtRate: cgtRate, cgtRed: cgtRed, cgtMulti: cgtMulti, YK: YK, acqTB: acqTB, acqRows: acqRows, ACQN: ACQN, ser: ser, dSer: dSer, parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, many: many, saveBlob: saveBlob, wire: wire, strip: strip };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.TXXL = API;
 })(typeof window !== 'undefined' ? window : this);
@@ -2579,11 +2611,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
 
     
     M.block('CG', '① 양도소득세 ' + (R.deferOk ? '이월과세' : '(이월과세 요건 안 됨 → 지금 냄)'), function (b) {
+      
+      var sumX = function (k) { return R.cg.rows.reduce(function (s0, x) { return s0 + (+x[k] || 0); }, 0); };
+      if (multi) { b.IN('ALLTR', '부동산 시가(전체 · 감정가액)', sumX('transfer'), { law: '소득세법 §96①' }); b.IN('ALLAC', '취득가액(전체)', sumX('acq'), { law: '소득세법 §97①1호' }); }
       R.cg.rows.forEach(function (x, i) {
         var p = 'P' + i + '_';
         if (multi) b.sec('공동 사업자 ' + (i + 1) + ' (지분 ' + Math.round(x.ratio * 10000) / 100 + '%)');
-        b.IN(p + 'TR', '양도가액(시가' + (multi ? ' × 지분' : '') + ')', x.transfer, { law: '소득세법 §96①', d: R.merge ? '중소기업 통합 = 법인에 시가로 넘긴 것으로 봄' : '현물출자·사업양수도 = 법인에 시가로 넘긴 것으로 봄' });
-        b.IN(p + 'AC', '취득가액' + (multi ? '(지분만큼)' : ''), x.acq, { law: '소득세법 §97①1호' });
+        if (multi) {
+          b.IN(p + 'RT', '지분율', x.ratio, { fmt: 'r', law: '소득세법 §87(공동사업 지분)' });
+          b.F(p + 'TR', '양도가액(시가 × 지분)', '{ALLTR}*{' + p + 'RT}', x.transfer, { law: '소득세법 §96①', d: R.merge ? '중소기업 통합 = 법인에 시가로 넘긴 것으로 봄' : '현물출자·사업양수도 = 법인에 시가로 넘긴 것으로 봄' });
+          b.F(p + 'AC', '취득가액(지분만큼)', '{ALLAC}*{' + p + 'RT}', x.acq, { law: '소득세법 §97①1호' });
+        } else {
+        b.IN(p + 'TR', '양도가액(시가)', x.transfer, { law: '소득세법 §96①', d: R.merge ? '중소기업 통합 = 법인에 시가로 넘긴 것으로 봄' : '현물출자·사업양수도 = 법인에 시가로 넘긴 것으로 봄' });
+        b.IN(p + 'AC', '취득가액', x.acq, { law: '소득세법 §97①1호' });
+        }
         b.F(p + 'GA', '양도차익', 'MAX(0,{' + p + 'TR}-{' + p + 'AC})', x.gain, { law: '소득세법 §95①' });
         if (i === 0) b.IN('HOLD', '보유 연수', +I.hold || 0, { fmt: 'n', law: '소득세법 §95④' });
         b.F(p + 'LR', '장기보유특별공제율(%)', 'IF({HOLD}<{$LT1MIN},0,MIN({$LT1MAX},INT({HOLD})*{$LT1PER}))', x.ltdRate, { fmt: 'n', law: '소득세법 §95② 표1' });
@@ -3101,6 +3142,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     '#erBox label{display:block;font-size:12pt;color:var(--ink2,#4E5968);margin-bottom:4px}#erBox input,#erBox select{width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--rule,#E5E1DA);border-radius:8px;font-size:12pt}' +
     '#erBox .er-u{font-size:12pt;color:var(--ink3,#7A848F)}#erBox table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12pt}#erBox td,#erBox th{border-bottom:1px solid var(--rule,#E5E1DA);padding:7px 6px;text-align:right}' +
     '#erBox td:first-child,#erBox th:first-child{text-align:left}#erBox .er-src{font-size:12pt;color:var(--ink3,#7A848F);margin-top:8px}#erBox .er-ok{font-weight:700}#erBox ul{margin:8px 0 0 18px;padding:0}';
+  
+  var BIZ_ON = /^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname);
+  function bizLoad() {
+    var b = String($('erBiz').value).replace(/\D/g, ''), m = $('erBizMsg');
+    if (b.length !== 10) { m.textContent = '사업자번호 10자리를 넣어 주세요'; return; }
+    m.textContent = '국세청, 국민연금 자료 불러오는 중…';
+    Promise.reject(new Error('공개판에선 쓸 수 없음')).then(function (r) { return r.json(); }).then(function (r) {
+      var F = (r && r.facts) || {}, C = F.npsChosen || {}, cd = C.industryCd || '', g = cd && ERATE.get(cd);
+      var head = [r.name || C.name || '', F.status || '상태 못 불러옴', F.taxType || '', F.corp || ''].filter(Boolean).join(', ');
+      if (g) { $('erQ').value = g.code + ' ' + g.name; run(); }
+      m.textContent = head + ' / ' + (g ? '업종 ' + g.code + ' ' + g.name + '(국민연금 사업장 업종코드)' : cd ? '업종코드 ' + cd + ' — 경비율 표에 없음, 업종 직접 고르기' : '국민연금 사업장 없음(1인 사업자 등) — 업종 직접 고르기')
+        + (F.corp === '법인' ? ' · 지금 법인이라 개인사업자 추계 비교는 참고만' : '') + ' · 수입금액은 직접';
+    }).catch(function () { m.textContent = '불러오기 실패 — 맥 서버 주소로 열었을 때만 돼요'; });
+  }
   function fld(id, lab, unit, ph, type) {
     return '<div class="er-f"><label for="' + id + '">' + lab + '</label><input id="' + id + '" type="' + (type || 'text') + '" inputmode="decimal" placeholder="' + (ph || '') + '"><span class="er-u">' + (unit || '') + '</span></div>';
   }
@@ -3109,6 +3164,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
     var st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     var box = document.createElement('div'); box.id = 'erBox';
     box.innerHTML = '<details><summary>참고 — 지금 개인사업자라면 : 추계소득(경비율) 비교</summary>' +
+      (BIZ_ON ? '<div class="er-row"><div class="er-f"><label for="erBiz">사업자번호(선택) — 업종코드 불러오기</label><input id="erBiz" inputmode="numeric" placeholder="000-00-00000"><span class="er-u" id="erBizMsg">수입금액은 공공자료에 없어 직접 넣어요</span></div>' +
+        '<div class="er-f" style="flex:0 0 auto;align-self:center"><button type="button" id="erBizBtn" style="padding:9px 14px;border:0;border-radius:8px;background:#4A3428;color:#fff;font-size:12pt;font-weight:700">불러오기</button></div></div>' : '') +
       '<div class="er-row"><div class="er-f"><label for="erQ">업종코드 또는 업종명</label><input id="erQ" list="erL" placeholder="예 552101 또는 한식"><datalist id="erL"></datalist><span class="er-u" id="erNm"></span></div></div>' +
       '<div class="er-row">' + fld('erRev', '올해 수입금액', '만원', '예 30000') + fld('erPrev', '직전 연도 수입금액', '만원 (비우면 신규 사업자)', '') + '</div>' +
       '<div class="er-row">' + fld('erCost', '매입비용, 사업용 자산 임차료(증빙)', '만원', '0') + fld('erWage', '종업원 급여, 퇴직급여(증빙)', '만원', '0') + '</div>' +
@@ -3117,6 +3174,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ERATE = ERAT
       '<div id="erOut"></div><div class="er-src" id="erSrc"></div></details>';
     var host = document.querySelector('.wrap') || document.body; host.appendChild(box);
     $('erSrc').textContent = '자료 : ' + ERATE.label();
+    if (BIZ_ON) $('erBizBtn').addEventListener('click', bizLoad);
     ['erQ', 'erRev', 'erPrev', 'erCost', 'erWage', 'erBook', 'erDed', 'erGrp'].forEach(function (id) { $(id).addEventListener('input', run); $(id).addEventListener('change', run); });
   }
   function code() {

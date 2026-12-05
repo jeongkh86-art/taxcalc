@@ -5834,28 +5834,70 @@ if (__SEV_NODE) {
   }
   
   function parseCredits(pages) {
-    var L = '(?:조특법|조세특례제한법|법|영)?제\\d{1,3}조(?:의\\d)?(?:제\\d{1,2}항)?(?:외)?';      
+    var L = '(?:조특법|조세특례제한법|법|영)?제\\d{1,3}조(?:의\\d)?(?:제\\d{1,2}항)?(?:제\\d{1,2}호)?(?:외)?';      
     var R = [
       ['goyongBack', '[통동]합고용세액공제\\(육아휴직[^)]{0,6}\\)'], ['goyongReg', '[통동]합고용세액공제\\(정규직전환\\)'], ['goyong', '[통동]합고용세액공제'],
       ['goyongOld', '고용을증대시킨기업에대한세액공제'], ['social', '사회보험료[^0-9()]{0,24}세액공제'], ['sme7', '중소기업에대한특별세액감면'],
-      ['invest', '통합투자세액공제'], ['rnd', '연구[ㆍ·]?인력개발비[^0-9()]{0,20}세액공제(?:\\([^)]{0,20}\\))?'], ['startup6', '창업중소기업[^0-9()]{0,20}세액감면(?:\\([^)]{0,20}\\))?']
-    ].map(function (r) { return [r[0], new RegExp(r[1] + L + '([0-9A-Z]{3})(?:\\d{1,3}(?:\\.\\d{1,5})?%)?', 'g')]; });
-    var out = {}, any = false;
+      ['invest', '통합투자세액공제'], ['rnd', '연구[ㆍ·]?인력개발비[^0-9()]{0,20}세액공제(?:\\([^)]{0,20}\\))?'], ['rnd', '(?:신성장[ㆍ·]?원천기술|국가전략기술)연구개발비세액공제(?:\\([^)]{0,20}\\))?'], ['startup6', '창업중소기업[^0-9()]{0,20}세액감면(?:\\([^)]{0,20}\\))?']
+    ].map(function (r) { return [r[0], new RegExp(r[1] + L + '([0-9A-Z]{3})(?:\\d{1,3}(?:\\.\\d{1,5})?%)?', 'g'), new RegExp(r[1] + L + '([0-9A-Z]{3})')]; });
+    
+    var LAB = ['전기이월액', '당기발생액', '공제세액', '대상세액', '감면세액', '감면(공제)'];   
+    function heads(p) {   
+      var hit = [], H = [];
+      p.rows.forEach(function (r) {
+        r.cells.forEach(function (c) {
+          var s = String(c.str), idx = [], z = '';
+          for (var i = 0; i < s.length; i++) if (!/\s/.test(s[i])) { z += s[i]; idx.push(i); }
+          var pitch = cw(c) / Math.max(1, s.length);
+          LAB.forEach(function (lb) { var k = z.indexOf(lb); if (k >= 0) hit.push({ lb: lb === '감면(공제)' ? '감면세액' : lb, y: r.y, x: c.x + (idx[k + lb.length - 1] + 1) * pitch }); });
+        });
+      });
+      hit.forEach(function (a) {
+        if (a.lb !== '당기발생액' && a.lb !== '대상세액') return;
+        var h = {}; hit.forEach(function (b) { if (Math.abs(b.y - a.y) <= 12 && h[b.lb] == null) h[b.lb] = b.x; });
+        if (h['당기발생액'] != null && h['공제세액'] != null) H.push({ y: a.y, want: '당기발생액', h: h });
+        else if (h['대상세액'] != null && h['감면세액'] != null) H.push({ y: a.y, want: '감면세액', h: h });
+      });
+      return H;
+    }
+    function colVal(H, r) {
+      var up = H.filter(function (x) { return x.y >= r.y; }).sort(function (p, q) { return p.y - q.y; })[0] || H[0];
+      var labs = Object.keys(up.h), lo = Math.min.apply(null, labs.map(function (k) { return up.h[k]; })) - 60, v = 0;
+      r.cells.forEach(function (c) {
+        numTokens(c).forEach(function (tk) {
+          if (!amountLike(tk.str) || tk.re < lo) return;
+          var best = null, bd = 1e9; labs.forEach(function (k) { var d = Math.abs(up.h[k] - tk.re); if (d < bd) { bd = d; best = k; } });
+          if (best === up.want && bd < 40) { var n = +String(tk.str).replace(/[^\d]/g, ''); if (n > v) v = n; }
+        });
+      });
+      return v;
+    }
+    var out = {}, col = {}, any = false;
     (pages || []).forEach(function (p) {
       var t = ns(p.rows.map(rowText).join(''));
       if (!/세액공제|세액감면|공제감면/.test(t)) return;
+      var H = heads(p);
       R.forEach(function (r) {
         r[1].lastIndex = 0; var m;
         while ((m = r[1].exec(t))) {
+          any = true;
+          if (H.length) {   
+            var code = m[m.length - 1], rows = p.rows.filter(function (rw) { if (rw.cells.some(function (c) { return ns(c.str) === code; })) return true; var q = r[2].exec(ns(rowText(rw))); return !!(q && q[q.length - 1] === code); });   
+            if (rows.length) {
+              var cv = 0; rows.forEach(function (rw) { var x = colVal(H, rw); if (x > cv) cv = x; });
+              col[r[0]] = col[r[0]] || {}; if (!(col[r[0]][code] >= cv)) col[r[0]][code] = cv;
+              continue;
+            }
+          }
           
           var rest = t.slice(m.index + m[0].length), v = 0, mm;
           while ((mm = /^\+?(\d{1,3}(?:[,.]\d{3})+)/.exec(rest))) { var n = +mm[1].replace(/[,.]/g, ''); if (n > v) v = n; rest = rest.slice(mm[0].length); }
           if (out[r[0]] === undefined) out[r[0]] = 0;
           if (v > out[r[0]]) out[r[0]] = v;
-          any = true;
         }
       });
     });
+    Object.keys(col).forEach(function (k) { out[k] = Object.keys(col[k]).reduce(function (a, c) { return a + col[k][c]; }, 0); });
     return any ? out : null;
   }
   function parse47(pages) {
@@ -43925,9 +43967,9 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           return {y:x.y,sTax:ek(x.tax),sPers:ek(x.personal||0),sGasan:ek(Math.round(g)),sTot:ek(Math.round(x.tax+g)),effTot:(x.estate+(x.priorAdd||0))>0?((x.tax+g)/(x.estate+(x.priorAdd||0))*100).toFixed(1)+'%':'—'}; });   
         window.__F2X.trParts=f2Pt2; window.__F2X.trUser=f2U2>0; } }catch(e){DIAG(e,'F2 20년 추이')}
       var hdr=[CH.h('구분')].concat(R.map(function(x){ return CH.h(x.y===0?'현재':(x.y+'년 후')); }));
-      function rw(lab,fn,em){
+      function rw(lab,fn,em,rvf){   
         return [em?CH.em(lab,{align:'left'}):CH.rh(lab,{align:'left'})]
-          .concat(R.map(function(x){ return em?CH.emn(fn(x)):CH.n(fn(x)); }));
+          .concat(R.map(function(x){ var o=rvf?{rv:rvf(x)}:undefined; return em?CH.emn(fn(x),o):CH.n(fn(x),o); }));
       }
       
       var cvBase=(b0&&b0.corpVals)?b0.corpVals:[];
@@ -43953,9 +43995,9 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         
         rw('(+) 사전증여 가산 — §13① 10년 이내',function(x){ return x.priorAdd>0?ek(x.priorAdd):'0원'; })]:[]).concat([
         ]).concat(R.some(function(x){ return x.funDed>0; })?[rw('(−) 장례비용',function(x){ return x.funDed>0?ek(x.funDed):'—'; })]:[]).concat([   
-        rw('(−) 일괄공제',function(x){ return ek(x.lumpDed); }),                                   
-        rw('(−) 배우자 상속공제',function(x){ return ek(x.spouseDed); }),
-        rw('(−) 금융재산 상속공제',function(x){ return x.finDed>0?ek(x.finDed):'—'; }),          
+        rw('(−) 일괄공제',function(x){ return ek(x.lumpDed); },false,function(x){ return x.lumpDed; }),                                   
+        rw('(−) 배우자 상속공제',function(x){ return ek(x.spouseDed); },false,function(x){ return x.spouseDed; }),
+        rw('(−) 금융재산 상속공제',function(x){ return x.finDed>0?ek(x.finDed):'—'; },false,function(x){ return x.finDed>0?x.finDed:null; }),          
         rw('과세표준',function(x){ return ek(x.base); }),
         
         rw('상속세',function(x){ return ek(x.tax); },true),
@@ -47636,7 +47678,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         var bizTxt=String(J.biz||'').replace(/^(\d{3})(\d{2})(\d{5})$/,'$1-$2-$3');
         var dTxt=String(J.today||'').replace(/^(\d{4})(\d{2})(\d{2})$/,function(_,y,m,d){ return y+'. '+(+m)+'. '+(+d)+'.'; });
         var cnt=function(s){ return J.items.filter(function(x){ return x.state===s; }).length; };
-        var nY=cnt('yes'), nA=cnt('ask'), nN=cnt('no');
+        var nU=J.items.filter(function(x){ return x.onUse; }).length, nY=cnt('yes')-nU, nA=cnt('ask'), nN=cnt('no');   
         var est=J.estimate||null, estOn=!!(est&&isFinite(est.won));
         var won=function(v){ return Math.round(+v||0).toLocaleString('ko-KR')+'원'; };
         var F=J.facts||{};
@@ -47660,6 +47702,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         var nmOf=function(x){ return x.nm||x.name; };
         
         var effRuns=function(x){
+          if(x.onUse) return [{t:won(x.onUse.won),b:true,col:GOLD7},{t:' '+x.onUse.year+'년 신고(적용 중)'}];
           if(x.amount&&isFinite(x.amount.won)) return [{t:won(x.amount.won),b:true,col:GOLD7},{t:' '+(x.amount.year?x.amount.year+'년 ':'')+'어림 공제'}];
           if(x.eff) return [{t:x.eff.n,b:true,col:GOLD7},{t:' '+x.eff.t}];
           return [{t:'없음'}];
@@ -47707,18 +47750,18 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           var hasQ=function(x){ return QS.some(function(q){ return (q.ids||[]).indexOf(x.id)>=0; }); };
           var SUP=function(x){ return /장려금|공고|정책자금|이노비즈/.test(nmOf(x)); };
           var dk=function(x){ return (x.dl&&dday(x.dl)>=0)?dday(x.dl):9e9; };
-          var STG=[['적용 가능',function(x){ return x.state==='yes'&&!SUP(x); }],['추가 확인 필요',function(x){ return x.state!=='yes'&&!SUP(x)&&hasQ(x); }],
-                   ['서류 검토 필요',function(x){ return x.state!=='yes'&&!SUP(x)&&!hasQ(x); }],['신청 필요',SUP]];      
+          var STG=[['적용 가능',function(x){ return x.state==='yes'&&!x.onUse&&!SUP(x); }],['추가 확인 필요',function(x){ return x.state!=='yes'&&!x.onUse&&!SUP(x)&&hasQ(x); }],
+                   ['서류 검토 필요',function(x){ return x.state!=='yes'&&!x.onUse&&!SUP(x)&&!hasQ(x); }],['신청 필요',function(x){ return !x.onUse&&SUP(x); }],['적용 중',function(x){ return !!x.onUse; }]];         
           var G=STG.map(function(s){ return IT.filter(s[1]).slice().sort(function(p,q){ return dk(p)-dk(q); }); });
           var todo1=function(x){ var t=(x.todo||[]).filter(function(s){ return /:/.test(s); })[0]||(x.todo||[])[0]||''; return clean7(t.indexOf(':')>=0?t.split(':').slice(1).join(':').trim():t)||'없음'; };
-          var effTx=function(x){ return (x.amount&&isFinite(x.amount.won))?won(x.amount.won):(x.eff?x.eff.n:'없음'); };
+          var effTx=function(x){ if(x.onUse) return x.onUse.year+'년 '+won(x.onUse.won); return (x.amount&&isFinite(x.amount.won))?won(x.amount.won):(x.eff?x.eff.n:'없음'); };
           var colE=[1.3,0.5,2.6,1.4,1.1,3.1];   
           var hd=[CH.h('단계',{align:'left'}),CH.h('번호',{rdAl:'center'}),CH.h('지원 거리',{rdAl:'left'}),CH.h('효과',{rdAl:'left'}),CH.h('마감',{rdAl:'left'}),CH.h('다음 할 일(회사)',{rdAl:'left'})];
           var rowE=function(r){ var mx=1; r.forEach(function(c,i){ mx=Math.max(mx,Math.ceil(txtW(String(c.text||''),12.5)/1.06/(colE[i]-0.18)-0.02)||1); }); return 0.10+mx*0.22; };
           var blocks=[], no=0;
           G.forEach(function(L,gi){ if(!L.length) return; var rows=L.map(function(x,k){ no++;
               var yes=x.state==='yes', rd=red7(x), dt=(x.dl&&dday(x.dl)>=0)?ddTxt(x.dl):'없음', nm=clean7(nmOf(x));
-              var SB=[RDC.gold,RDC.mid,'C9B48A','DDD0B4'][gi], SC=gi<2?RDC.w:RDC.ink;
+              var SB=[RDC.gold,RDC.mid,'C9B48A','DDD0B4','E6E1D8'][gi], SC=gi<2?RDC.w:RDC.ink;
               var stg=k===0?CH.rh((gi+1)+'. '+STG[gi][0],{rdSpan:L.length,rdBg:SB,rdCol:SC,rdB:1}):CH.rh('',{rdSkip:1});
               return [stg, CH.d(String(no),{rdCol:GRY}), CH.d(nm,{rdRuns:[{t:nm,b:yes}]}), CH.d(effTx(x),{rdCol:GOLD7,rdB:1}),
                 CH.d(dt,rd?{rdCol:RED7,rdB:1}:{rdCol:GRY}), CH.d(todo1(x))]; });
@@ -47728,12 +47771,12 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           if(tot<=MAXR) pgs=[blocks.reduce(function(a,b){ return a.concat(b.rows); },[])];
           else blocks.forEach(function(b,bi){ var half=G[0].length+G[1].length; var brk=cur.length&&(cur.length+b.rows.length>MAXR||(bi>0&&cur.length>=half&&half<=MAXR&&cur.length===half)); if(brk){ pgs.push(cur); cur=[]; } cur=cur.concat(b.rows); });
           if(cur.length) pgs.push(cur);
-          var cc=[]; STG.forEach(function(s,i){ cc.push({t:(i?', ':'')+(i+1)+' '+s[0]+' '}); cc.push({t:G[i].length+'건',b:true,col:i===0?GOLD7:null}); });
+          var cc=[]; STG.forEach(function(s,i){ if(i===4&&!G[4].length) return; cc.push({t:(i?', ':'')+(i+1)+' '+s[0]+' '}); cc.push({t:G[i].length+'건',b:true,col:i===0?GOLD7:null}); });
           pgs.forEach(function(rows,pi){ var n0=deck.length;
             var B=[{t:'table',fs:12.5,rows:[hd].concat(rows),colW:colE}];
             if(pi===pgs.length-1){ B.push({t:'caption',text:'굵게 = 해당 가능, 보통 = 확인 필요, 금색 = 효과(금액, 비율), 빨강 = 120일 안 마감, 해당 없음 '+nN+'건 뺌'});
               if(rows.reduce(function(a,r){ return a+rowE(r); },0)<=3.1){ B.push({t:'caption',text:'칸 구성'});    B.push({t:'table',fs:12.5,rows:expl,colW:[2.6,7.4]}); B.push(srcNote); explDone=true; } }
-            content('Ⅶ+. 지원 거리 — 실행계획'+(pgs.length>1?' '+CIR.charAt(pi):''),'해당 가능 '+nY+'건 · 확인 필요 '+nA+'건 · 해당 없음 '+nN+'건',B);
+            content('Ⅶ+. 지원 거리 — 실행계획'+(pgs.length>1?' '+CIR.charAt(pi):''),(nU?'적용 중 '+nU+'건 · ':'')+'해당 가능 '+nY+'건 · 확인 필요 '+nA+'건 · 해당 없음 '+nN+'건',B);
             concl(n0,deck.length,cc); });
         })();
         
@@ -47741,7 +47784,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
 
         
         IT.forEach(function(x){
-          var no=x.state==='no', st=STN[x.state]||x.state, R=effRuns(x), rd=red7(x);
+          var no=x.state==='no', st=x.onUse?'적용 중':(STN[x.state]||x.state), R=effRuns(x), rd=red7(x);
           var dTx=x.dl?(d8(x.dl)+' ('+ddTxt(x.dl)+')'):dueShort(x);
           var cc=[{t:st,col:no?GRY:null},{t:', '}].concat(R.map(function(r){ return {t:r.t,b:true,col:r.col||null}; })).concat([{t:', 기한 '},{t:dTx,col:rd?RED7:null}]);
           

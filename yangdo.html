@@ -5933,7 +5933,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=SPR;
     function cmp() { var a = cat(); for (;;) { ws(); var op = null; ['<=', '>=', '<>', '=', '<', '>'].some(function (o) { if (s.substr(i, o.length) === o) { op = o; return true; } return false; }); if (!op) return a; i += op.length; a = { op: op, a: a, b: cat() }; } }
     function cat() { var a = add(); for (;;) { ws(); if (s[i] === '&') { i++; a = { op: '&', a: a, b: add() }; } else return a; } }
     function add() { var a = mul(); for (;;) { ws(); var c = s[i]; if (c === '+' || c === '-') { i++; a = { op: c, a: a, b: mul() }; } else return a; } }
-    function mul() { var a = prim(); for (;;) { ws(); var c = s[i]; if (c === '*' || c === '/') { i++; a = { op: c, a: a, b: prim() }; } else return a; } }
+    function mul() { var a = pw(); for (;;) { ws(); var c = s[i]; if (c === '*' || c === '/') { i++; a = { op: c, a: a, b: pw() }; } else return a; } }
+    function pw() { var a = prim(); for (;;) { ws(); if (s[i] === '^') { i++; a = { op: '^', a: a, b: prim() }; } else return a; } }   
     function prim() {
       ws(); var c = s[i], m;
       if (c === '(') { i++; var e = expr(); ws(); if (s[i] !== ')') err(')'); i++; return e; }
@@ -5994,6 +5995,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=SPR;
       case '-': return N(a) - N(b);
       case '*': return N(a) * N(b);
       case '/': return N(a) / N(b);
+      case '^': return Math.pow(N(a), N(b));
       case '&': return (typeof a === 'number' ? String(a) : String(a == null ? '' : a)) + (typeof b === 'number' ? String(b) : String(b == null ? '' : b));
       case '=': return typeof a === 'string' || typeof b === 'string' ? String(a) === String(b) : N(a) === N(b);
       case '<>': return typeof a === 'string' || typeof b === 'string' ? String(a) !== String(b) : N(a) !== N(b);
@@ -6308,6 +6310,36 @@ if(typeof module!=='undefined'&&module.exports)module.exports=SPR;
     else b.IN('LOCRED', '지방소득세 감면', num(r.locRed), { law: '지방세특례제한법' });
   }
   
+  function cgtMulti(M, id, label, its, MM, T, P) {
+    P = P || 'YQ';
+    var sel = function (B, col) { var f = '', cl = ''; for (var i = 0; i < T.t.length; i++) { var v = '{$YT' + i + col + '}'; if (i === T.t.length - 1) { f += v; break; } f += 'IF(' + B + '<={$YT' + (i + 1) + 'L},' + v + ','; cl += ')'; } return f + cl; };
+    var GN = {}; (MM.groups || []).forEach(function (g) { GN[g.k] = g.n; });
+    var kdOf = function (k) { var m = /^f(\d+)$/.exec(k), h = /^h(\d+)$/.exec(k); return { n: GN[k] || k, flat: m ? +m[1] : 0, add: h ? +h[1] : k === 'nb' ? 10 : (k === 'nb20' || k === 'nbR') ? 20 : 0 }; };
+    return M.block(id, label, function (b) {
+      var left = '{$' + P + 'BD}', m2 = [];
+      its.forEach(function (x, j) { var n = j + 1, q = function (k) { return '{' + x.id + ':' + k + '}'; };
+        b.F('K' + n, n + '. ' + x.n + ' — 고른 세율 종류', 'IF(AND(' + q('FLAT') + '>0,' + q('NF') + '=' + q('NAT') + '),"f"&' + q('FLAT') + ',IF(AND(' + q('BEX') + '="예",' + q('NBS') + '=' + q('NAT') + '),IF(' + q('ADD') + '=0,"b",IF(' + q('HVON') + '="예","h"&' + q('ADD') + ',IF(' + q('ADD') + '=10,"nb","nbR"))),"f70"))', null, { fmt: 't', law: '소득세법 §104⑤' });
+        b.F('I' + n, '  양도소득금액', 'MAX(0,' + q('INC') + ')', null, { law: '소득세법 §95①' });
+        b.F('D' + n, '  기본공제(앞 건부터 남은 한도 · 연 1회)', 'IF(' + q('DEDY') + '="예",MIN(' + left + ',{I' + n + '}),0)', null, { law: '소득세법 §103①②' }); left = left + '-{D' + n + '}';
+        b.F('B' + n, '  과세표준', '{I' + n + '}-{D' + n + '}', null, { law: '소득세법 §92②' }); });
+      b.F('SB', '과세표준 합계', its.map(function (x, j) { return '{B' + (j + 1) + '}'; }).join('+'), MM.sumBase, { law: '소득세법 §92②' });
+      b.F('M1', '① 합계 과세표준 × 기본세율', 'IF({SB}<=0,0,INT(({SB}*' + sel('{SB}', 'R') + '-' + sel('{SB}', 'D') + '*100)/100))', MM.m1, { law: '소득세법 §104⑤1호' });
+      (MM.groups || []).forEach(function (g, gi) { var kd = kdOf(g.k), gb = its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{B' + (j + 1) + '},0)'; }).join('+');
+        b.F('GB' + gi, '  그룹 「' + kd.n + '」 과세표준', gb, g.base, {});
+        if (kd.flat) b.F('GR' + gi, '  그룹 「' + kd.n + '」 세율(%)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':FLAT},0)'; }).join(',') + ')', kd.flat, { fmt: 'n' });
+        else b.F('GR' + gi, '  그룹 「' + kd.n + '」 가산세율(%p)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':ADD},0)'; }).join(',') + ')', kd.add, { fmt: 'n' });
+        b.F('GT' + gi, '  그룹 「' + kd.n + '」 세액', kd.flat ? 'INT({GB' + gi + '}*{GR' + gi + '}/100)' : 'IF({GB' + gi + '}<=0,0,INT(({GB' + gi + '}*(' + sel('{GB' + gi + '}', 'R') + '+{GR' + gi + '})-' + sel('{GB' + gi + '}', 'D') + '*100)/100))', g.nat, { law: '소득세법 §104⑤2호' });
+        m2.push('{GT' + gi + '}'); });
+      b.F('M2', '② 세율 그룹별 세액 합', m2.join('+') || '0', MM.m2, { law: '소득세법 §104⑤2호' });
+      b.F('NAT', '산출세액(① ② 중 큰 것)', 'MAX({M1},{M2})', MM.nat, { law: '소득세법 §104⑤' });
+      b.F('EF', '전자신고세액공제(한 번)', 'IF({' + its[0].id + ':EFY}="예",MIN({$YEFL},{NAT}),0)', MM.efile, { law: '조특법 §104의8①' });
+      b.F('NP', '양도소득세', '{NAT}-{EF}', MM.natPay, { law: '소득세법 §92③' });
+      b.F('LOC', '지방소득세(산출세액 × 10%)', 'INT({NAT}/10)', MM.loc, { law: '지방세법 §103의3' });
+      b.F('TOT', '총 납부액(양도소득세 + 지방소득세)', '{NP}+{LOC}', MM.total, {});
+      b.F('TOT10', '낼 세액(10원 미만 버림)', 'INT({NP}/10)*10+INT({LOC}/10)*10', MM.total10 != null ? MM.total10 : Math.floor(MM.natPay / 10) * 10 + Math.floor(MM.loc / 10) * 10, { law: '국고금 관리법 §47①', big: 1 });
+    });
+  }
+  
   function fmtV(v) { return typeof v === 'number' ? (Math.abs(v) < 1 && v !== 0 ? (v * 100).toFixed(4) + '%' : (Math.round(v * 100) / 100).toLocaleString('ko-KR')) : String(v); }
 
   
@@ -6577,7 +6609,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=SPR;
     return seq.then(function () { first.out = first.fill(ws0, H0, R) || []; return wb.xlsx.writeBuffer(); }).then(function (buf) {
       return { buf: buf, blob: typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null, name: file + '_' + stamp().f + '.xlsx', parts: R, first: first.out, M: R[0].M, ADDR: R[0].ADDR }; });
   }
-  var API = { cgtTB: cgtTB, cgtJudge: cgtJudge, cgtRate: cgtRate, cgtRed: cgtRed, YK: YK, acqTB: acqTB, acqRows: acqRows, ACQN: ACQN, ser: ser, dSer: dSer, parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, many: many, saveBlob: saveBlob, wire: wire, strip: strip };
+  var API = { cgtTB: cgtTB, cgtJudge: cgtJudge, cgtRate: cgtRate, cgtRed: cgtRed, cgtMulti: cgtMulti, YK: YK, acqTB: acqTB, acqRows: acqRows, ACQN: ACQN, ser: ser, dSer: dSer, parse: parse, evalF: evalF, progF: progF, rateF: rateF, rateRows: rateRows, YN: YN, model: model, build: build, many: many, saveBlob: saveBlob, wire: wire, strip: strip };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.TXXL = API;
 })(typeof window !== 'undefined' ? window : this);
@@ -8567,11 +8599,26 @@ PKD.KTERMS = {
     row('EFL', '전자신고세액공제 한도', { v: H.R.efile, src: '입력', law: '조특령 §104의5②2호' });
     row('QSPL1', '분할납부 기준(납부할 세액 초과)', { v: 10000000, src: '입력', law: '소득세법 §112, 시행령 §175' });
     row('QSPL2', '분할납부 절반 기준(납부할 세액 초과)', { v: 20000000, src: '입력', law: '소득세법 시행령 §175' });
+    
+    var FARM = I.nb && I.nb.farm;
+    if (FARM) { row('FO37', '농지 자경 기간에서 빼는 해 — 사업소득금액 + 총급여액 합계 기준(이상)', { v: 37000000, src: '입력', law: '조특령 §66⑭1호(소득세법 시행령 §168의8② 준용)' });
+      row('FO37Y', '  이 기준 이상인 해(답 · 자경 기간에서 뺌)', { v: FARM.over ? String(FARM.over) : '없음', src: '입력', fmt: 't', law: '조특령 §66⑭' });
+      row('FO37C', '  자경 기간 제외 소득 기준(위 기준 칸)', { x: '{FO37}', js: function () { return V.FO37; }, eng: 37000000, law: '조특령 §66⑭1호' }); }
     sec('입력 (파란 글자 = 입력 칸 · 바꾸면 아래 수식이 다시 계산)');
     row('S', '양도가액', { v: S, src: '입력', law: '소득세법 §96①' });
     row('A', '취득가액' + (r.label && /증여자/.test(r.label) ? '(증여자 취득가액 · 이월과세)' : ''), Object.assign({ v: A, src: '입력', law: '소득세법 §97①1호' + (o.gift ? ', §97의2' : '') }, window.ACQSPLIT && window.ACQSPLIT.txt ? {} : {}));
     row('E', '필요경비', { v: E, src: '입력', law: '소득세법 §97①2호, 3호' });
     row('W', '고가 판정, 안분 기준가액', W0 === S ? { v: W0, x: '{S}', js: function () { return V.S; }, src: '수식', law: '시행령 §160①', note: '양도가액(부담부증여, 일부 양도면 전체 가액)' } : { v: W0, src: '입력', law: '시행령 §160①', note: '부담부증여, 일부 양도 = 주택 전체 가액' });
+    
+    var RP = r.rd && r.parts, RD = I.rd || {};
+    if (RP && RP.oldGain != null && RP.rightGain != null && RP.preGain == null && RD.origin === 'orig' && RD.cashType === 'pay') {
+      row('RV', '권리가액', { v: num(RD.value), src: '입력', law: '소득세법 시행령 §166①' });
+      row('RC', '낸 청산금(분담금)', { v: num(RD.cash), src: '입력', law: '소득세법 시행령 §166①' });
+      row('RX', '양도 때 경비', { v: num(RD.rexp), src: '입력', law: '소득세법 §97①' });
+      row('RG1', '① 관리처분계획인가 전 차익', { x: '{RV}-{A}-{E}', js: function () { return V.RV - V.A - V.E; }, eng: RP.oldGain, law: '소득세법 시행령 §166①', d: '권리가액 − 취득가액 − 취득 때 경비' });
+      row('RG2', '② 인가 후 차익', { x: '{S}-({RV}+{RC})-{RX}', js: function () { return V.S - (V.RV + V.RC) - V.RX; }, eng: RP.rightGain, law: '소득세법 시행령 §166①', d: '양도가액 − (권리가액 + 낸 청산금) − 양도 때 경비' });
+      row('G', '양도차익', { x: '{RG1}+{RG2}', js: function () { return V.RG1 + V.RG2; }, eng: r.gain, law: '소득세법 §95①, 시행령 §166①', d: '① 인가 전 차익 + ② 인가 후 차익' });
+    } else
     row('G', '양도차익', { x: '{S}-{A}-{E}', js: function () { return V.S - V.A - V.E; }, eng: r.gain, law: '소득세법 §95①', d: '양도가액 − 취득가액 − 필요경비' });
     TX.cgtJudge(B, I, r, { P: 'YQ' });
     var relLaw = o.relief && o.relief.items ? o.relief.items.filter(function (x) { return x.red > 0 || x.ok; }).map(function (x) { return strip(x.law); }).join(', ') : (r.s77 ? '조특법 §77' : '');
