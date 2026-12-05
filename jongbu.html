@@ -3192,7 +3192,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     var R2 = C.R, add = function (a, b) { return a.map(function (r, i) { var x = b[i]; return { year: r.year, houseSum: r.houseSum + x.houseSum, jbsPay: r.jbsPay + x.jbsPay, prop: r.prop + x.prop, local: r.local + x.local, total: r.total + x.total }; }); };
     var pk = function (k) { var rows = add(L[k].rows, R2[k].rows); return { rows: rows, total: rows.reduce(function (s, r) { return s + r.total; }, 0) }; };
     var cur = pk('cur'), reform = pk('reform'), r0 = cur.rows[0];
-    var people = L.people.map(function (p) { return Object.assign({}, p, { judge: L.judge }); }).concat(R2.people.map(function (p) { return Object.assign({}, p, { label: '공유자(' + C.rel + ')', judge: R2.judge }); }));
+    var people = L.people.map(function (p) { return Object.assign({}, p, { judge: L.judge, hh: L.HH }); }).concat(R2.people.map(function (p) { return Object.assign({}, p, { label: '공유자(' + C.rel + ')', judge: R2.judge, hh: R2.HH }); }));   
     return Object.assign({}, L, { co: true, people: people, cur: cur, reform: reform, now: { year: r0.year, jbsPay: r0.jbsPay, prop: r0.prop, local: r0.local, total: r0.total, houseSum: r0.houseSum }, judge: '본인 세대 : ' + L.judge + ' / 공유자(' + C.rel + ') : ' + R2.judge, dual: L.dual.concat(C.dual ? [C.dual] : []) });
   }
   
@@ -3650,9 +3650,18 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     F('R', '적용 세법(2026 = 현행)', 'IF(OR({MODE}="현행",{Y}<{$RS}),2026,IF({Y}={$RS},2027,2028))', er.rule, { fmt: 'y', d: '개정법 시행 연도 = 1단계(2027안), 그다음 해부터 2단계(2028안)' });
     ST('CORP', '법인 여부', YN(corp), '입력', { fmt: 't', law: '종부세법 §8①2호, §9②' });
     if (hasH) {
-      ST('ONE', '1세대 1주택(종부세)', YN(h.one), '엔진 판정', { fmt: 't', law: '종부세법 §8①1호, §8④, 영 §2의3', d: c.judge || '' });
-      ST('JNE', '부부 공동 1주택 특례 안 함(각자 지분)', YN(!corp && !h.one && !!inp.jointNoElect), '엔진 판정', { fmt: 't', law: '종부세법 §10의2, 영 §4의3③1호' });
-      ST('PTONE', '재산세 1세대 1주택', YN(h.ptOne), '엔진 판정', { fmt: 't', law: '지방세법 §111의2, 영 §109①2호' });
+      
+      var deemV = !c.alt && !!(c.hh && c.hh.deem);
+      ST('NONRES', '비거주자', YN(!!inp.nonres), '입력', { fmt: 't', law: '종부세법 §8①, 영 §2의3' });
+      ST('HNH', '세대 주택 수(1세대 1주택 판정 · 합산배제 임대 등 뺌)', c.hh ? c.hh.nHouse : hs.length, '입력', { fmt: 'y', law: '영 §2의3①' });
+      ST('NOTONE', '배우자 아닌 세대원도 세대 주택 지분 소유', YN(!!(c.hh && c.hh.notOne)), '입력', { fmt: 't', law: '영 §2의3① · 조심2026소2049' });
+      ST('MARRY', '혼인 전 각자 1채(혼인 10년 안 = 각각 1세대)', YN(!!(c.hh && c.hh.marryOne)), '입력', { fmt: 't', law: '종부세법 시행령 §1의2④' });
+      ST('DEEM', '1세대 1주택 간주(§8④ 빼기 주택 1채 + 그 밖 1주택, 단독 소유자 같음 · 질문 답)', YN(deemV), '입력', { fmt: 't', law: '종부세법 §8④, 영 §2의3', d: c.judge || '' });
+      ST('JNO', '부부 공동 1주택 특례 신청 안 함(각자 과세 비교 포함)', YN(!!inp.jointNoElect || !!c.alt || (!!(c.hh && c.hh.one) && !inp.one)), '입력', { fmt: 't', law: '종부세법 §10의2' });
+      F('ONE', '1세대 1주택(종부세)', 'IF(AND({CORP}="아니요",{NONRES}="아니요",{JNO}="아니요",OR(AND({HNH}=1,{NOTONE}="아니요"),{DEEM}="예",{MARRY}="예")),"예","아니요")', YN(h.one), { fmt: 't', law: '종부세법 §8①1호, §8④, 영 §2의3' });
+      ST('JNEIN', '  공동명의 1주택 특례 미신청(질문 답)', YN(!!inp.jointNoElect), '입력', { fmt: 't', law: '종부세법 §10의2' });
+      F('JNE', '부부 공동 1주택 특례 안 함(각자 지분)', 'IF(AND({CORP}="아니요",{ONE}="아니요",{JNEIN}="예"),"예","아니요")', YN(!corp && !h.one && !!inp.jointNoElect), { fmt: 't', law: '종부세법 §10의2, 영 §4의3③1호' });
+      ST('PTONE', '재산세 1세대 1주택(세대 주택 수 · 지방세법 시행령 §110의2 판정 · 질문 답)', YN(h.ptOne), '입력', { fmt: 't', law: '지방세법 §111의2, 영 §109①2호' });
       ST('MULTI', '다주택 기본공제(개정법 가정)', inp.multi === '9억' ? '9억' : '산식', '입력', { fmt: 't', d: '산식(기본) = 4억 + 5억 × 거주주택 공시가 비중(종부세법 §8①4호 · 2026.12.2. 국회 통과, 공포 전) · 9억 = 현행법 비교용' });
       F('END', '재산세 1주택 특례 끝남(2027~ 가정)', 'IF(AND({Y}>=2027,{$KEEP}="아니요"),"예","아니요")', null, { fmt: 't', law: '영 §109①2호 단서, 지방세법 §111의2', d: '4년 비교 시트 「재산세 1주택 특례 연장 가정」' });
       F('FA', '종부세 공정시장가액비율 가산(가정)', '{$FA' + c.Y + '}', null, { fmt: 'r', d: '4년 비교 시트 가정 칸' });
@@ -3670,9 +3679,10 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
         YV('H' + i + 'P', '주택 ' + i + ' 공시가격(집 전체)', x.price, '{H' + i + 'P@0}*(1+' + (hg ? '{H' + i + 'G}' : '{$G}') + ')^' + k, { law: '종부세법 §8①, 부동산공시법', d: yr && k > 0 ? '1년차 × (1 + ' + (hg ? '이 집 ' : '') + '상승률)^' + k : '' });
         ST('H' + i + 'S', '  지분(이 사람 몫)', s, '입력', { fmt: 's', law: '영 §4의3③1호(공동 소유 = 각자 1채)' });
         ST('H' + i + 'PP', '  작년 공시가격(집 전체 · 0 = 올해와 같음)', x.prevPrice > 0 ? x.prevPrice : 0, '입력', { law: '지방세법 §110③, 영 §109의2, 종전 §122', d: '2026-11-19 · 넣으면 1년차 재산세 과세표준상한, 세부담상한(105/110/130%)' });
-        ST('H' + i + 'EX', '  주택 수 제외 사유', x.ex ? (EXN[x.ex] || x.ex) : '없음', '입력', { fmt: 't', law: '종부세법 §8④, 영 §4의2' });
-        ST('H' + i + 'XR', '  세율 주택 수에서 뺌', YN(!!x.xr), '엔진 판정', { fmt: 't', law: '영 §4의3③3호' });
-        ST('H' + i + 'CX', '  세액공제 제외분(§9⑦⑨ · 2026 규칙)', YN(!!x.ex && x.crx !== false), '엔진 판정', { fmt: 't', law: '종부세법 §9⑦⑨ · 2027~ 개정법 = 주택 수 제외 사유가 있으면 모두 뺌(인구감소지역, 준공 후 미분양 포함 · 입법예고 2026.8.4.) = 아래 수식' });
+        ST('H' + i + 'EX', '  주택 수 제외 사유', x.ex ? (EXN[x.ex] || x.ex) : x.xr ? EXN.small : '없음', '입력', { fmt: 't', law: '종부세법 §8④, 영 §4의2' });
+        var exL = function (codes) { return codes.map(function (k) { return '{H' + i + 'EX}="' + EXN[k] + '"'; }).join(','); };
+        F('H' + i + 'XR', '  세율 주택 수에서 뺌', 'IF(OR(' + exL(['inh', 'small', 'unsold', 'pop', 'popw']) + ',AND({DEEM}="예",OR(' + exL(['temp', 'local']) + '))),"예","아니요")', YN(!!x.xr), { fmt: 't', law: '영 §4의3③3호' });
+        F('H' + i + 'CX', '  세액공제 제외분(§9⑦⑨ · 2026 규칙)', 'IF(OR(' + exL(['temp', 'inh', 'local', 'land']) + '),"예","아니요")', YN(!!x.ex && x.crx !== false), { fmt: 't', law: '종부세법 §9⑦⑨' });
         ST('H' + i + 'RES', '  실거주', YN(!!x.resid), '입력', { fmt: 't' });
         ST('H' + i + 'ADJ', '  조정대상지역', YN(!!x.adj), '입력', { fmt: 't', law: '개정법 2028 80% 판정' });
       });
@@ -3686,8 +3696,8 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     if (hasH) {
       sec('주택분 종합부동산세 (검은 글자 = 수식)');
       F('HSUM', '주택 공시가격 합계(지분)', sumT(nh, function (i) { return 'ROUND({H' + i + 'P}*{H' + i + 'S},4)'; }), h.sum, { law: '종부세법 §8①', d: 'Σ 공시가격 × 지분(소수 넷째 자리 반올림 · 2026-11-20 S1)' });
-      F('RSUM', '  실거주 주택분(제외 주택 뺌)', sumT(nh, function (i) { return 'IF(AND({H' + i + 'RES}="예",{H' + i + 'EX}="없음"),ROUND({H' + i + 'P}*{H' + i + 'S},4),0)'; }), null, { d: '개정법 공제, 거주 공제 판정용' });
-      F('XSUM', '  세액공제 제외 주택분', sumT(nh, function (i) { return 'IF(OR({H' + i + 'CX}="예",AND({R}>=2027,{H' + i + 'EX}<>"없음")),ROUND({H' + i + 'P}*{H' + i + 'S},4),0)'; }), h.exSum, { law: '종부세법 §9⑦⑨ · 2027~ 개정법 = 인구감소지역, 준공 후 미분양도 뺌' });
+      F('RSUM', '  실거주 주택분(제외 주택 뺌)', sumT(nh, function (i) { return 'IF(AND({H' + i + 'RES}="예",OR({H' + i + 'EX}="없음",{H' + i + 'EX}="' + EXN.small + '")),ROUND({H' + i + 'P}*{H' + i + 'S},4),0)'; }), null, { d: '개정법 공제, 거주 공제 판정용' });
+      F('XSUM', '  세액공제 제외 주택분', sumT(nh, function (i) { return 'IF(OR({H' + i + 'CX}="예",AND({R}>=2027,{H' + i + 'EX}<>"없음",{H' + i + 'EX}<>"' + EXN.small + '")),ROUND({H' + i + 'P}*{H' + i + 'S},4),0)'; }), h.exSum, { law: '종부세법 §9⑦⑨ · 2027~ 개정법 = 인구감소지역, 준공 후 미분양도 뺌' });
       F('N', '세율 적용 주택 수', 'IF({ONE}="예",1,' + sumT(nh, function (i) { return 'IF({H' + i + 'XR}="예",0,1)'; }) + ')', h.n, { fmt: 'y', law: '종부세법 §9①, 영 §4의3③' });
       F('ADJ', '  조정대상지역 주택 있음', 'IF(OR(' + lin(nh, function (i) { return '{H' + i + 'ADJ}="예"'; }) + '),"예","아니요")', null, { fmt: 't' });
       F('DED', '(−) 기본공제', 'IF({CORP}="예",0,IF({JNE}="예",IF(OR({R}=2026,{RSUM}>0),900000000,600000000),IF({ONE}="예",IF({R}=2026,1200000000,IF({RSUM}>0,1400000000,1200000000)),IF(OR({R}=2026,{MULTI}="9억"),900000000,400000000+500000000*IF({HSUM}<>0,{RSUM}/{HSUM},0)))))',
@@ -3752,10 +3762,12 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
         F('CREDR', '  세액공제(과표상한 전)', 'IF({R}=2027,MIN(IF({ONE}="예",IF({AGER}+{TEN}>0.8,ROUNDDOWN({CRBR}*0.8,0),ROUNDDOWN({CRBR}*{AGER},0)+ROUNDDOWN({CRBR}*{TEN},0)),0),8000000),IF({R}=2028,MIN(IF({ONE}="예",IF({AGER}+{TEN}>0.8,ROUNDDOWN({CRBR}*0.8,0),ROUNDDOWN({CRBR}*{AGER},0)+ROUNDDOWN({CRBR}*{TEN},0)),0),6000000),IF({ONE}="예",IF({AGER}+{TEN}>0.8,ROUNDDOWN({CRBR}*0.8,0),ROUNDDOWN({CRBR}*{AGER},0)+ROUNDDOWN({CRBR}*{TEN},0)),0)))', null, {});
         F('JR', '  종부세(상한 전 · 다음 해 §10 비교)', '{CALCT}-{PTCR}-{CREDR}', null, {});
       }
+      F('CAPLIM', '  세부담 상한액(직전 연도 × 150%)', 'ROUNDDOWN({PREV}*1.5,0)', null, { law: '종부세법 §10, 영 §5', d: '2026-12-04 엑셀전수 · 법인 = 상한 없음' });
       F('CAPCUT', '(−) 세부담 상한 초과분', 'IF(AND({CORP}<>"예",{PREV}>0,{PTSUM}+{J0}>{PREV}*1.5),{J0}-MIN({J0},MAX(0,ROUNDDOWN({PREV}*1.5-{PTSUM},0))),0)', h.capCut, { law: '종부세법 §10, 영 §5', d: '(올해 재산세 + 종부세) − 직전 연도 × 150% · 법인 제외' });
       F('J', '종합부동산세(주택분)', '{J0}-{CAPCUT}', h.jbs, { law: '종부세법 §9, §10', big: 1 });
       F('AGRI', '농어촌특별세(주택분 20%)', 'ROUND({J}*0.2,0)', h.agri, { law: '농어촌특별세법 §5①8호' });
       F('PAYH', '주택분 종부세 + 농특세', '{J}+{AGRI}', h.pay, {});
+      F('PAYR', '  고지 예상(10원 미만 버림)', 'ROUNDDOWN({J}/10,0)*10+ROUNDDOWN({AGRI}/10,0)*10', null, { law: '국고금 관리법 §47', d: '2026-12-04 엑셀전수 · 화면 「고지 예상」 = 종부세, 농특세 따로 10원 미만 버림' });
       F('INST', '  분납 가능액(납부기한 지난 날부터 6개월 안)', 'IF({J}<=2500000,0,IF({J}<=5000000,{J}-2500000,{J}*0.5))', h.instAmt, { law: '종부세법 §20, 영 §16①', d: '250만 초과~500만 = 250만 초과분 · 500만 초과 = 50%' });
       F('HTOT', '주택분 보유세(재산세 + 도시지역분 + 지방교육세 + 종부세 + 농특세)', '{PTSUM}+{PCITY}+{PEDU}+{PAYH}', h.hold.total, {});
     }
@@ -3822,6 +3834,17 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
      .concat(years.map(function (y) { var m = YO.ptFmvL || {}; return { key: 'PTL' + y, label: y + '년 재산세 토지, 건축물 공정시장가액비율 지정', v: m[y] != null ? m[y] : 0, fmt: 'r', d: '가정 · 0 = 법정 70% · 법 범위 50~90%(지방세법 §110①1호)' }; }));
     GL.forEach(function (g) { VAL['$' + g.key] = g.v; });
     var TG = tableGlobals(); Object.keys(TG).forEach(function (k) { VAL['$' + k] = TG[k]; });
+    
+    var KC = {}, KL = [];
+    function lift(t, x) {
+      if (typeof t !== 'string') return t;
+      return t.replace(/("[^"]*")|(\{[^}]*\})|((?<![A-Za-z0-9_.$])\d+(?:\.\d+)?(?![\d.]*[A-Za-z(_]))/g, function (m, q, br, num) {
+        if (q || br) return m;
+        var v = +num; if (v === 0.5 || v < 0.0001 || (v < 1000 && v === Math.floor(v)) || (v >= 1000 && /^10*$/.test(num))) return m;
+        if (!KC[num]) { var k = 'KN' + (KL.length + 1); KC[num] = k; KL.push({ k: k, v: v, n: String((x && x.label) || '').trim(), law: (x && (x.law || '')) || '' }); VAL['$' + k] = v; }
+        return '{$' + KC[num] + '}';
+      });
+    }
 
     function abs(tok, c) {
       if (tok[0] === '$' || tok.indexOf(':') >= 0) return tok;
@@ -3840,6 +3863,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
         if (x.blank) { VAL[id] = null; return; }
         if (x.t == null) { VAL[id] = x.v; if (x.src !== '계산 시트') stat.inp++; return; }
         var get = function (t) { var a = abs(t, c); if (!(a in VAL)) throw new Error('칸 값 없음 ' + a + ' (' + x.key + ')'); return VAL[a]; };
+        x.t = lift(x.t, x);
         var jv = evalF(x.t, get); x.v = jv; x.src = x.src || '수식';
         if (x.eng != null && !same(jv, x.eng)) {
           warn.push((c.place === 'calc' ? '계산 시트 ' : '4년 비교 ') + c.label + ' ' + c.Y + (c.place === 'yr' ? (c.mode === 'reform' ? ' 개정법' : ' 현행') : '') + ' · ' + x.label.trim() + ' : 수식 값 ' + (typeof jv === 'number' ? fmtW(jv) : jv) + ' ≠ 엔진 ' + (typeof x.eng === 'number' ? fmtW(x.eng) : x.eng) + ' → 엔진 값을 입력으로 넣음');
@@ -3850,7 +3874,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     }
     
     P.forEach(function (p, pi) {
-      var c = { place: 'calc', pi: pi, p: p, label: p.label, mode: 'cur', k: 0, Y: p.cur.rows[0].year, er: p.cur.rows[0], judge: p.judge || R.judge };
+      var c = { place: 'calc', pi: pi, p: p, label: p.label, mode: 'cur', k: 0, Y: p.cur.rows[0].year, er: p.cur.rows[0], judge: p.judge || R.judge, hh: p.hh || R.HH || {} };
       c.rows = colRows(c); runCol(c); cols.push(c);
     });
     
@@ -3858,7 +3882,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     P.forEach(function (p, pi) {
       ['cur', 'reform'].forEach(function (mode) {
         p[mode].rows.forEach(function (er, k) {
-          var c = { place: 'yr', pi: pi, p: p, label: p.label, mode: mode, k: k, Y: er.year, er: er, judge: p.judge || R.judge };   
+          var c = { place: 'yr', pi: pi, p: p, label: p.label, mode: mode, k: k, Y: er.year, er: er, judge: p.judge || R.judge, hh: p.hh || R.HH || {} };   
           c.rows = colRows(c); runCol(c); ycols.push(c);
         });
       });
@@ -3867,10 +3891,10 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     var AP = (R.jOn && R.altPeople && R.altPeople.length) ? R.altPeople : [], apIdx = [];
     AP.forEach(function (p, ai) {
       var pi = P.length + ai; apIdx.push(pi);
-      var c0 = { place: 'calc', pi: pi, p: p, label: p.label, mode: 'cur', k: 0, Y: p.cur.rows[0].year, er: p.cur.rows[0], judge: R.judge, alt: true };
+      var c0 = { place: 'calc', pi: pi, p: p, label: p.label, mode: 'cur', k: 0, Y: p.cur.rows[0].year, er: p.cur.rows[0], judge: R.judge, alt: true, hh: R.HH || {} };
       c0.rows = colRows(c0); runCol(c0); cols.push(c0);
       p.reform.rows.forEach(function (er, k) {
-        var c = { place: 'yr', pi: pi, p: p, label: p.label, mode: 'reform', k: k, Y: er.year, er: er, judge: R.judge, alt: true };
+        var c = { place: 'yr', pi: pi, p: p, label: p.label, mode: 'reform', k: k, Y: er.year, er: er, judge: R.judge, alt: true, hh: R.HH || {} };
         c.rows = colRows(c); runCol(c); ycols.push(c);
       });
     });
@@ -3878,6 +3902,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     var sums = { yr: [], calc: [] };
     function SUM(list, key, label, t, eng, o) {
       var x = Object.assign({ key: key, label: label, t: t, eng: eng, id: 'S:' + key }, o || {});
+      t = lift(t, x); x.t = t;
       var jv = evalF(t, function (a) { if (!(a in VAL)) throw new Error('칸 값 없음 ' + a); return VAL[a]; }); x.v = jv; x.src = '수식';
       if (eng != null && !same(jv, eng)) { warn.push('합계 ' + label + ' : 수식 값 ' + fmtW(jv) + ' ≠ 엔진 ' + fmtW(eng) + ' → 엔진 값을 입력으로 넣음'); x.v = eng; x.t = null; x.src = '엔진 값'; x.fb = 1; stat.fb++; } else stat.f++;
       VAL[x.id] = x.v; list.push(x); return x;
@@ -3908,9 +3933,15 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     SUM(sums.calc, 'NT', '2026년 보유세 합계' + (R.co ? '(본인 세대 + 공유자)' : '(세대)'), pp.map(function (i) { return '{C:' + i + ':TOT}'; }).join('+'), R.now.total);
     SUM(sums.calc, 'NP', '  재산세(본세)', pp.map(function (i) { return '{C:' + i + ':PROP}'; }).join('+'), R.now.prop);
     SUM(sums.calc, 'NL', '  도시지역분 + 지방교육세', pp.map(function (i) { return '{C:' + i + ':LOCAL}'; }).join('+'), R.now.local);
+    
+    if (pp.length > 1) [['NCT', '  주택분 산출세액', ['CALCT']], ['NPTC', '  주택분 재산세 중복분 공제', ['PTC']], ['NJH', '  종부세 주택분', ['J']], ['NJL', '  종부세 토지분', ['LJ']], ['NLC', '  종합합산 토지 종부세', ['LCJ']], ['NLS', '  별도합산 토지 종부세', ['LSJ']],
+      ['NAH', '  농어촌특별세(주택분)', ['AGRI']], ['NAL', '  농어촌특별세(토지분)', ['LAGRI']], ['NAG', '  농어촌특별세', ['AGRI', 'LAGRI']]].forEach(function (q) {
+      var t = []; pp.forEach(function (i) { q[2].forEach(function (k) { if (('C:' + i + ':' + k) in VAL) t.push('{C:' + i + ':' + k + '}'); }); });
+      if (t.length) SUM(sums.calc, q[0], q[1] + (R.co ? '(본인 세대 + 공유자)' : '(세대 합계)'), t.join('+'), null);
+    });
     SUM(sums.calc, 'NC', '4년(2026~2029) 보유세 — 현행 법', '{S:TC}', R.cur.total);
     SUM(sums.calc, 'NR', '4년 보유세 — 개정법(2026.12.2. 국회 통과, 공포 전)', '{S:TR}', R.reform.total);
-    return { cols: cols, ycols: ycols, sums: sums, GL: GL, VAL: VAL, warn: warn, stat: stat, R: R, years: years, abs: abs };
+    return { cols: cols, ycols: ycols, sums: sums, GL: GL, VAL: VAL, warn: warn, stat: stat, R: R, years: years, abs: abs, KL: KL };
   }
 
   
@@ -3961,6 +3992,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       });
       tr += t.bounds.length + 3;
     });
+    var kr0 = tr + 3; (M.KL || []).forEach(function (k, i) { setA('$' + k.k, SN.tb, '$B$' + (kr0 + 1 + i)); });   
     
     
     var ysum0 = 4;   
@@ -4031,7 +4063,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       });
     });
     var nr = cr; ws.mergeCells(nr, 1, nr, 5); var nt = ws.getCell(nr, 1);
-    nt.value = '파란 글자 = 입력 칸 · 주황 = 엔진 판정(시뮬레이터가 정한 값) · 검은 글자 = 수식 · 판정 로직(1세대 1주택, 주택 수 제외, 공동명의 특례)은 엑셀로 옮기지 않음(물건, 명의를 바꾸면 판정 칸도 직접 고쳐야 함) · 2027~2029 = 「4년 비교」 시트';
+    nt.value = '파란 글자 = 입력 칸(사실 · 예/아니요 포함) · 검은 글자 = 수식(1세대 1주택, 주택 수 제외, 공동명의 특례 판정도 사실 칸을 부르는 IF 수식) · 세율, 공제 숫자 = 「세율표」 시트 · 2027~2029 = 「4년 비교」 시트';
     nt.font = font({ color: { argb: C.ink3 } }); nt.alignment = { wrapText: true }; ws.getRow(nr).height = 52;
 
     
@@ -4096,6 +4128,12 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     });
     var tn = tr; ts.mergeCells(tn, 1, tn, 8); ts.getCell(tn, 1).value = '누진 = Σ MAX(0, MIN(과세표준, 이하) − 초과) × 세율 · 법인 주택분 = 단일세율(2주택 이하 2.7%, 3주택 이상 5% · 개정법 2027 3.5% / 5%, 2028~ 5%) · 건축물 재산세 0.25% · 도시지역분 0.14% · 지방교육세 20% · 농특세 20% · 토지 재산세 비율 70%, 종부세 토지 비율 100%';
     ts.getCell(tn, 1).font = font({ color: { argb: C.ink2 } }); ts.getCell(tn, 1).alignment = { wrapText: true }; ts.getRow(tn).height = 54;
+    if ((M.KL || []).length) {   
+      hdr(ts, kr0, ['수식 기준 숫자 (처음 쓴 줄)', '값', '근거 조문', '', '', '', '', '']);
+      M.KL.forEach(function (k, i) { var rw = ts.getRow(kr0 + 1 + i); rw.getCell(1).value = k.n; rw.getCell(1).font = font(); rw.getCell(1).alignment = { wrapText: true };
+        var b = rw.getCell(2); b.value = k.v; b.numFmt = k.v < 1 ? '0.0###%' : k.v >= 1900 && k.v <= 2100 ? '0' : NF.w; b.font = font({ color: { argb: C.in } }); b.fill = fill(C.inbg);
+        ts.mergeCells(kr0 + 1 + i, 3, kr0 + 1 + i, 8); var c3 = rw.getCell(3); c3.value = String(k.law || ''); c3.font = font({ color: { argb: C.ink2 } }); c3.alignment = { wrapText: true }; });
+    }
 
     
     var gs = sheet(SN.g, [22, 80], '근거, 확인 필요, ⚠');
@@ -4520,7 +4558,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 </script>
 
 
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-04<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-05<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="gsgJs">(function () {
   'use strict';
   var TAB = "jbs", KEY = "66360EF1-780E-4AB9-A5AA-A119D3364B46", BOXID = TAB === 'isv' || TAB === 'mhs' ? 'isvQ' : 'pkWz';   /* 2026-12-02 다주택 정리(mhs)도 #isvQ */   /* 2026-11-30 상속세 절감 비교 = 질문 상자 #isvQ */
@@ -4755,7 +4793,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         if (k === 'apt') V = V.filter(function (x) { return /^A\|/.test(x.key); });
         else if (k === 'house') V = V.filter(function (x) { return /^H\|/.test(x.key); });
         else if (k === 'land' || k === 'landbld') V = V.filter(function (x) { return x.kind === 'land'; });
-        else if (k === 'ot') { V = []; N.length = 0; }
+        else if (k === 'ot') { V = []; N.length = 0; return ofsVals(it, d, h, y, want); }   /* 2026-12-04 일꾼 연간자료4종 — 국세청 오피스텔·상업용 기준시가 조각 */
         if (k === 'apt' && A.n === 0) N.push(h ? y + '년 ' + (d ? d + '동 ' : '') + h + '호 공동주택가격을 못 찾았어요 — 동, 호 번호를 확인해 주세요(예 28, 1207) · 주상복합의 오피스텔, 상가 호실이면 위 「무슨 부동산?」에서 「오피스텔, 구분상가」를 골라 주세요' : '공동주택(아파트, 연립, 다세대)이에요 — 동, 호를 넣고 다시 [찾기]');
         if (k === 'house' && !Hh.rows.length) N.push('이 주소에 ' + y + '년 개별주택가격이 없어요 — 「무슨 부동산?」을 다시 골라 주세요');
         if (k !== 'apt') N = N.filter(function (t) { return !/^공동주택\(|공동주택가격을 못 찾았어요/.test(t) || k === ''; });
@@ -4764,6 +4802,28 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (want === 'land') V = V.filter(function (x) { return x.kind === 'land'; });
       return { V: V, N: N };
     });
+  }
+  /* ── 2026-12-04 일꾼 연간자료4종(「공개판에도 넣어」) — 오피스텔·상업용 건물 기준시가(국세청 고시 · 상증법 §61①3호 토지+건물 일괄)
+     조각 = 같은 사이트 ofs/<법정동코드 10자리>.json (도구/연간자료/오피스텔기준시가_조각.py · 그 동을 고를 때만 받음 · 큰 파일 하나를 통째로 받지 않음)
+     호별 기준시가 = ㎡당 고시가액 × (전용 + 공용)(국세청 고시 제5조①) · 호 번호를 넣으면 그 호, 안 넣으면 건물 호실 수와 ㎡당 범위만 */
+  var OFS = {};
+  function ofsVals(it, d, h, y, want) {
+    var pnu = String(it.id || ''), code = pnu.slice(0, 10), san = pnu.charAt(10) === '2' ? '산' : '', key = san + pnu.slice(11, 15) + '-' + pnu.slice(15, 19);
+    if (!/^\d{19}$/.test(pnu)) return Promise.resolve({ V: [], N: ['주소에서 지번(PNU)을 못 읽었어요 — 홈택스 「기준시가 조회」로 찾아 주세요'] });
+    var P = OFS[code] || (OFS[code] = fetch('ofs/' + code + '.json').then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error('기준시가 조각 ' + r.status); return r.json(); }));
+    return P.then(function (J) {
+      var b = J && J.b && J.b[key], yy = J && J.d ? +String(J.d).slice(0, 4) : 0;
+      if (!b) return { V: [], N: ['국세청 오피스텔·상업용 기준시가 고시 명세에 이 지번이 없어요 — 고시 대상(오피스텔 전국, 상업용 = 수도권·광역시 등 3,000㎡↑ 또는 100호↑)이 아니면 토지 공시지가 + 건물 기준시가 따로 [확인 필요]'] };
+      var hs = String(h || '').replace(/[^0-9A-Za-z가-힣]/g, ''), ds = String(d || '').replace(/동$/, '').trim();
+      var R = b.r.filter(function (r) { return (!hs || String(r[3]).replace(/[^0-9A-Za-z가-힣]/g, '') === hs) && (!ds || String(r[0]).indexOf(ds) >= 0); });
+      var lab = (b.n || '') + ' (' + (b.k || '') + ')';
+      var N0 = [lab + ' · 국세청 고시 ' + String(J.d).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1. $2. $3.') + ' 기준(한 해 한 번 고시)' + (y && yy && y !== yy ? ' — ' + y + '년 값은 공개판에 없어 ' + yy + '년 고시값' : '')];
+      if (!hs) { var pp = b.r.map(function (r) { return r[4]; }); return { V: [], N: N0.concat(['이 건물 고시 호실 ' + b.r.length + '개 · ㎡당 ' + wonT(Math.min.apply(null, pp)) + ' ~ ' + wonT(Math.max.apply(null, pp)) + ' — 위 「호」 칸에 호 번호를 넣고 다시 [찾기]']) }; }
+      if (!R.length) return { V: [], N: N0.concat([(ds ? ds + '동 ' : '') + h + '호를 고시 명세에서 못 찾았어요 — 호 번호만(예 501) · 동이 여러 개면 동도']) };
+      var V = R.slice(0, 12).map(function (r) { var ar = Math.round((+r[5] + +r[6]) * 1000) / 1000, v = Math.floor(+r[4] * ar + 1e-6);
+        return { kind: want === 'land' ? 'land' : 'house', key: 'O|' + r[0] + '|' + r[3], v: v, t: yy + '년 국세청 기준시가(땅 + 건물) · ' + (b.n || '') + ' ' + (r[0] && !/단일/.test(r[0]) ? r[0] + ' ' : '') + r[2] + '층 ' + r[3] + '호 · ㎡당 ' + wonT(+r[4]) + ' × (전용 ' + r[5] + ' + 공용 ' + r[6] + ' = ' + ar + '㎡)' }; });
+      return { V: V, N: N0 };
+    }).catch(function (e) { return { V: [], N: ['기준시가 조각 불러오기 실패 — ' + e.message + ' · 홈택스 「기준시가 조회」로 찾아 주세요'] }; });
   }
   /* 다른 해 값에서 짝 찾기 : 같은 key → 없으면 같은 종류가 하나뿐일 때 그것 */
   function mate(x, L) { var m = L.filter(function (z) { return z.key === x.key; })[0]; if (m) return m; var k = L.filter(function (z) { return z.kind === x.kind; }); return k.length === 1 ? k[0] : null; }
@@ -4781,7 +4841,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     MEM.kind = pick;
     var KN = want === 'land' ? '' : '<div class="gsg-n">고른 것 : <b style="display:inline">' + esc(kindName(k)) + '</b></div>';
     var BL = k === 'landbld' && want !== 'land' ? goLinks(k, it, a) : '';
-    var OT = k === 'ot' && want !== 'land' ? '<div class="gsg-e">오피스텔, 구분상가 호실 값 = 국세청이 호실마다 땅과 건물을 한꺼번에 고시하는 기준시가라 여기서 못 찾아요(상증법 §61①3호) — 홈택스 「기준시가 조회」에서 찾아 위 칸에 직접 넣어 주세요 · 취득세, 재산세 = 위택스 시가표준액</div>' + goLinks(k, it, a) + '' : '';
+    var OT = '';   /* 2026-12-04 연간자료4종 — 오피스텔·상가 호실 = 국세청 기준시가 조각(ofsVals)으로 찾음 · 종전 「여기서 못 찾아요」 안내는 뺌(못 찾으면 ofsVals 가 이유 줄) */
     return Promise.all([yearVals(it, y, d, h, want, k)].concat(Y.map(function (yy) { return yearVals(it, yy, d, h, 'any', k).catch(function () { return { V: [], N: [] }; }); }))).then(function (RR) {
       var V = RR[0].V, N = RR[0].N, OY = {}; Y.forEach(function (yy, i) { OY[yy] = RR[i + 1].V; });
       V.forEach(function (x) { x.more = M.map(function (m) { var L = m.year === y ? V : OY[m.year] || []; var z = mate(x, L); if (z && m.house && z.kind !== 'house') z = null; return z ? { id: m.id, lab: m.lab, year: m.year, v: z.v } : null; }).filter(Boolean); });
