@@ -3445,6 +3445,558 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
 </script>
 
+
+<script id="joinJs">
+
+(function () {
+  if (typeof window === 'undefined' || window.JOIN) return;
+  var KEY = 'taxcalcClient_v1';
+  var ST = null; try { ST = window.sessionStorage; ST.getItem(KEY); } catch (e) { ST = null; }
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+  function num(x) { x = String(x == null ? '' : x).replace(/,/g, '').trim(); if (x === '') return null; var n = Number(x); return isFinite(n) ? n : null; }
+  function get() { if (!ST) return null; try { var o = JSON.parse(ST.getItem(KEY) || 'null'); return o && o.v === 1 ? o : null; } catch (e) { return null; } }
+  function put(o) { if (!ST) return; try { if (o) { o.v = 1; ST.setItem(KEY, JSON.stringify(o)); } else ST.removeItem(KEY); } catch (e) { } }
+  function won(v) { return Math.round(+v || 0).toLocaleString('ko-KR') + '원'; }
+  function eokTxt(v) { v = Math.round(+v || 0); var neg = v < 0; v = Math.abs(v); var e = Math.floor(v / 1e8), m = Math.floor((v % 1e8) / 1e4), t;
+    var r = v % 1e4; if (!e && !m) t = v.toLocaleString('ko-KR') + '원'; else t = (e ? e.toLocaleString('ko-KR') + '억' : '') + (m ? (e ? ' ' : '') + m.toLocaleString('ko-KR') + '만' : '') + (r ? ' ' + r.toLocaleString('ko-KR') : '') + '원'; return (neg ? '−' : '') + t; }
+  function e8(x) { return Math.round((+x || 0) * 1e4) / 1e4; }   
+
+  
+  var KINDS = [['house', '집'], ['land', '땅'], ['bldg', '상가, 건물'], ['fin', '예금, 상장주식'], ['etc', '그 밖']];
+  function sums(c) { var o = { re: 0, fin: 0, etc: 0, all: 0, stock: 0 }; if (!c) return o;
+    (c.props || []).forEach(function (p) { var v = (+p.v || 0) * ((p.co > 0 && p.co < 100) ? p.co / 100 : 1); if (p.k === 'fin') o.fin += v; else if (p.k === 'etc') o.etc += v; else o.re += v; });
+    o.stock = (+c.price > 0 && +c.shares > 0) ? c.price * c.shares / 1e8 : 0;
+    o.all = o.re + o.fin + o.etc + o.stock; ['re', 'fin', 'etc', 'all', 'stock'].forEach(function (k) { o[k] = e8(o[k]); }); return o; }
+
+  
+  function tab() {
+    if (window.__isvQ) return 'isv';
+    if (window.IGWZ && window.IGWZ.W) return window.IGWZ.landAlts ? 'igx' : 'igt';
+    if (window.ACQWZ) return 'acq'; if (window.JBSWZ) return 'jbs'; if (window.GBRWZ) return 'gbr';
+    if (window.CVWZ) return 'conv'; if (window.YSWZ) return 'cgt';
+    if (window.SBZUI) return 'stockbiz';
+    return '';
+  }
+  
+  var PRE = {
+    igt: { iSp: function (c) { return c.sp ? { b: c.sp === 'y' ? 'y' : 'n' } : null; }, iKids: function (c) { return c.kids != null ? { n: c.kids } : null; },
+      iEst: function (c, S) { return S.all > 0 ? { n: S.all } : null; }, iDebt: function (c) { return +c.debt > 0 ? { n: e8(c.debt) } : null; },
+      iFin: function (c, S) { return S.fin > 0 ? { n: S.fin } : null; }, iBizAmt: function (c, S) { return S.stock > 0 ? { n: S.stock } : null; } },
+    isv: { spouse: function (c) { return c.sp ? { b: c.sp === 'y' ? '1' : '0' } : null; }, kN: function (c) { return +c.kids > 0 ? { n: c.kids, id: 1 } : null; },
+      pV: function (c, S) { return S.re > 0 ? { n: S.re, id: 1 } : null; }, oA: function (c, S) { return S.fin + S.etc > 0 ? { n: e8(S.fin + S.etc), id: 1 } : null; },
+      oF: function (c, S) { return S.fin > 0 ? { n: S.fin, id: 1 } : null; } }
+  };
+  
+  var KM = { house: ['house'], land: ['land'], farm: ['land'], shop: ['bldg'], off: ['bldg'] };
+  function props(c, ks) { return (c.props || []).filter(function (p) { return ks.indexOf(p.k) >= 0; }); }
+  function nH(c) { return props(c, ['house']).length; }
+  function nth(c, i) { return props(c, ['house'])[i] || null; }
+  PRE.acq = {
+    cnt: function (c, S, a) { return a.how === 'buy' && a.obj === 'house' && a.who === 'person' ? { b: String(Math.min(4, nH(c) + 1)) } : null; },
+    price: function (c, S, a) { if (a.how !== 'gift' && a.how !== 'inh') return null; var p = props(c, KM[a.obj] || [])[0]; return p && p.v > 0 ? { n: p.v } : null; },
+    std: function (c, S, a) { if (a.how !== 'gift' && a.how !== 'inh') return null; var p = props(c, KM[a.obj] || [])[0]; return p && p.g > 0 ? { n: p.g } : null; } };
+  PRE.jbs = {
+    what: function (c) { var h = nH(c) > 0, l = props(c, ['land']).length > 0; return h && l ? { b: 'hl' } : h ? { b: 'h' } : l ? { b: 'l' } : null; },
+    n: function (c) { return nH(c) > 0 ? { b: String(Math.min(6, nH(c))) } : null; },
+    own1: function (c) { var h = nth(c, 0); return h ? { b: h.co > 0 && h.co < 100 ? 'joint' : 'me' } : null; } };
+  [1, 2, 3, 4, 5, 6].forEach(function (i) { PRE.jbs['p' + i] = function (c) { var h = nth(c, i - 1); return h && h.g > 0 ? { n: h.g } : null; }; });
+  PRE.cgt = {
+    kind: function (c) { return nH(c) > 0 ? { b: 'house' } : props(c, ['land', 'bldg']).length ? { b: 'land' } : null; },
+    cnt: function (c, S, a) { return a.kind === 'house' && nH(c) > 0 ? { b: String(Math.min(3, nH(c))) } : null; },
+    own: function (c, S, a) { var p = props(c, a.kind === 'land' ? ['land', 'bldg'] : ['house'])[0]; return p ? { b: p.co > 0 && p.co < 100 ? 'joint' : 'solo' } : null; },
+    sale: function (c, S, a) { var p = props(c, a.kind === 'land' ? ['land', 'bldg'] : ['house'])[0]; return p && p.v > 0 ? { n: p.v } : null; } };
+  PRE.gbr = {
+    married: function (c) { return c.sp ? { b: c.sp === 'y' ? 'y' : 'n' } : null; },
+    aHp: function (c) { var t = 0; props(c, ['house']).forEach(function (h) { if (h.g > 0) t += h.g * ((h.co > 0 && h.co < 100) ? h.co / 100 : 1); }); return t > 0 ? { n: e8(t) } : null; } };
+  
+  PRE.igt.iSkip = function (c) { return +c.grand > 0 ? { hint: '고객 정보 : 손자녀 ' + c.grand + '명' } : null; };
+  PRE.igx = ext(PRE.igt, {});
+  var done = {};   
+
+  function curStep() { var t = tab();
+    if (t === 'igt' || t === 'igx') { var W = IGWZ.W; return W.done ? null : { id: W.cur, ans: W.a[W.cur], box: $('pkWz') }; }
+    if (t === 'isv') { var q = window.__isvQ(); return q.done ? null : { id: q.k, box: $('isvQ') }; }
+    var Z = zOf(t); if (Z && Z.W) { var w = Z.W; return w.done ? null : { id: w.cur, ans: w.a[w.cur], box: $('pkWz'), a: w.a }; }
+    return null; }
+  function zOf(t) { return t === 'acq' ? window.ACQWZ : t === 'jbs' ? window.JBSWZ : t === 'cgt' ? window.YSWZ : t === 'gbr' ? window.GBRWZ : null; }
+
+  function tag(box, txt) { if (box.querySelector('.jn-tag')) return; var d = document.createElement('div'); d.className = 'jn-tag'; d.textContent = txt; var q = box.querySelector('.pk-wq'); if (q && q.parentNode) q.parentNode.insertBefore(d, q.nextSibling); else box.insertBefore(d, box.firstChild); }
+  function prefill() {
+    var t = tab(), M = PRE[t], c = get(); if (!M || !c) return; var st = curStep(); if (!st || !st.box) return; var S = sums(c);
+    if (t === 'isv') {   
+      var tq = window.__isvQ().k; if (tq === 'spouse') { var r0 = M.spouse(c, S); if (r0) mark(st.box, '[data-o="' + r0.b + '"]'); return; }
+      if (tq === 'prop' && (cv(c) || S.re > 0)) { mark(st.box, '[data-o="1"]'); return; }
+      if (tq === 'propK' && cv(c) && /^(rent|biz|mfg)$/.test(cv(c).obj === 'rent' ? 'rent' : 'biz')) { mark(st.box, '[data-o="' + (cv(c).obj === 'rent' ? 'rent' : 'biz') + '"]'); return; }
+      if (tq === 'pick' && cv(c)) { mark(st.box, '[data-o="p3"]'); return; }
+      if (done['isv:' + tq]) { if (st.box.querySelector('[data-jn]')) tag(st.box, '고객 정보에서 채움'); return; }
+      var any = 0; ['kN', 'pV', 'pS', 'pD', 'pA', 'oA', 'oF'].forEach(function (id) { var el = $(id), r = el && M[id] && M[id](c, S); if (!r || el.value !== '' && !el.getAttribute('data-jn')) return; el.value = String(r.n); el.setAttribute('data-jn', '1'); fire(el); any = 1; });
+      if (any) { done['isv:' + tq] = 1; tag(st.box, '고객 정보에서 채움'); } return; }
+    var f = M[st.id]; if (!f || st.ans !== undefined) return; var r = f(c, S, st.a || (window.IGWZ && IGWZ.W ? IGWZ.W.a : {})); if (!r) return;
+    if (r.b != null) { var sel = '[data-pkwv="' + r.b + '"]'; if (st.box.querySelector(sel)) mark(st.box, sel); else if (r.hint) tag(st.box, r.hint); return; }
+    if (r.hint) { tag(st.box, r.hint); return; }
+    var inp = st.box.querySelector('input[data-pkwi="0"]'); if (!inp) return;
+    if (done[t + ':' + st.id]) { if (inp.getAttribute('data-jn')) tag(st.box, '고객 정보에서 채움'); return; }
+    if (inp.value !== '') return; inp.value = String(r.n); inp.setAttribute('data-jn', '1'); fire(inp); done[t + ':' + st.id] = 1; tag(st.box, '고객 정보에서 채움');
+  }
+  function fire(el) { try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { } }
+  function mark(box, sel) { var b = box.querySelector(sel); if (!b || b.classList.contains('jn-sug')) return; b.classList.add('jn-sug'); var s = document.createElement('em'); s.className = 'jn-sugt'; s.textContent = '고객 정보'; b.appendChild(s); }
+
+  
+  var CSS = '#jnOv button,#jnBar button,:is(#jnAlt,#jnMix,#jnQuick,#jnOth) button{all:unset;box-sizing:border-box;cursor:pointer;text-align:center;font-family:inherit;-webkit-tap-highlight-color:transparent}#jnOv input,#jnOv select{all:unset;box-sizing:border-box;font-family:inherit;background:#fff}#jnOv select{appearance:auto;-webkit-appearance:menulist}' +
+    '.jn-bar{display:flex;justify-content:flex-end;gap:8px;margin:0 0 8px}#jnBar .jn-open{font:inherit;font-size:14px;font-weight:600;color:#3182F6;background:#E8F3FF;border:0;border-radius:999px;padding:7px 14px;cursor:pointer}' +
+    '.jn-tag{display:inline-block;font-size:13px;font-weight:600;color:#1B64DA;background:#E8F3FF;border-radius:6px;padding:2px 8px;margin:4px 0 6px}' +
+    '.jn-sug{box-shadow:0 0 0 2px #3182F6 inset!important}.jn-sugt{display:block;font-style:normal;font-size:12px;font-weight:600;color:#1B64DA;margin-top:2px}' +
+    '.jn-ov{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:99990;display:flex;align-items:flex-end;justify-content:center}' +
+    '.jn-sh{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px 22px;box-sizing:border-box;font-size:15px;color:#191F28}' +
+    '.jn-sh h3{margin:0 0 12px;font-size:19px}.jn-r{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}.jn-r>label{min-width:84px;font-weight:600;font-size:14px;color:#4E5968}' +
+    '#jnOv .jn-sh input,#jnOv .jn-sh select{font-size:15px;font-size:15px;border:1px solid #D1D6DB;border-radius:8px;padding:8px 9px;min-width:0;box-sizing:border-box}#jnOv .jn-sh input{width:92px}.jn-u{font-size:14px;color:#6B7684}' +
+    '#jnOv .jn-seg button{font:inherit;font-size:14px;border:1px solid #D1D6DB;background:#fff;border-radius:8px;padding:7px 14px;margin-right:6px;cursor:pointer}#jnOv .jn-seg button.on{background:#3182F6;color:#fff;border-color:#3182F6}' +
+    '.jn-p{display:grid;grid-template-columns:1.1fr 1fr 1fr .8fr auto;gap:6px;align-items:center;margin:6px 0}#jnOv .jn-p input,#jnOv .jn-p select{width:100%}#jnOv .jn-x{border:0;background:#F2F4F6;border-radius:8px;padding:8px 10px;cursor:pointer;font:inherit}' +
+    '.jn-h{font-size:13px;color:#6B7684;display:grid;grid-template-columns:1.1fr 1fr 1fr .8fr auto;gap:6px}.jn-sum{font-size:14px;color:#4E5968;margin:8px 0}' +
+    '.jn-btns{display:flex;gap:8px;margin-top:14px}#jnOv .jn-btns button{flex:1;font:inherit;font-size:16px;font-weight:600;border:0;border-radius:12px;padding:13px 0;cursor:pointer}#jnOv .jn-ok{background:#3182F6;color:#fff}#jnOv .jn-no{background:#F2F4F6;color:#4E5968}' +
+    '#jnOv .jn-add{font:inherit;font-size:14px;border:1px dashed #B0B8C1;background:#fff;border-radius:8px;padding:7px 12px;cursor:pointer}#jnOv .jn-ho{font:inherit;font-size:13px;border:0;background:#E8F3FF;color:#1B64DA;border-radius:8px;padding:6px 10px;cursor:pointer}' +
+    '.jn-blk{margin:14px 0 0;padding:14px;border:1px solid #E5E8EB;border-radius:14px;background:#F9FAFB;font-size:15px}.jn-blk>b{display:block;font-size:16px;margin-bottom:8px}' +
+    '.jn-blk table{width:100%;border-collapse:collapse;font-size:14px}.jn-blk td,.jn-blk th{padding:7px 4px;border-bottom:1px solid #E5E8EB;text-align:left;vertical-align:top}.jn-blk td.n,.jn-blk th.n{text-align:right;white-space:nowrap}' +
+    '.jn-alt{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}:is(#jnAlt,#jnMix,#jnQuick,#jnOth) .jn-alt button{font:inherit;font-size:14px;font-weight:600;border:1px solid #3182F6;color:#1B64DA;background:#fff;border-radius:999px;padding:7px 12px;cursor:pointer}' +
+    '#jnAlt table{table-layout:auto!important;width:100%!important}.jn-mixi{display:flex;flex-wrap:wrap;gap:8px 14px;margin:4px 0 8px}.jn-mixi label{font-size:14px;font-weight:600;color:#4E5968;display:flex;align-items:center;gap:4px}#jnMix .jn-mixi input:not([type=checkbox]){width:52px;font:inherit;font-size:15px;border:1px solid #D1D6DB;border-radius:8px;padding:6px 8px;box-sizing:border-box}.jn-mu{margin:6px 0 4px}#isvQ .jn-mu button{all:unset;box-sizing:border-box;cursor:pointer;font-size:14px;font-weight:600;color:#1B64DA;padding:5px 10px;border-radius:8px;background:#E8F3FF;margin-right:6px}#isvQ .jn-mu .jn-muo{background:#3182F6;color:#fff}.jn-mh,.jn-mr{display:grid;grid-template-columns:1fr 90px 20px;gap:6px;align-items:center;margin:5px 0;font-size:13px;color:#6B7684}#isvQ .jn-mu input{all:unset;box-sizing:border-box;width:100%;font-size:15px;border:1px solid #D1D6DB;border-radius:8px;padding:7px 8px;background:#fff;color:#191F28}.jn-mus{font-size:14px;color:#4E5968;margin-left:6px}.jn-qg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.jn-qf{display:flex;flex-direction:column;gap:3px;font-size:13px;font-weight:600;color:#4E5968}.jn-qi{display:flex;align-items:center;gap:4px}.jn-qi em{font-style:normal;font-size:14px;color:#6B7684}#jnQuick .jn-qi input{all:unset;box-sizing:border-box;width:100%;font-size:15px;border:1px solid #D1D6DB;border-radius:8px;padding:7px 8px;background:#fff;color:#191F28}#jnQuick{margin:0 0 14px}.jn-or{display:grid;grid-template-columns:1fr 1.3fr;gap:6px;margin:5px 0}#jnOth .jn-or input,#jnOth .jn-or select{all:unset;box-sizing:border-box;width:100%;font-size:15px;border:1px solid #D1D6DB;border-radius:8px;padding:7px 8px;background:#fff;color:#191F28}#jnOth .jn-or select{-webkit-appearance:menulist;appearance:auto}.jn-tr{display:flex;gap:12px;padding:8px 0;border-bottom:1px solid #E5E8EB}.jn-tr>div{flex:1;min-width:0}.jn-td{flex:0 0 auto;font-weight:600;color:#333D4B;white-space:nowrap}' +
+    ':is(#jnAlt,#jnMix) .jn-alt button.on{background:#3182F6;color:#fff}.jn-blk ul{margin:0;padding-left:18px}.jn-blk li{margin:4px 0}.jn-good{color:#1B64DA;font-weight:600}.jn-bad{color:#E42939;font-weight:600}.jn-m{font-size:13px;color:#6B7684;margin-top:6px}';
+  function css() { if ($('jnCss')) return; var s = document.createElement('style'); s.id = 'jnCss'; s.textContent = CSS; document.head.appendChild(s); }
+
+  function holdShares(h) {   
+    var L = (h.holders || []).filter(function (x) { return x.kind !== 'co' && x.kind !== 'ts' && !/기타/.test(x.name || ''); });
+    var m = 0; L.forEach(function (x) { var n = +x.shares || +x.n || 0; if (n > m) m = n; }); return m; }
+  function hoLoad() { try { var h = JSON.parse(localStorage.getItem('sbzHandoff_v1') || 'null'); return h && h.v === 1 && h.per > 0 ? h : null; } catch (e) { return null; } }
+
+  function open() {
+    css(); var c = get() || { props: [] }, ov = document.createElement('div'); ov.className = 'jn-ov'; ov.id = 'jnOv';
+    var h = '<div class="jn-sh" role="dialog" aria-label="고객 정보"><h3>고객 정보</h3>' +
+      '<div class="jn-r"><label>배우자</label><span class="jn-seg" data-k="sp"><button type="button" data-v="y">있음</button><button type="button" data-v="n">없음</button></span></div>' +
+      '<div class="jn-r"><label>자녀</label><input id="jnKids" inputmode="numeric" value="' + esc(c.kids == null ? '' : c.kids) + '"><span class="jn-u">명</span><label style="min-width:0;margin-left:10px">손자녀</label><input id="jnGr" inputmode="numeric" value="' + esc(c.grand == null ? '' : c.grand) + '"><span class="jn-u">명</span></div>' +
+      '<div class="jn-r" style="margin-top:14px"><label>재산 목록</label></div><div class="jn-h"><span>종류</span><span>시가(억)</span><span>공시가격(억)</span><span>내 몫(%)</span><span></span></div><div id="jnPs"></div>' +
+      '<button type="button" class="jn-add" id="jnAdd">+ 재산</button>' +
+      '<div class="jn-r" style="margin-top:12px"><label>빚</label><input id="jnDebt" inputmode="decimal" value="' + esc(c.debt == null ? '' : c.debt) + '"><span class="jn-u">억</span></div>' +
+      '<div class="jn-r"><label>회사 1주 값</label><input id="jnPr" inputmode="numeric" style="width:120px" value="' + esc(c.price == null ? '' : c.price) + '"><span class="jn-u">원</span></div>' +
+      '<div class="jn-r"><label>가진 주식</label><input id="jnSh" inputmode="numeric" style="width:120px" value="' + esc(c.shares == null ? '' : c.shares) + '"><span class="jn-u">주</span>' + (hoLoad() ? '<button type="button" class="jn-ho" id="jnHo">세무조정 탭 값 가져오기</button>' : '') + '</div>' +
+      '<div class="jn-sum" id="jnSum"></div>' +
+      '<div class="jn-btns"><button type="button" class="jn-no" id="jnDel">지우기</button><button type="button" class="jn-no" id="jnX">닫기</button><button type="button" class="jn-ok" id="jnOk">저장</button></div></div>';
+    ov.innerHTML = h; document.body.appendChild(ov);
+    var sp = c.sp || ''; function seg() { ov.querySelectorAll('[data-k="sp"] button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-v') === sp); }); } seg();
+    ov.querySelectorAll('[data-k="sp"] button').forEach(function (b) { b.onclick = function () { sp = sp === b.getAttribute('data-v') ? '' : b.getAttribute('data-v'); seg(); }; });
+    function row(p) { var d = document.createElement('div'); d.className = 'jn-p';
+      d.innerHTML = '<select>' + KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (p.k === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select><input inputmode="decimal" placeholder="억" value="' + esc(p.v == null ? '' : p.v) + '"><input inputmode="decimal" placeholder="억" value="' + esc(p.g == null ? '' : p.g) + '"><input inputmode="decimal" placeholder="100" value="' + esc(p.co == null ? '' : p.co) + '"><button type="button" class="jn-x" aria-label="빼기">✕</button>';
+      d.querySelector('.jn-x').onclick = function () { d.remove(); sum(); }; d.addEventListener('input', sum); $('jnPs').appendChild(d); }
+    (c.props && c.props.length ? c.props : [{ k: 'house' }]).forEach(row);
+    $('jnAdd').onclick = function () { row({ k: 'land' }); };
+    function read() { var o = { sp: sp, kids: num($('jnKids').value), grand: num($('jnGr').value), debt: num($('jnDebt').value), price: num($('jnPr').value), shares: num($('jnSh').value), props: [] };
+      $('jnPs').querySelectorAll('.jn-p').forEach(function (d) { var f = d.querySelectorAll('input'), v = num(f[0].value), g = num(f[1].value), co = num(f[2].value); if (v > 0 || g > 0) o.props.push({ k: d.querySelector('select').value, v: v > 0 ? v : null, g: g > 0 ? g : null, co: co > 0 && co < 100 ? co : null }); });
+      return o; }
+    function sum() { var S = sums(read()); $('jnSum').textContent = S.all > 0 ? '재산 합계 ' + eokTxt(S.all * 1e8) + (S.stock > 0 ? '(회사 주식 ' + eokTxt(S.stock * 1e8) + ' 포함)' : '') : ''; }
+    ov.addEventListener('input', sum); sum();
+    if ($('jnHo')) $('jnHo').onclick = function () { var H = hoLoad(); if (!H) return; $('jnPr').value = Math.round(H.per); var n = holdShares(H); if (n > 0) $('jnSh').value = n; sum(); };
+    function close() { ov.remove(); }
+    $('jnX').onclick = close; ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+    $('jnDel').onclick = function () { put(null); done = {}; close(); bar(); };
+    $('jnOk').onclick = function () { put(read()); done = {}; close(); bar(); prefill(); };
+  }
+  function bar() {
+    var t = tab(); if (!PRE[t]) return; css();
+    var host = t === 'isv' ? $('isvQ') : $('pkRoot'); if (!host || !host.parentNode) return;
+    var b = $('jnBar'); if (!b) { b = document.createElement('div'); b.className = 'jn-bar'; b.id = 'jnBar'; host.parentNode.insertBefore(b, host); }
+    var c = get(), S = sums(c); b.innerHTML = '<button type="button" class="jn-open" id="jnOpen">' + (c && (S.all > 0 || c.kids != null || c.sp) ? '고객 정보 ✓' : '고객 정보 넣기') + '</button>';
+    $('jnOpen').onclick = open;
+  }
+
+  
+  var ADD = [];   
+  function decorate() { var t = tab(); ADD.forEach(function (f) { try { f(t); } catch (e) { if (window.console) console.warn('잇기', e); } }); }
+
+  
+  var ALT = { sig: '', rows: null, base: 0 };
+  function wsig(a) { try { return JSON.stringify(a); } catch (e) { return ''; } }
+  function altList(t, a) {
+    var L = [], half = function (v) { return Math.round((+v || 0) / 2); };
+    if (t === 'igt' && a.mode === 'gift' && +a.gAmt > 0) {
+      var g0 = { gPrior: 'n', gUsed: '', gMb: 'n', gMbUsed: '' };
+      if (a.gRel === 'parent' && (a.gSpc || 'n') === 'n') L.push({ k: 'grand', t: '손자녀에게 주면(부모 살아 계심)', p: [ext(a, { gRel: 'grand', gDead: 'n', gSpc: 'n' })] });
+      if (a.gRel === 'grand') L.push({ k: 'child', t: '자녀에게 주면', p: [ext(a, { gRel: 'parent', gSpc: 'n' })] });
+      if (/^(parent|grand|spouse|relative|other)$/.test(a.gRel || '') && (a.gSpc || 'n') === 'n') L.push({ k: 'split', t: '반씩 10년 넘겨 두 번', p: [ext(a, { gAmt: half(a.gAmt) }), ext(a, ext(g0, { gAmt: a.gAmt - half(a.gAmt) }))] });
+      if (a.gRel === 'parent' && (a.gSpc || 'n') === 'n') L.push({ k: 'inlaw', t: '자녀 반 + 사위나 며느리 반', p: [ext(a, { gAmt: half(a.gAmt) }), ext(a, ext(g0, { gRel: 'relative', gAmt: a.gAmt - half(a.gAmt) }))] });
+    }
+    if ((t === 'igt' || t === 'igx') && a.mode === 'inh' && a.iSp === 'y' && String(a.iSpAct || '') !== '' && +a.iEst > 0)
+      L.push({ k: 'spl', t: '배우자가 법정상속분만큼 받으면', p: [ext(a, { iSpAct: '' })] });
+    if ((t === 'igt' || t === 'igx') && a.mode === 'inh' && a.iSp === 'y' && String(a.iSpAct || '') === '' && +a.iEst > 0)
+      L.push({ k: 'spm', t: '배우자가 거의 안 받으면(공제 최소)', p: [ext(a, { iSpAct: 0 })] });
+    return L; }
+  function ext(a, b) { var o = {}, k; for (k in a) o[k] = a[k]; for (k in b) o[k] = b[k]; return o; }
+  function play1(ans) {   
+    var A = ext(ans, {}), r, g = 0;
+    while (g++ < 12) { r = IGWZ.play(A); if (!r || !r.err) return r; var m = /^답 없음 : (.+)$/.exec(r.err); if (!m) return r; var q = IGWZ.stepOf(m[1]); if (!q) return r;
+      var o = q.o ? (typeof q.o === 'function' ? q.o(A) : q.o) : null; A[m[1]] = o && o.length ? (o.filter(function (x) { return x[0] === 'n'; })[0] || o[0])[0] : ''; }
+    return r; }
+  function runAlt(t) {
+    var W = IGWZ.W, a0 = ext(W.a, {}), base = W.R ? W.R.payableTax : null, rows = [];
+    busy = 1;
+    try {
+      altList(t, a0).forEach(function (x) { var tot = 0, bad = ''; x.p.forEach(function (ans) { var r = play1(ans); if (!r || r.err) bad = (r && r.err) || '계산 못 함'; else tot += +r.v || 0; }); rows.push({ t: x.t, v: bad ? null : tot, err: bad, n: x.p.length }); });
+    } finally { var r0 = play1(a0); busy = 0; }
+    ALT = { sig: wsig(IGWZ.W.a), rows: rows, base: base };
+    tick(); }
+  function altHtml(t) {
+    var a = IGWZ.W.a, L = altList(t, a); if (!L.length) return '';
+    var h = '<div class="jn-blk" id="jnAlt"><b>다른 길과 비교</b>';
+    if (ALT.sig !== wsig(a) || !ALT.rows) return h + '<div class="jn-alt"><button type="button" id="jnAltGo">' + L.map(function (x) { return x.t; }).length + '가지 다른 길 계산하기</button></div></div>';
+    var b = ALT.base, lab = a.mode === 'inh' ? '상속세' : '증여세';
+    h += '<table><tr><th>길</th><th class="n">' + lab + '</th><th class="n">지금보다</th></tr><tr><td>지금 답</td><td class="n">' + esc(eokTxt(b)) + '</td><td class="n">—</td></tr>';
+    ALT.rows.forEach(function (r) { var d = r.v == null ? null : r.v - b;
+      h += '<tr><td>' + esc(r.t) + (r.n > 1 ? '<div class="jn-m">' + r.n + '번 낸 세금 합계</div>' : '') + '</td><td class="n">' + (r.v == null ? '계산 못 함' : esc(eokTxt(r.v))) + '</td><td class="n ' + (d == null ? '' : d < 0 ? 'jn-good' : d > 0 ? 'jn-bad' : '') + '">' + (d == null ? '—' : d === 0 ? '같음' : (d < 0 ? '▼ ' : '▲ ') + esc(eokTxt(Math.abs(d)))) + '</td></tr>'; });
+    h += '</table><div class="jn-m">같은 답에서 한 가지만 바꿔 이 탭 계산을 다시 돌린 값, 10년 넘겨 나누면 그사이 증여자가 돌아가실 때 상속재산에 더해질 수 있음(상속인 10년, 그 밖 5년)</div></div>';
+    return h; }
+  ADD.push(function (t) {
+    if ((t !== 'igt' && t !== 'igx') || !IGWZ.W.done || !IGWZ.W.R) return; var box = $('pkWz'); if (!box || $('jnAlt')) return;
+    var h = altHtml(t); if (!h) return; var w = box.querySelector('.pk-wr'); if (!w) return;
+    var d = document.createElement('div'); d.innerHTML = h; w.parentNode.insertBefore(d.firstChild, w.nextSibling); css();
+    var g = $('jnAltGo'); if (g) g.onclick = function () { g.textContent = '계산하는 중…'; setTimeout(function () { runAlt(t); }, 20); };
+  });
+
+  
+  var MIX = { sig: '', rows: null };
+  function mixKeys(t, a) {   
+    if (t === 'igt' && a.mode === 'gift' && +a.gAmt > 0 && /^(parent|grand)$/.test(a.gRel || '') && (a.gSpc || 'n') === 'n')
+      return { amt: 'gAmt', rel: 'gRel', dead: 'gDead', minor: 'gMinor', g0: { gPrior: 'n', gUsed: '', gMb: 'n', gMbUsed: '', gSpc: 'n' } };
+    if (t === 'igx' && a.mode === 'ngift' && a.nTo === 'person' && +a.nVal > 0 && /^(parent|grand)$/.test(a.nRel || '') && (a.nMore || 'n') === 'n')
+      return { amt: 'nVal', rel: 'nRel', dead: 'nDead', minor: 'nMinor', g0: { nPrior: 'n', nUsed: '', nMb: 'n', nMbUsed: '' } };
+    return null; }
+  function mixHtml(t) {
+    var a = IGWZ.W.a, K = mixKeys(t, a); if (!K) return '';
+    var c = get() || {}, k = MIX.inp || { c: c.kids != null ? c.kids : 2, g: c.grand != null ? c.grand : 0, l: 0, gm: 'n', dv: 'eq', pc: '', pg: '', pl: '' };
+    var h = '<div class="jn-blk" id="jnMix"><b>받는 사람 섞기</b><div class="jn-mixi">' +
+      '<label>자녀<input id="jnMc" inputmode="numeric" value="' + esc(k.c) + '">명</label><label>손자녀<input id="jnMg" inputmode="numeric" value="' + esc(k.g) + '">명</label><label>사위나 며느리<input id="jnMl" inputmode="numeric" value="' + esc(k.l) + '">명</label>' +
+      '<label class="jn-ck"><input type="checkbox" id="jnMgm"' + (k.gm === 'y' ? ' checked' : '') + '>손자녀 미성년</label></div>' +
+      '<div class="jn-alt" id="jnMdv"><button type="button" data-dv="eq"' + (k.dv !== 'diff' ? ' class="on"' : '') + '>사람마다 똑같이</button><button type="button" data-dv="diff"' + (k.dv === 'diff' ? ' class="on"' : '') + '>무리마다 몫 %</button></div>' +
+      '<div class="jn-mixi" id="jnMpc"' + (k.dv === 'diff' ? '' : ' hidden') + '><label>자녀 몫<input id="jnMpc0" inputmode="decimal" value="' + esc(k.pc) + '">%</label><label>손자녀 몫<input id="jnMpc1" inputmode="decimal" value="' + esc(k.pg) + '">%</label><label>사위나 며느리 몫<input id="jnMpc2" inputmode="decimal" value="' + esc(k.pl) + '">%</label></div>' +
+      '<div class="jn-alt"><button type="button" id="jnMixGo">나눠 계산하기</button></div>';
+    if (MIX.err) h += '<div class="jn-m jn-bad">' + esc(MIX.err) + '</div>';
+    if (MIX.rows && MIX.sig === wsig(a)) {
+      var tot = 0; h += '<table><tr><th>받는 사람</th><th class="n">1인 ' + (t === 'igx' ? '세금' : '증여세') + '</th><th class="n">합계</th></tr>' + MIX.rows.map(function (r) { tot += r.v == null ? 0 : r.v * r.n; return '<tr><td>' + esc(r.t) + ' ' + r.n + '명<div class="jn-m">1인 ' + esc(eokTxt(r.amt)) + '</div></td><td class="n">' + (r.v == null ? '계산 못 함' : esc(eokTxt(r.v))) + '</td><td class="n">' + (r.v == null ? '—' : esc(eokTxt(r.v * r.n))) + '</td></tr>'; }).join('') +
+        '<tr><td><b>모두</b></td><td></td><td class="n"><b>' + esc(eokTxt(tot)) + '</b></td></tr></table><div class="jn-m">지금 답(한 사람이 다 받음) ' + esc(eokTxt(MIX.base)) + ', 사람마다 10년 안에 받은 증여 없음으로 계산' + (t === 'igx' ? ', 1인 세금 = 이 탭 결과 합계(증여세 + 취득세 등)' : '') + '</div>'; }
+    return h + '</div>'; }
+  function runMix(t) {
+    var I = function (id) { return Math.max(0, Math.floor(num($(id).value) || 0)); }, c = I('jnMc'), g = I('jnMg'), l = I('jnMl'), gm = $('jnMgm').checked ? 'y' : 'n', n = c + g + l;
+    var dv = $('jnMdv').querySelector('.on') ? $('jnMdv').querySelector('.on').getAttribute('data-dv') : 'eq', pv = [0, 1, 2].map(function (i) { return num($('jnMpc' + i).value); });
+    MIX.inp = { c: c, g: g, l: l, gm: gm, dv: dv, pc: $('jnMpc0').value, pg: $('jnMpc1').value, pl: $('jnMpc2').value }; MIX.err = '';
+    if (!(n > 0) || n > 50) { MIX.rows = null; MIX.err = '받는 사람 수를 넣어 주세요(1~50명)'; redrawMix(); return; }
+    var W = IGWZ.W, a0 = ext(W.a, {}), K = mixKeys(t, a0), total = +a0[K.amt], base = W.R ? W.R.payableTax : 0, rows = [], G = [c, g, l], per;
+    if (dv === 'diff') { var sp = 0; for (var i = 0; i < 3; i++) { if (G[i] > 0) { if (!(pv[i] >= 0)) { MIX.err = '사람이 있는 무리의 몫 %를 넣어 주세요'; break; } sp += pv[i]; } else pv[i] = 0; }
+      if (!MIX.err && Math.abs(sp - 100) > 1e-6) MIX.err = '몫 합계가 100%가 아니에요(지금 ' + Math.round(sp * 100) / 100 + '%)';
+      if (MIX.err) { MIX.rows = null; redrawMix(); return; }
+      per = G.map(function (x, i) { return x > 0 ? Math.floor(total * pv[i] / 100 / x) : 0; }); }
+    else per = G.map(function () { return Math.floor(total / n); });
+    var mk = function (o) { var r = {}; r[K.rel] = o.rel; if (o.dead) r[K.dead] = o.dead; r[K.minor] = o.minor; return r; };
+    busy = 1;
+    try {
+      [[c, '자녀', mk({ rel: 'parent', minor: a0[K.rel] === 'parent' ? (a0[K.minor] || 'n') : 'n' }), per[0]], [g, '손자녀', mk({ rel: 'grand', dead: 'n', minor: gm }), per[1]], [l, '사위나 며느리', mk({ rel: 'relative', minor: 'n' }), per[2]]].forEach(function (x) {
+        if (!(x[0] > 0) || !(x[3] > 0)) return; var A = ext(ext(a0, K.g0), x[2]); A[K.amt] = x[3]; var r = play1(A); rows.push({ t: x[1], n: x[0], amt: x[3] * 1e4, v: r && !r.err ? +r.v || 0 : null }); });
+    } finally { play1(a0); busy = 0; }
+    MIX.rows = rows; MIX.base = base; MIX.sig = wsig(IGWZ.W.a); redrawMix(); }
+  function redrawMix() { var o = $('jnMix'); if (o) o.remove(); tick(); }
+  ADD.push(function (t) {
+    if ((t !== 'igt' && t !== 'igx') || !IGWZ.W.done || !IGWZ.W.R || $('jnMix')) return; var h = mixHtml(t); if (!h) return; css();
+    var anc = $('jnAlt') || $('pkWz').querySelector('.pk-wr'); if (!anc) return; var d = document.createElement('div'); d.innerHTML = h; anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+    $('jnMdv').querySelectorAll('button').forEach(function (b) { b.onclick = function () { $('jnMdv').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); $('jnMpc').hidden = b.getAttribute('data-dv') !== 'diff'; }; });
+    $('jnMixGo').onclick = function () { this.textContent = '계산하는 중…'; setTimeout(function () { runMix(t); }, 20); };
+  });
+
+  
+  var MULTI = { pV: '시가', pS: '시가표준액', pD: '대출, 보증금' };
+  function multiSum(box) { var t = 0; box.querySelectorAll('.jn-mr').forEach(function (r) { var f = r.querySelectorAll('input'), v = num(f[0].value), co = num(f[1].value); if (v > 0) t += v * ((co > 0 && co < 100) ? co / 100 : 1); }); return e8(t); }
+  function multiRow(box, v, co) { var d = document.createElement('div'); d.className = 'jn-mr'; d.innerHTML = '<input inputmode="decimal" placeholder="억" value="' + esc(v == null ? '' : v) + '"><input inputmode="decimal" placeholder="100" value="' + esc(co == null ? '' : co) + '"><span class="jn-u">%</span>'; box.querySelector('.jn-mrs').appendChild(d); }
+  ADD.push(function (t) {
+    if (t !== 'isv') return; var q = window.__isvQ(); if (q.done) return;
+    Object.keys(MULTI).forEach(function (id) {
+      var el = $(id); if (!el || $('jnMu_' + id)) return; css();
+      var host = el.closest('.pk-wi') || el.parentNode, w = document.createElement('div'); w.className = 'jn-mu'; w.id = 'jnMu_' + id;
+      w.innerHTML = '<button type="button" class="jn-mub">여러 건 합치기</button><div class="jn-mubx" hidden><div class="jn-mh"><span>' + esc(MULTI[id]) + '(억)</span><span>내 몫</span></div><div class="jn-mrs"></div><button type="button" class="jn-mua">+ 건</button> <button type="button" class="jn-muo">합쳐 넣기</button><span class="jn-mus"></span></div>';
+      host.parentNode.insertBefore(w, host.nextSibling);
+      var bx = w.querySelector('.jn-mubx'), c = get(), P = id === 'pV' && c ? (c.props || []).filter(function (p) { return p.k === 'house' || p.k === 'land' || p.k === 'bldg'; }) : [];
+      if (P.length) P.forEach(function (p) { multiRow(w, p.v, p.co); }); else { multiRow(w); multiRow(w); }
+      var sm = function () { var v = multiSum(w); w.querySelector('.jn-mus').textContent = v > 0 ? '합계 ' + eokTxt(v * 1e8) : ''; };
+      w.addEventListener('input', sm); sm();
+      w.querySelector('.jn-mub').onclick = function () { bx.hidden = !bx.hidden; };
+      w.querySelector('.jn-mua').onclick = function () { multiRow(w); };
+      w.querySelector('.jn-muo').onclick = function () { var v = multiSum(w); if (!(v > 0)) return; el.value = String(v); fire(el); bx.hidden = true; };
+    });
+  });
+
+  
+  function quickHtml(o) {
+    var f = function (id, lab, u, ph) { return '<label class="jn-qf"><span>' + lab + '</span><span class="jn-qi"><input id="' + id + '" inputmode="decimal" placeholder="' + esc(ph || '') + '" value="' + esc(o[id] == null ? '' : o[id]) + '"><em>' + u + '</em></span></label>'; };
+    return '<details class="jn-blk" id="jnQuick"' + (o.open ? ' open' : '') + '><summary><b style="display:inline">자료 없이 숫자로 대략 보기</b></summary><div class="jn-qg">' +
+      f('jqSh', '발행주식 수', '주', '100000') + f('jqNa', '순자산(자본총계)', '억', '50') + f('jqI1', '순이익 — 작년', '억', '5') + f('jqI2', '순이익 — 2년 전', '억', '4') + f('jqI3', '순이익 — 3년 전', '억', '3') + f('jqRe', '자산 중 부동산 비율', '%', '30') +
+      '</div><div class="jn-mixi"><label class="jn-ck"><input type="checkbox" id="jqSme"' + (o.sme === false ? '' : ' checked') + '>중소기업</label><label class="jn-ck"><input type="checkbox" id="jqMx"' + (o.mx === false ? '' : ' checked') + '>최대주주 주식</label></div>' +
+      '<div class="jn-alt"><button type="button" id="jqGo">1주 값 계산</button></div><div id="jqOut">' + (o.out || '') + '</div></details>'; }
+  var QK = {};
+  function runQuick() {
+    var g = function (id) { return num($(id).value); }, sh = g('jqSh'), na = g('jqNa');
+    ['jqSh', 'jqNa', 'jqI1', 'jqI2', 'jqI3', 'jqRe'].forEach(function (id) { QK[id] = $(id).value; }); QK.sme = $('jqSme').checked; QK.mx = $('jqMx').checked; QK.open = true;
+    if (!(sh > 0) || na == null) { QK.out = '<div class="jn-m jn-bad">발행주식 수와 순자산을 넣어 주세요</div>'; $('jqOut').innerHTML = QK.out; return; }
+    var inc = [g('jqI1'), g('jqI2'), g('jqI3')].map(function (v) { return v == null ? '' : Math.round(v * 1e8); });
+    var re = g('jqRe'), R;
+    try { R = TaxEngine.valuateShare({ shares: sh, netAsset: Math.round(na * 1e8), netIncomes: inc, realEstateRatio: re == null ? 0 : re / 100, isSME: QK.sme, isMaxShareholder: QK.mx, premiumExempt: QK.sme }); } catch (e) { R = { error: e.message }; }
+    if (!R || R.error) { QK.out = '<div class="jn-m jn-bad">' + esc((R && R.error) || '계산 못 함') + '</div>'; $('jqOut').innerHTML = QK.out; return; }
+    QK.per = R.finalValue;
+    QK.out = '<table><tr><td>1주 값</td><td class="n"><b>' + esc(won(R.finalValue)) + '</b></td></tr><tr><td>회사 전체(1주 × 주식 수)</td><td class="n">' + esc(eokTxt(R.finalValue * R.effectiveShares)) + '</td></tr>' +
+      '<tr><td>1주 순손익가치</td><td class="n">' + esc(won(R.incomePerShare)) + '</td></tr><tr><td>1주 순자산가치</td><td class="n">' + esc(won(R.assetPerShare)) + '</td></tr>' +
+      '<tr><td>평가 방법</td><td style="text-align:right">' + esc(String(R.method || '')) + (R.floorApplied ? ', 순자산 80% 하한' : '') + (R.premiumApplied ? ', 최대주주 할증' : '') + '</td></tr></table>' +
+      '<div class="jn-m">가정 : 세무조정, 부동산 시가 평가 없이 자본총계 = 순자산, 순이익 = 그대로, 자료를 넣으면 아래에서 정확히</div>' +
+      (ST ? '<div class="jn-alt"><button type="button" id="jqPut">고객 정보에 1주 값 넣기</button></div>' : '');
+    $('jqOut').innerHTML = QK.out; bindQ(); }
+  function bindQ() { var p = $('jqPut'); if (p) p.onclick = function () { var c = get() || { props: [] }; c.price = QK.per; put(c); p.textContent = '넣었어요 — 고객 정보 1주 ' + won(QK.per); }; }
+  ADD.push(function (t) {
+    if (t !== 'stockbiz' || typeof TaxEngine === 'undefined' || $('jnQuick')) return; var root = $('pkRoot'); if (!root || !root.parentNode) return; css();
+    var d = document.createElement('div'); d.innerHTML = quickHtml(QK); root.parentNode.insertBefore(d.firstChild, root);
+    $('jqGo').onclick = runQuick; bindQ(); $('jnQuick').addEventListener('toggle', function () { QK.open = this.open; });
+  });
+
+  
+  var OTH = { rows: [['', 'b'], ['', 'b']], out: '' }, OKO = [['b', '기본세율'], ['nb', '비사업용 토지'], ['f40', '1~2년 보유 토지·건물'], ['f50', '1년 미만 토지·건물'], ['f60', '주택 1~2년, 분양권'], ['h20', '조정 2주택 중과'], ['h30', '조정 3주택 중과']];
+  function othHtml() { return '<div class="jn-blk" id="jnOth"><b>같은 해 다른 양도 더하기</b><div class="jn-mh" style="grid-template-columns:1fr 1.3fr"><span>양도소득금액(억)</span><span>세율</span></div>' +
+    OTH.rows.map(function (r, i) { return '<div class="jn-or"><input inputmode="decimal" data-i="' + i + '" placeholder="억" value="' + esc(r[0]) + '"><select data-i="' + i + '">' + OKO.map(function (o) { return '<option value="' + o[0] + '"' + (r[1] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>'; }).join('') +
+    '<div class="jn-alt"><button type="button" id="jnOthGo">합쳐 계산</button></div><div id="jnOthOut">' + OTH.out + '</div><div class="jn-m">양도소득금액 = 양도차익 − 장기보유특별공제(기본공제 빼기 전)</div></div>'; }
+  function runOth() {
+    var box = $('jnOth'); box.querySelectorAll('.jn-or').forEach(function (d, i) { OTH.rows[i] = [d.querySelector('input').value, d.querySelector('select').value]; });
+    var oth = OTH.rows.filter(function (r) { return num(r[0]) > 0; }).map(function (r, i) { return { name: '다른 양도 ' + (i + 1), saleDate: '', income: Math.round(num(r[0]) * 1e8), k: r[1] }; });
+    if (!oth.length) { OTH.out = '<div class="jn-m jn-bad">다른 양도 금액을 넣어 주세요</div>'; $('jnOthOut').innerHTML = OTH.out; return; }
+    var I = window.YSUI.input(), o0 = HTX.calc(I), I1 = JSON.parse(JSON.stringify(I)); oth.forEach(function (x) { x.saleDate = I.saleDate; }); I1.others = oth; var o1 = HTX.calc(I1);
+    var t0 = o0 && o0.res ? +o0.res.total || 0 : 0, M = o1 && o1.multi;
+    OTH.out = M ? '<table><tr><td>이 건만</td><td class="n">' + esc(eokTxt(t0)) + '</td></tr><tr><td>같은 해 모두 합친 세금<div class="jn-m">다른 양도 포함, 기본공제 1번</div></td><td class="n"><b>' + esc(eokTxt(M.total)) + '</b></td></tr></table>'
+      : '<div class="jn-m">이 건이 비과세이거나 손실이면 합산하지 않아요</div>';
+    $('jnOthOut').innerHTML = OTH.out; }
+  ADD.push(function (t) {
+    if (t !== 'cgt' || !window.YSWZ || !YSWZ.W.done || !window.HTX || !window.YSUI || $('jnOth')) return; var w = document.querySelector('#pkWz .pk-wr') || document.querySelector('.pk-wr'); if (!w) return; css();
+    var d = document.createElement('div'); d.innerHTML = othHtml(); w.parentNode.insertBefore(d.firstChild, w.nextSibling); $('jnOthGo').onclick = runOth;
+  });
+
+  
+  var TWO = { sig: '', v: null };
+  ADD.push(function (t) {
+    if ((t !== 'igt' && t !== 'igx') || !IGWZ.W.done || !IGWZ.W.R || $('jnTwo')) return; var a = IGWZ.W.a; if (a.mode !== 'inh' || a.iBiz !== 'y' || a.iBizReq !== 'u') return;
+    var sg = wsig(a), base = IGWZ.W.R.payableTax;
+    if (TWO.sig !== sg) { var a0 = ext(a, {}); busy = 1; var v = null; try { var r = play1(ext(a0, { iBizReq: 'n' })); v = r && !r.err ? +r.v : null; } finally { play1(a0); busy = 0; } TWO = { sig: wsig(IGWZ.W.a), v: v, base: base }; setTimeout(tick, 0); return; }
+    var w = $('pkWz').querySelector('.pk-wr'); if (!w || TWO.v == null) return; css();
+    var d = document.createElement('div'); d.innerHTML = '<div class="jn-blk" id="jnTwo"><b>⚠ 가업 요건 「모르겠어요」 — 두 값</b><table><tr><td>요건을 갖추면(지금 계산)</td><td class="n">' + esc(eokTxt(TWO.base)) + '</td></tr><tr><td>못 갖추면(가업상속공제 0원)</td><td class="n">' + esc(eokTxt(TWO.v)) + '</td></tr></table><div class="jn-m">상속세 절감 비교 탭은 「모름」이면 공제를 넣지 않은 값(아래 줄)으로 계산</div></div>';
+    w.parentNode.insertBefore(d.firstChild, w.nextSibling);
+  });
+
+  
+  function dt(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); var d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(); d.setHours(0, 0, 0, 0); return d; }
+  function addY(d, y) { var x = new Date(d.getFullYear() + y, d.getMonth(), d.getDate()); if (x.getMonth() !== d.getMonth()) x.setDate(0); return x; }
+  function mEnd(d, m) { return new Date(d.getFullYear(), d.getMonth() + m + 1, 0); }   
+  function ymd(d) { return d.getFullYear() + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + ('0' + d.getDate()).slice(-2); }
+  function ctxOf(t) { var a = IGWZ.W.a;
+    if (a.mode === 'gift' && t === 'igt') return { k: 'gift', d: '', rel: a.gRel, spc: a.gSpc || 'n', re: null };
+    if (a.mode === 'ngift' && t === 'igx' && a.nTo === 'person') return { k: 'gift', d: a.nDate || '', rel: a.nRel, spc: 'n', re: true };
+    if (a.mode === 'inh') return { k: 'inh', d: '', biz: a.iBiz === 'y', sp: a.iSp === 'y' };
+    return null; }
+  function timeline(c) {
+    var d0 = dt(c.d), R = [], L = function (d, t, n) { R.push({ d: d, t: t, n: n || '' }); };
+    if (c.k === 'gift') {
+      var lin = /^(spouse|parent|grand|child)$/.test(c.rel || ''), heir = /^(spouse|parent)$/.test(c.rel || '');
+      L(d0, (c.d ? '증여일' : '오늘 증여하면'), '');
+      L(mEnd(d0, 3), '증여세 신고, 납부 기한', '이날까지 신고하면 신고세액공제 3%');
+      if (c.spc === 'biz') L(addY(d0, 5), '가업 주식 증여특례 사후관리 끝', '이날까지 가업 승계, 유지를 못 하면 특례 세액 대신 일반 증여세(조특법 §30의6③)');
+      L(addY(d0, 10), '이날까지 같은 사람에게 또 받으면 이번 증여와 합쳐 계산', /^(parent|grand)$/.test(c.rel || '') ? '부모, 조부모면 그 배우자에게 받은 것도 합침(상증법 §47②)' : '상증법 §47②');
+      if (c.spc === 'biz' || c.spc === 'startup') L(null, '증여자가 돌아가시면 기간과 관계없이 상속재산에 더함', '특례 증여(조특법 §30의5⑨)');
+      else L(addY(d0, heir ? 10 : 5), '이날 전에 증여자가 돌아가시면 상속재산에 더함', heir ? '받는 사람이 상속인이면 10년(상증법 §13①1호)' : '받는 사람이 상속인이 아니면 5년, 상속인이면 10년(상증법 §13①)');
+      if (lin) { if (c.re !== false) L(addY(d0, 10), '이날까지 받은 부동산을 팔면 증여자가 산 값으로 양도세', '이월과세(소득세법 §97의2①)');
+        if (!c.re) L(addY(d0, 1), '이날까지 받은 주식을 팔면 증여자가 산 값으로 양도세', '주식은 1년(소득세법 §97의2①)'); }
+      else if (c.rel === 'relative' || c.rel === 'other') L(addY(d0, 10), '이날까지 받은 사람이 팔아 세금이 줄면 증여자가 판 것으로 볼 수 있음', '특수관계인이면(소득세법 §101②)');
+    } else {
+      L(d0, '오늘 상속이 시작되면', '');
+      L(mEnd(d0, 6), '상속세 신고, 납부 기한', '돌아가신 분이나 상속인이 외국에 살면 9개월(상증법 §67)');
+      if (c.biz) L(addY(d0, 5), '가업상속공제 사후관리 끝', '이날까지 가업, 지분, 고용을 유지하지 않으면 공제액 추징(상증법 §18의2⑤)');
+    }
+    return R.sort(function (x, y) { return (x.d ? x.d.getTime() : 9e15) - (y.d ? y.d.getTime() : 9e15); }); }
+  ADD.push(function (t) {
+    if ((t !== 'igt' && t !== 'igx') || !IGWZ.W.done || !IGWZ.W.R) return; var box = $('pkWz'); if (!box || $('jnTl')) return;
+    var c = ctxOf(t); if (!c) return; var R = timeline(c); if (R.length < 2) return; css();
+    var h = '<details class="jn-blk" id="jnTl"><summary><b style="display:inline">10년 시간표</b></summary><div class="jn-tlt">' + R.map(function (r) { return '<div class="jn-tr"><span class="jn-td">' + (r.d ? ymd(r.d) : '기간 없음') + '</span><div>' + esc(r.t) + (r.n ? '<div class="jn-m">' + esc(r.n) + '</div>' : '') + '</div></div>'; }).join('') + '</div></details>';
+    var anc = $('jnAlt') || box.querySelector('.pk-wr'); if (!anc) return; var d = document.createElement('div'); d.innerHTML = h; anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+  });
+
+  
+  function misses(t) {
+    var L = [], a;
+    if (t === 'igt' || t === 'igx') { a = IGWZ.W.a;
+      if ((a.mode === 'gift' && t === 'igt') || (a.mode === 'ngift' && a.nTo === 'person')) {
+        L.push('증여세는 받는 사람이 내는 세금 — 주는 사람이 대신 내 주면 그 세금도 다시 증여');
+        L.push('한 자녀에게 큰 재산을 주면 다른 상속인이 유류분(자녀, 배우자는 법정상속분의 절반)을 청구할 수 있음(민법 §1112)');
+        L.push('받은 부동산으로 재산이 늘면 건강보험 피부양자에서 빠질 수 있음 → 건강보험료 탭');
+      }
+      if (a.mode === 'inh') {
+        if (a.iSp === 'y') L.push('배우자가 받은 재산은 배우자가 돌아가실 때 다시 상속세(2차 상속) — 지금 배우자공제를 크게 받을수록 2차 상속세가 커질 수 있음');
+        L.push('상속개시일 전후 6개월 안에 판 값, 감정가는 상속재산 시가로 봄 — 팔 계획이면 그 값으로 다시 계산(상증령 §49①)');
+        L.push('상속인끼리 몫이 크게 다르면 유류분(자녀, 배우자는 법정상속분의 절반) 청구가 생길 수 있음(민법 §1112)');
+      }
+    }
+    if (t === 'acq') L.push('집을 산 돈의 출처를 소득, 대출, 신고한 증여로 설명하지 못하면 증여받은 것으로 추정될 수 있음(상증법 §45①)', '가족에게 받아 취득하면 취득세와 별도로 증여세 → 상속·증여세 탭');
+    if (t === 'cgt') L.push('배우자, 부모 등에게 증여받은 부동산을 10년(주식 1년) 안에 팔면 증여자가 산 값으로 계산(이월과세, 소득세법 §97의2①)');
+    if (t === 'jbs') L.push('부부 공동명의 1주택이면 1세대 1주택자 계산을 신청할 수 있음 — 그해 9월 16일~30일 세무서에 신청(종부세법 §10의2②)');
+    if (t === 'conv') L.push('법인 설립등기일부터 5년 안에 받은 주식의 절반 이상을 팔거나 사업을 그만두면 미룬 양도세(이월과세)를 냄(조특법 §32⑤)');
+    return L; }
+  function resBox(t) {
+    if (t === 'igt' || t === 'igx') return IGWZ.W.done && IGWZ.W.R ? $('pkWz') : null;
+    var W = t === 'acq' ? window.ACQWZ : t === 'jbs' ? window.JBSWZ : t === 'conv' ? window.CVWZ : t === 'cgt' ? window.YSWZ : null;
+    if (W && W.W && !W.W.done) return null;
+    var r = document.querySelector('#pkWz .pk-wr, #cvWz .pk-wr, .pk-wr'); return r ? r.parentNode : null; }
+  ADD.push(function (t) {
+    var box = resBox(t); if (!box || box.querySelector('#jnMiss')) return; var L = misses(t); if (!L.length) return; css();
+    var w = box.querySelector('.pk-wr'); if (!w) return; var anc = $('jnTl') || $('jnAlt') || w;
+    if (anc.parentNode !== w.parentNode && anc !== w) anc = w;
+    var d = document.createElement('div'); d.innerHTML = '<div class="jn-blk" id="jnMiss"><b>놓치기 쉬운 점</b><ul>' + L.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+    anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+  });
+
+
+  
+  var ZALT = { sig: '', rows: null, base: null, t: '' };
+  function zAlts(t, a) {
+    var L = [];
+    if (t === 'acq') { if (a.who === 'person') L.push({ t: '법인이 취득하면', m: { who: 'corp' } }); else if (a.who === 'corp') L.push({ t: '개인이 취득하면', m: { who: 'person' } }); }
+    if (t === 'jbs') { if (a.who === 'p') L.push({ t: '법인 명의면', m: { who: 'c' } });
+      if (a.who === 'p' && a.n === '1' && (a.own1 === 'me' || a.own1 === 'sp')) L.push({ t: '부부 공동명의면(반씩)', m: { own1: 'joint' } }); }
+    if (t === 'cgt') { if (a.own === 'solo' && /^(house|land)$/.test(a.kind || '')) L.push({ t: '부부 공동명의였으면(반씩, 같은 날 같이 취득)', m: { own: 'joint', coN: '2', coPct: [50, 50] }, x2: 1 });
+      if ((a.own || 'solo') === 'solo' && window.CPS && window.YSUI) L.push({ t: '법인 명의로 팔면(법인이 같은 날 같은 값에 취득)', corp: 1 }); }   
+    return L; }
+  function zTot(t, L) { 
+    if (!L) return null;
+    if (t === 'acq') { var o = L.o || L; return o && o.total != null ? Math.round(+o.total) : null; }
+    if (t === 'jbs') return L.now ? +L.now.total : null;
+    if (t === 'cgt') return L.res ? +L.res.total || 0 : (L.err ? null : 0);
+    return null; }
+  function zCalc(t, A) {   
+    var Z = zOf(t), W = Z.W, a0 = W.a, out = null;
+    if (t === 'cgt') { var d0 = W.done, p0 = W.path; try { W.a = A; W.path = p0.concat(Object.keys(A).filter(function (k) { return p0.indexOf(k) < 0; })); W.done = false; W.pv = null; out = Z.preview(); }
+      finally { W.a = a0; W.path = p0; W.pv = null; try { Z.preview(); } catch (e) { } W.done = d0; W.pv = null; } return out; }   
+    try { W.a = A; Z.calc(); out = W.L; } finally { W.a = a0; Z.calc(); } return out; }
+  
+  function corpSale() { try { var I = YSUI.input(), k = I.kind === 'house' ? 'house' : /^(bunyang|ipju)$/.test(I.kind) ? 'right' : I.kind === 'nonbiz' ? 'land' : 'biz';
+      return CPS.sale({ price: +I.sale || 0, acq: +I.acq || 0, exp: +I.exp || 0, kind: k, unreg: !!I.unreg, year: I.saleDate ? +String(I.saleDate).slice(0, 4) : undefined }); } catch (e) { return null; } }
+  function zSig(t) { var Z = zOf(t); return Z && Z.W ? wsig(Z.W.a) : ''; }
+  function runZAlt(t) {
+    var Z = zOf(t), a0 = ext(Z.W.a, {}), rows = [], base = zTot(t, t === 'cgt' ? (window.HTX && window.YSUI ? HTX.calc(YSUI.input()) : null) : Z.W.L);
+    busy = 1;
+    try { zAlts(t, a0).forEach(function (x) { if (x.corp) { var c = corpSale(); rows.push({ t: x.t, v: c ? c.total : null, corp: c }); return; } var L = zCalc(t, ext(a0, x.m)), v = zTot(t, L); rows.push({ t: x.t, v: v == null ? null : v * (x.x2 ? 2 : 1), x2: x.x2, one: v }); }); }
+    finally { busy = 0; }
+    ZALT = { sig: zSig(t), rows: rows, base: base, t: t }; var old = $('jnAlt'); if (old) old.remove(); tick(); }
+  function zAltHtml(t) {
+    var Z = zOf(t), a = Z.W.a, L = zAlts(t, a); if (!L.length) return '';
+    var h = '<div class="jn-blk" id="jnAlt"><b>다른 길과 비교</b>', lab = t === 'acq' ? '취득세 합계' : t === 'jbs' ? '올해 보유세' : '양도세 합계';
+    if (ZALT.t !== t || ZALT.sig !== zSig(t) || !ZALT.rows) return h + '<div class="jn-alt"><button type="button" id="jnAltGo">' + L.length + '가지 다른 길 계산하기</button></div></div>';
+    var b = ZALT.base;
+    h += '<table><tr><th>길</th><th class="n">' + lab + '</th><th class="n">지금보다</th></tr><tr><td>지금 답</td><td class="n">' + (b == null ? '—' : esc(eokTxt(b))) + '</td><td class="n">—</td></tr>';
+    ZALT.rows.forEach(function (r) { var d = r.v == null || b == null ? null : r.v - b;
+      h += '<tr><td>' + esc(r.t) + (r.x2 && r.one != null ? '<div class="jn-m">1인 ' + esc(eokTxt(r.one)) + ' × 2명</div>' : '') + (r.corp ? '<div class="jn-m">법인세 ' + esc(eokTxt(r.corp.cit + r.corp.citLocal)) + (r.corp.land ? ' + 토지등 양도소득 법인세 ' + esc(eokTxt(r.corp.land + r.corp.landLocal)) + '(' + Math.round(r.corp.landRate * 100) + '%)' : '') + ' · 지방소득세 포함</div>' : '') + '</td><td class="n">' + (r.v == null ? '계산 못 함' : esc(eokTxt(r.v))) + '</td><td class="n ' + (d == null ? '' : d < 0 ? 'jn-good' : d > 0 ? 'jn-bad' : '') + '">' + (d == null ? '—' : d === 0 ? '같음' : (d < 0 ? '▼ ' : '▲ ') + esc(eokTxt(Math.abs(d)))) + '</td></tr>'; });
+    h += '</table><div class="jn-m">같은 답에서 한 가지만 바꿔 이 탭 계산을 다시 돌린 값, 새로 생기는 질문은 기본값' + (t === 'cgt' ? ', 공동명의 = 배우자와 반씩 같은 날 취득, 사람마다 기본공제' + (ZALT.rows.some(function (r) { return r.corp; }) ? ', 법인 = 같은 날 같은 값에 취득, 장부가액 = 취득가액(감가상각 없음), 법인의 다른 소득 0원, 법인 돈을 주주가 가져가면 배당소득세 따로, 비사업용 토지·주택 판정은 법인 기준(법인세법 §55의2②, 시행령 §92의2)과 다를 수 있음' : '') : '') + (t === 'jbs' ? ', 법인 명의 = 법인 주택 세율, 기본공제 0원' : '') + '</div></div>';
+    return h; }
+  ADD.push(function (t) {
+    if (t !== 'acq' && t !== 'jbs' && t !== 'cgt') return; var Z = zOf(t); if (!Z || !Z.W || !Z.W.done || $('jnAlt')) return;
+    if (t === 'cgt' && (!Z.preview || !window.HTX)) return;
+    var w = document.querySelector('#pkWz .pk-wr'); if (!w) return; var h = zAltHtml(t); if (!h) return; css();
+    var d = document.createElement('div'); d.innerHTML = h; w.parentNode.insertBefore(d.firstChild, w.nextSibling);
+    var g = $('jnAltGo'); if (g) g.onclick = function () { g.textContent = '계산하는 중…'; setTimeout(function () { runZAlt(t); }, 20); };
+  });
+
+  
+  function y4rows() { var seen = {}, R = [];
+    [].forEach.call(document.querySelectorAll('#pkWz tr[data-y4y]'), function (r) { var y = +r.getAttribute('data-y4y'); if (seen[y]) return; seen[y] = 1; R.push({ y: y, v: +r.getAttribute('data-y4ref'), c: +r.getAttribute('data-y4cur') }); });
+    return R.sort(function (a, b) { return a.y - b.y; }); }
+  function zTimeline(t) {
+    var R = [], L = function (d, tx, n) { R.push({ d: d, t: tx, n: n || '' }); }, Y = y4rows();
+    if (t === 'jbs') {
+      Y.forEach(function (r) { L(new Date(r.y, 5, 1), r.y + '년 보유세 ' + eokTxt(r.v) + (r.c !== r.v ? '(현행 법 ' + eokTxt(r.c) + ')' : ''), '6월 1일 가진 사람이 냄(지방세법 §114) · 재산세 7.16~7.31, 9.16~9.30 반씩(§115①3호) · 종부세 12.1~12.15(종부세법 §16①)'); });
+    }
+    if (t === 'cgt') {
+      var I = window.YSUI ? YSUI.input() : null, sd = I && I.saleDate ? dt(I.saleDate) : null;
+      if (sd) { L(sd, '파는 날(잔금일)', ''); L(mEnd(sd, 2), '양도세 예정신고, 납부 기한', '판 날이 속한 달 말일부터 2개월(소득세법 §105①1호)');
+        L(new Date(sd.getFullYear() + 1, 4, 31), '같은 해 다른 양도가 있으면 확정신고 기한', '다음 해 5월 1일~31일(소득세법 §110①)'); }
+      Y.forEach(function (r) { if (!sd || r.y !== sd.getFullYear()) L(new Date(r.y, 6, 1), r.y + '년에 팔면 양도세 ' + eokTxt(r.v) + (r.c !== r.v ? '(현행 법 ' + eokTxt(r.c) + ')' : ''), '그해 법, 양도가액 가정은 위 해마다 표 그대로'); });
+    }
+    return R.sort(function (x, y) { return x.d - y.d; }); }
+  ADD.push(function (t) {
+    if (t !== 'jbs' && t !== 'cgt') return; var Z = zOf(t); if (!Z || !Z.W || !Z.W.done || $('jnTl')) return;
+    var w = document.querySelector('#pkWz .pk-wr'); if (!w) return; var R = zTimeline(t); if (R.length < 2) return; css();
+    var h = '<details class="jn-blk" id="jnTl"><summary><b style="display:inline">' + (t === 'jbs' ? '보유세 시간표' : '양도 시간표') + '</b></summary><div class="jn-tlt">' + R.map(function (r) { return '<div class="jn-tr"><span class="jn-td">' + ymd(r.d) + '</span><div>' + esc(r.t) + (r.n ? '<div class="jn-m">' + esc(r.n) + '</div>' : '') + '</div></div>'; }).join('') + '</div></details>';
+    var anc = $('jnAlt') || w, d = document.createElement('div'); d.innerHTML = h; anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+  });
+
+  
+  var RF2 = { sig: '', v: null };
+  ADD.push(function (t) {
+    if ((t !== 'igt' && t !== 'igx') || !IGWZ.W.done || !IGWZ.W.R || $('jnRf') || !window.IGUI || !window.IGTC) return; var a = IGWZ.W.a;
+    if (a.mode !== 'inh' || a.iBiz !== 'y' || !(+a.iBizAmt > 0)) return; var F = IGTC.R && IGTC.R.bizInhReform || (window.IGT && IGT.R && IGT.R.bizInhReform); if (!F) return;
+    var sg = wsig(a);
+    if (RF2.sig !== sg) { var v = null, cap = null, cap0 = null; try { var I = IGUI.input(), o = JSON.parse(JSON.stringify(I.o)); if (o.bizInh) { o.bizInh.date = F.fromDate; var fn = IGTC[I.fn] || (window.IGT && IGT[I.fn]); var r = fn ? fn(o) : null; v = r ? +r.payableTax : null; cap = r && r.bizInh ? r.bizInh.cap : null; } } catch (e) { v = null; }
+      var G = window.IGT || IGTC; cap0 = G.bizInhCap ? G.bizInhCap(+a.iBizY || 0) : null; RF2 = { sig: sg, v: v, cap: cap, cap0: cap0, base: IGWZ.W.R.payableTax, F: F }; }
+    if (RF2.v == null) return; var w = $('pkWz').querySelector('.pk-wr'); if (!w) return; css();
+    var d = document.createElement('div'); d.innerHTML = '<div class="jn-blk" id="jnRf"><b>⚠ 가업상속공제 한도 — 두 값</b><table><tr><td>지금 법 표(상속개시 ' + esc(F.fromDate.replace(/-/g, '.')) + ' 전)<div class="jn-m">한도 ' + esc(eokTxt(RF2.cap0)) + '</div></td><td class="n">' + esc(eokTxt(RF2.base)) + '</td></tr><tr><td>개정법(상속개시 ' + esc(F.fromDate.replace(/-/g, '.')) + ' 이후)<div class="jn-m">한도 = 경영 1년당 ' + esc(eokTxt(F.perYear)) + ', 최대 ' + esc(eokTxt(F.cap)) + ', ' + F.minYears + '년 미만 0원' + (RF2.cap != null ? ' → ' + esc(eokTxt(RF2.cap)) : '') + '</div></td><td class="n">' + esc(eokTxt(RF2.v)) + '</td></tr></table><div class="jn-m">개정법 = 2026.12.2. 국회 통과(상증법 §18의2①), 다른 답은 같게 두고 상속개시일만 바꿔 계산 · 추천 = 상속이 ' + esc(F.fromDate.replace(/-/g, '.')) + ' 이후로 예상되면 아래 값</div></div>';
+    var anc = $('jnTwo') || w; anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+  });
+
+
+  
+  function goTab(f) { try { var P = window.parent; if (!P || P === window) return false; var b = P.document.querySelector('[data-src^="' + f + '.html"]'); if (b) { b.click(); return true; } } catch (e) { } return false; }
+  ADD.push(function (t) {
+    if (t !== 'conv' || !window.CVWZ || !CVWZ.W || !CVWZ.W.done || $('jnConv') || !ST) return; var a = CVWZ.W.a; if (!(+a.price > 0)) return;
+    var w = document.querySelector('#cvWz .pk-wr') || document.querySelector('.pk-wr'); if (!w) return; css();
+    var d = document.createElement('div'); d.innerHTML = '<div class="jn-blk" id="jnConv"><b>전환한 뒤 이어서 보기</b><div class="jn-alt"><button type="button" data-to="sangsokjeolgam">상속세 절감 비교 ③에 넘기기</button><button type="button" data-to="jongbu">종부세 탭 법인 명의로 넘기기</button></div><div class="jn-m" id="jnConvM">이 탭 답(시가, 시가표준액, 대출과 보증금, 취득가액, 소재지)을 고객 정보에 담아 그 탭 빈칸에 미리 채움</div></div>';
+    w.parentNode.insertBefore(d.firstChild, w.nextSibling);
+    $('jnConv').querySelectorAll('button').forEach(function (b) { b.onclick = function () {
+      var c = get() || { props: [] }, E = function (v) { return v === '' || v == null || !isFinite(+v) ? null : e8(+v / 1e8); };
+      c.conv = { v: E(a.price), sl: E(a.stdLand), sb: E(a.stdBldg), d: E(a.debt), acq: E(a.acq), obj: a.obj || '', loc: a.loc || '', at: Date.now() }; put(c);
+      var to = b.getAttribute('data-to'); $('jnConvM').textContent = '넣었어요 — ' + (to === 'jongbu' ? '종부세' : '상속세 절감 비교') + ' 탭에서 「고객 정보에서 채움」 칸을 확인하세요'; goTab(to); }; });
+  });
+  
+  function cv(c) { return c && c.conv && c.conv.v > 0 ? c.conv : null; }
+  PRE.jbs.who = function (c) { return cv(c) ? { b: 'c' } : null; };
+  (function () { var w0 = PRE.jbs.what; PRE.jbs.what = function (c, S, a) { return cv(c) && a.who === 'c' && cv(c).obj !== 'house' ? { b: 'l' } : w0(c, S, a); }; })();
+  PRE.jbs.sep = function (c, S, a) { var k = cv(c); return k && a.who === 'c' && k.sl > 0 ? { n: k.sl } : null; };
+  PRE.jbs.bldg = function (c, S, a) { var k = cv(c); return k && a.who === 'c' && k.sb > 0 ? { n: k.sb } : null; };
+  ['pS', 'pD', 'pA'].forEach(function (id) { PRE.isv[id] = function () { return null; }; });
+  PRE.isv.pV = function (c, S) { var k = cv(c); return k ? { n: k.v, id: 1 } : S.re > 0 ? { n: S.re, id: 1 } : null; };
+  PRE.isv.pS = function (c) { var k = cv(c); return k && (k.sl || k.sb) ? { n: e8((k.sl || 0) + (k.sb || 0)) } : null; };
+  PRE.isv.pD = function (c) { var k = cv(c); return k && k.d != null ? { n: k.d } : null; };
+  PRE.isv.pA = function (c) { var k = cv(c); return k && k.acq != null ? { n: k.acq } : null; };
+
+
+  
+  ADD.push(function (t) {
+    if (t !== 'cgt' || !window.YSWZ || !YSWZ.W.done || $('jnGs') || !ST || !window.YSUI) return; var a = YSWZ.W.a; if (!/^(house|land)$/.test(a.kind || '') || (a.hw && a.hw !== 'buy')) return;
+    var w = document.querySelector('#pkWz .pk-wr'); if (!w) return; css();
+    var d = document.createElement('div'); d.innerHTML = '<div class="jn-blk" id="jnGs"><b>증여하고 팔면</b><div class="jn-m" style="margin:0 0 6px">배우자나 자녀에게 먼저 증여하고 받은 사람이 팔 때 = 증여세 + 취득세 + 받은 사람 양도세(이월과세 판정 포함)를 통합 세금 탭이 계산</div><div class="jn-alt"><button type="button" id="jnGsGo">통합 세금 탭 「증여 후 양도」로 넘기기</button></div><div class="jn-m" id="jnGsM"></div></div>';
+    var anc = $('jnOth') || w; anc.parentNode.insertBefore(d.firstChild, anc.nextSibling);
+    $('jnGsGo').onclick = function () { var I = YSUI.input(), c = get() || { props: [] };
+      c.gs = { kind: I.kind === 'land' || a.kind === 'land' ? 'land' : 'house', sale: e8(I.sale / 1e8), acq: I.acq > 0 ? e8(I.acq / 1e8) : null, acqD: I.acqDate || '', at: Date.now() }; put(c);
+      $('jnGsM').textContent = '넣었어요 — 통합 세금 탭에서 「증여 후 양도」를 고르면 빈칸에 채워져요'; goTab('tonghap'); };
+  });
+  function gs(c) { return c && c.gs && c.gs.sale > 0 ? c.gs : null; }
+  PRE.igx.mode = function (c) { return gs(c) ? { b: 'gsell', hint: '고객 정보 : 양도세 탭에서 넘긴 부동산 → 「증여 후 양도」' } : null; };
+  PRE.igx.sKind = function (c, S, a) { return gs(c) && a.mode === 'gsell' ? { b: gs(c).kind } : null; };
+  PRE.igx.sAcqD = function (c, S, a) { return gs(c) && a.mode === 'gsell' && gs(c).acqD ? { n: gs(c).acqD } : null; };
+  PRE.igx.sSale = function (c, S, a) { return gs(c) && a.mode === 'gsell' ? { n: gs(c).sale } : null; };
+  PRE.igx.sVal = function (c, S, a) { return gs(c) && a.mode === 'gsell' ? { n: gs(c).sale } : null; };
+  PRE.igx.sAcq = function (c, S, a) { return gs(c) && a.mode === 'gsell' && gs(c).acq != null ? { n: gs(c).acq } : null; };
+
+  var busy = 0, tm = 0;
+  function tick() { if (busy) return; busy = 1; try { bar(); prefill(); decorate(); } finally { busy = 0; } }
+  function start() { tick(); try { new MutationObserver(function () { if (busy) return; clearTimeout(tm); tm = setTimeout(tick, 30); }).observe(document.body, { childList: true, subtree: true }); } catch (e) { } }
+  window.JOIN = { get: get, put: put, sums: sums, tab: tab, open: open, prefill: prefill, ADD: ADD, esc: esc, won: won, eokTxt: eokTxt, css: css, tick: tick };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(start, 0); }); else setTimeout(start, 0);
+})();
+
+
+</script>
+
 <div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-06<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="dmiJs">
 (function () {
