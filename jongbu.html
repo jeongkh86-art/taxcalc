@@ -3395,8 +3395,9 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
   function dw(s) { s = String(s == null ? '' : s); var w = 0; for (var i = 0; i < s.length; i++) w += s.charCodeAt(i) > 0x2E7F ? 2 : 1; return w; }
   
   var MID = /과세표준|산출세액|공제(?!.*세액$)|^ *연( |$)|^ *연 보험료|판정$|기한|^\s*⚠|차이\(/;   
-  var CMP = /^비교|\(엔진 값\)|시가대로 사고팔 때|일반 증여할 때|— 현행 법|— 현행법|— 개정법/;   
+  var CMP = /^비교|\(엔진 값\)|시가대로 사고팔 때|일반 증여할 때|— 현행 법|— 현행법|— 개정법/;      
   var OFF = /지금 안 냄|돌려받음|가산세 포함|회사 부담|탈락 시/;   
+  var ALT = /^\s*\[비교\]|^\s+(비교|그 경우|그중)/, ALT2 = /^합쳐서 판정/, SFX_IN = '(합계 안 내역)', SFX_ALT = '(다른 길, 참고)', SFX_REF = '(참고)';   
   function clean(l) { return strip(l).replace(/^[①-⑳]\s*/, ''); }
   function fromModel(M, ADDR, o) {
     o = o || {};
@@ -3411,19 +3412,28 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       return o.sum1 ? (o.sum1(M, R, sp) || sp) : sp; }
     var num = function (x) { return typeof x.v === 'number' && x.fmt !== 't'; };
     sp.win = num(H) ? { lab: clean(H.label), f: R(H.id), v: H.v, id: H.id } : { lab: clean(H.label), f: R(H.id), v: H.v, text: 1 };
-    var ind = S.slice(1).filter(function (x) { return /^\s{2}/.test(x.label) && num(x); });
-    S.slice(1).forEach(function (x) {
+    
+    var alt = function (x) { return ALT.test(x.label) || ALT2.test(strip(x.label)); };
+    var up = true, uh = S.slice(1).map(function (x) { if (!/^\s{2}/.test(x.label)) up = false; return up; });   
+    var ind = S.slice(1).filter(function (x, i) { return /^\s{2}/.test(x.label) && uh[i] && num(x) && !alt(x); }), rest = [];
+    S.slice(1).forEach(function (x, i) {
       if (!num(x)) return;
       var l = clean(x.label);
-      if (CMP.test(x.label)) { sp.cmp.push({ lab: l.replace(/^비교\s*:\s*/, '').replace(/\(엔진 값\)/, '').trim(), f: R(x.id), v: x.v }); return; }
+      if (CMP.test(x.label) && !/차이\(/.test(x.label)) { sp.cmp.push({ lab: l.replace(/^비교\s*:\s*/, '').replace(/\(엔진 값\)/, '').trim(), f: R(x.id), v: x.v }); return; }   
       if (OFF.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }
       if (MID.test(x.label)) { if (/과세표준|산출세액|공제/.test(x.label) && !/판정|기한|⚠|차이\(/.test(x.label)) sp.flow.push({ lab: l, f: R(x.id), v: x.v, id: x.id }); return; }   
-      if (ind.length && !/^\s{2}/.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }   
+      if (alt(x)) { sp.off.push({ lab: l.replace(/^\[비교\]\s*/, ''), f: R(x.id), v: x.v, sfx: SFX_ALT }); return; }
+      if (ind.length && !(/^\s{2}/.test(x.label) && uh[i])) { var o2 = { lab: l, f: R(x.id), v: x.v, sfx: /^납부할 세액\(/.test(l) ? SFX_IN : SFX_REF }; rest.push(o2); sp.off.push(o2); return; }   
       sp.rows.push({ n: l, c: [{ f: R(x.id), v: x.v, id: x.id }] });
     });
     if (num(H)) {
-      var s = sp.rows.reduce(function (t, r) { return t + (+r.c[0].v || 0); }, 0);
-      if (!sp.rows.length || Math.abs(s - H.v) > 0.5) { if (sp.rows.length) sp.off = sp.rows.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v }; }).concat(sp.off); sp.rows = [{ n: clean(H.label), c: [{ f: R(H.id), v: H.v, id: H.id }] }]; }
+      var sum = function (a) { return a.reduce(function (t, r) { return t + (+(r.c ? r.c[0].v : r.v) || 0); }, 0); }, s = sum(sp.rows);
+      if (rest.length && Math.abs(sum(rest) - H.v) < 0.5) rest.forEach(function (x) { x.sfx = SFX_IN; });   
+      if (sp.rows.length > 1 && Math.abs(s - H.v) > 0.5) {   
+        var sub = sp.rows.filter(function (r) { return /합계/.test(r.n); }), keep = sp.rows.filter(function (r) { return !/합계/.test(r.n); });
+        if (sub.length && keep.length && Math.abs(sum(keep) - H.v) < 0.5) { sp.rows = keep; s = sum(keep); sp.off = sub.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v, sfx: SFX_IN }; }).concat(sp.off); }
+      }
+      if (!sp.rows.length || Math.abs(s - H.v) > 0.5) { if (sp.rows.length) sp.off = sp.rows.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v, sfx: SFX_REF }; }).concat(sp.off); sp.rows = [{ n: clean(H.label), c: [{ f: R(H.id), v: H.v, id: H.id }] }]; }
       sp.total = { n: o.totalLab || (/합계/.test(H.label) ? clean(H.label).replace(/\s*\([^)]*\)\s*$/, '') : '세금 합계'), c: [{ f: R(H.id), v: H.v, id: H.id }] };
     }
     sp.why = (M.info && M.info.why || []).map(strip).filter(Boolean).slice(0, 3);
@@ -3436,14 +3446,17 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
   
   function add(wb, sp) {
     var nc = Math.max(1, Math.min(3, (sp.cols || ['금액']).length)), NC = 1 + nc, L = 'ABCD'.charAt(nc), out = [], warn = (sp.warn || []).slice();
+    var NW = sp.inst ? Math.max(NC, 1 + Math.min(3, sp.inst.cols.length)) : NC, wide = nc === 1 && NW > NC;   
+    if (NW > NC) L = 'ABCD'.charAt(NW - 1);
     var ws = wb.addWorksheet(NAME, { views: [{ showGridLines: false }] });
     ws.orderNo = -1;   
-    ws.columns = [{ width: nc === 1 ? 62 : 44 }].concat((sp.cols || ['금액']).slice(0, nc).map(function () { return { width: nc === 1 ? 34 : 26 }; }));
+    ws.columns = wide ? [{ width: 46 }, { width: 24 }, { width: 22 }, { width: 26 }].slice(0, NW) : [{ width: nc === 1 ? 62 : 44 }].concat((sp.cols || ['금액']).slice(0, nc).map(function () { return { width: nc === 1 ? 34 : 26 }; })).concat(NW > NC ? [{ width: 26 }] : []);
     ws.headerFooter.oddFooter = '&L&12' + FOOT + '&R&12&P / &N';
     ws.mergeCells('A1:' + L + '1'); var t = ws.getCell('A1'); t.value = sp.title; t.font = font({ size: 16, bold: true, color: { argb: C.fg } }); t.fill = fill(C.fd); t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 32;
     ws.mergeCells('A2:' + L + '2'); var s = ws.getCell('A2'); s.value = '작성 ' + stamp() + (sp.eng ? '    ' + sp.eng : ''); s.font = font({ color: { argb: C.fb } }); s.fill = fill(C.fc); s.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
-    var r = 4, line = function (tx, o2) { o2 = o2 || {}; ws.mergeCells(r, 1, r, NC); var c = ws.getCell(r, 1); c.value = tx; c.font = font(Object.assign({ color: { argb: o2.col || C.ink } }, o2.f || {})); c.alignment = { wrapText: true, vertical: 'middle', indent: 1, horizontal: o2.h || 'left' }; if (o2.bg) c.fill = fill(o2.bg);
-      var len = dw(typeof tx === 'object' && tx.result != null ? tx.result : tx), per = nc === 1 ? 88 : 108; ws.getRow(r).height = o2.ht || Math.max(20, Math.ceil(len / per) * 17 + 4); return r++; };
+    var amt = function (rr) { if (wide) ws.mergeCells(rr, 2, rr, NW); };   
+    var r = 4, line = function (tx, o2) { o2 = o2 || {}; ws.mergeCells(r, 1, r, NW); var c = ws.getCell(r, 1); c.value = tx; c.font = font(Object.assign({ color: { argb: o2.col || C.ink } }, o2.f || {})); c.alignment = { wrapText: true, vertical: 'middle', indent: 1, horizontal: o2.h || 'left' }; if (o2.bg) c.fill = fill(o2.bg);
+      var len = dw(typeof tx === 'object' && tx.result != null ? tx.result : tx), per = nc === 1 && !wide ? 88 : 108; ws.getRow(r).height = o2.ht || Math.max(20, Math.ceil(len / per) * 17 + 4); return r++; };
     
     var W = sp.win || { text: '—' }, wv, wf;
     if (W.pair) {   
@@ -3454,22 +3467,22 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     } else if (W.text && W.f) { wv = String(W.v == null ? '' : W.v); wf = W.lab ? q(W.lab + ' : ') + '&' + W.f : W.f; if (W.lab) wv = W.lab + ' : ' + wv; }
     else if (W.text) { wv = String(W.text); wf = null; }
     else { wv = W.lab + ' ' + (W.v < 0 ? '−' : '') + eokMan(W.v) + ' — ' + (W.v < 0 ? '−' : '') + cm(W.v) + '원'; wf = q(W.lab + ' ') + '&IF(' + W.f + '<0,"−","")&' + eokManF('ABS(INT(' + W.f + '+0.000001))') + '&" — "&IF(' + W.f + '<0,"−","")&' + TX(W.f) + '&"원"'; }
-    ws.mergeCells(4, 1, 4, NC); var wc = ws.getCell('A4'); wc.value = wf ? { formula: wf, result: wv } : wv; out.push({ a: 'A4', v: wv, k: 'win', wv: W.v, id: W.id });
+    ws.mergeCells(4, 1, 4, NW); var wc = ws.getCell('A4'); wc.value = wf ? { formula: wf, result: wv } : wv; out.push({ a: 'A4', v: wv, k: 'win', wv: W.v, id: W.id });
     wc.font = font({ bold: true, size: 18, color: { argb: C.ver } }); wc.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; wc.fill = fill(C.fc);
     var bx = { style: 'medium', color: { argb: C.fg } }; wc.border = { top: bx, bottom: bx, left: bx, right: bx }; ws.getRow(4).height = Math.max(40, Math.ceil(dw(wv) / (nc === 1 ? 60 : 70)) * 26 + 14);
     r = 6;
     
     var noTbl = !(sp.rows || []).length && !sp.total, hr = noTbl ? 0 : r++, hv = noTbl ? [] : [sp.head || '세목'].concat((sp.cols || ['금액']).slice(0, nc)), row0 = r;   
     hv.forEach(function (v, i) { var c = ws.getRow(hr).getCell(i + 1); c.value = v; c.font = font({ bold: true, color: { argb: C.fg } }); c.fill = fill(C.fd); c.alignment = { vertical: 'middle', horizontal: i ? 'center' : 'left', indent: i ? 0 : 1, wrapText: true }; });
-    if (hr) ws.getRow(hr).height = 22;
+    if (hr) { ws.getRow(hr).height = 22; amt(hr); }
     var colS = [];
     (sp.rows || []).forEach(function (x) {
       var rw = ws.getRow(r); rw.getCell(1).value = x.n + (x.sub ? '\n' + x.sub : ''); rw.getCell(1).font = font({ color: { argb: C.fd } }); rw.getCell(1).alignment = { indent: 1, wrapText: true, vertical: 'middle' };
       for (var j = 0; j < nc; j++) { var z = x.c[j], c = rw.getCell(2 + j), A = String.fromCharCode(66 + j) + r;
         if (!z) { c.value = '—'; c.font = font({ color: { argb: C.ink3 } }); c.alignment = { horizontal: 'right', vertical: 'middle' }; out.push({ a: A, v: '—', k: 'row', n: x.n, j: j }); continue; }
         c.value = { formula: z.f, result: z.v }; c.numFmt = z.fmt === 'r' ? '0.00%' : NFW; c.font = font(); c.alignment = { horizontal: 'right', vertical: 'middle' }; out.push({ a: A, v: z.v, k: 'row', n: x.n, j: j, id: z.id }); colS[j] = (colS[j] || 0) + (+z.v || 0); }
-      for (var k = 1; k <= NC; k++) rw.getCell(k).border = { bottom: thin };
-      rw.height = x.sub ? 36 : 22; r++;
+      for (var k = 1; k <= NW; k++) rw.getCell(k).border = { bottom: thin };
+      amt(r); rw.height = x.sub ? 36 : 22; r++;
     });
     if (sp.total) {
       var rt = ws.getRow(r); rt.getCell(1).value = sp.total.n || '세금 합계'; rt.getCell(1).font = font({ bold: true, color: { argb: C.fd } }); rt.getCell(1).alignment = { indent: 1, vertical: 'middle' };
@@ -3479,7 +3492,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
         tc.value = { formula: same ? 'SUM(' + col + row0 + ':' + col + (r - 1) + ')' : tz.f, result: tz.v }; out.push({ a: TA, v: tz.v, k: 't', j: j2, id: tz.id });
         if (!same) warn.push('합계 ' + (sp.cols[j2] || '') + ' = 세목 합 ' + cm(colS[j2]) + ' ≠ ' + cm(tz.v) + ' → 합계 칸 = 뒤 시트 합계');
         tc.numFmt = NFW; tc.alignment = { horizontal: 'right', vertical: 'middle' }; tc.font = font({ bold: true, color: { argb: C.ver } }); }
-      for (var k2 = 1; k2 <= NC; k2++) { rt.getCell(k2).fill = fill(C.fc); rt.getCell(k2).border = { top: { style: 'medium', color: { argb: C.fb } }, bottom: { style: 'medium', color: { argb: C.fb } } }; }
+      amt(r); for (var k2 = 1; k2 <= NW; k2++) { rt.getCell(k2).fill = fill(C.fc); rt.getCell(k2).border = { top: { style: 'medium', color: { argb: C.fb } }, bottom: { style: 'medium', color: { argb: C.fb } } }; }
       rt.height = 26; r++;
     }
     
@@ -3492,8 +3505,8 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
         var l2 = line({ formula: f2, result: t2 }, { col: C.ink2, f: { bold: true } }); out.push({ a: 'A' + l2, v: t2, k: 'cmp' }); return; }
       var tx = '비교 : ' + x.lab + ' ' + cm(x.v) + '원', ft = q('비교 : ' + x.lab + ' ') + '&' + TX(x.f) + '&"원"';
       if (base && !x.noDiff) { var dd = (+x.v || 0) - (+base.v || 0), DD = '(' + x.f + ')-(' + base.f + ')';
-        tx += dd > 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 적음' : dd < 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 많음' : ' → 같음';   
-        ft += '&IF(' + DD + '>0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 적음",IF(' + DD + '<0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 많음"," → 같음"))'; }
+        tx += dd > 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 많음' : dd < 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 적음' : ' → 같음';   
+        ft += '&IF(' + DD + '>0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 많음",IF(' + DD + '<0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 적음"," → 같음"))'; }
       var lr = line({ formula: ft, result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'cmp' }); });
     (sp.off || []).filter(Boolean).forEach(function (x) { var sf = x.sfx != null ? x.sfx : '(세금 합계 밖)', tx = '- ' + x.lab + ' : ' + (x.v < 0 ? '−' : '') + cm(x.v) + '원' + sf;
       var lr = line({ formula: q('- ' + x.lab + ' : ') + '&IF(' + x.f + '<0,"−","")&' + TX(x.f) + '&' + q('원' + sf), result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'off' }); });
@@ -3501,13 +3514,48 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       var ft0 = '계산 흐름 : ' + sp.flow.map(function (x) { return x.lab + ' ' + (x.v < 0 ? '−' : '') + cm(x.v) + '원'; }).join(' → ');
       var ff0 = q('계산 흐름 : ') + '&' + sp.flow.map(function (x) { return q(x.lab + ' ') + '&IF(' + x.f + '<0,"−","")&' + TX(x.f) + '&"원"'; }).join('&" → "&');
       var lf = line({ formula: ff0, result: ft0 }, { col: C.ink2 }); out.push({ a: 'A' + lf, v: ft0, k: 'flow' }); }
+    
+    var thead = function (vals) { var rw = ws.getRow(r); vals.forEach(function (v, i) { var c = rw.getCell(i + 1); c.value = v; c.font = font({ bold: true, color: { argb: C.fg } }); c.fill = fill(C.fd); c.alignment = { vertical: 'middle', horizontal: i ? 'center' : 'left', indent: i ? 0 : 1, wrapText: true }; });
+      for (var k3 = vals.length + 1; k3 <= NW; k3++) rw.getCell(k3).fill = fill(C.fd); rw.height = 22; return r++; };
+    (sp.parts || []).forEach(function (P) {
+      if (!P || !(P.rows || []).length) return;
+      r++; var hh = thead([P.head, P.col || '금액']); amt(hh);
+      P.rows.forEach(function (x) {
+        var rw = ws.getRow(r), A = 'B' + r; rw.getCell(1).value = x.n; rw.getCell(1).font = font({ bold: !!x.b, color: { argb: C.fd } }); rw.getCell(1).alignment = { indent: x.ind ? 2 : 1, wrapText: true, vertical: 'middle' };
+        var c = rw.getCell(2); c.value = x.f ? { formula: x.f, result: x.v } : x.v; c.numFmt = x.fmt || NFW; c.font = font({ bold: !!x.b, color: { argb: x.b ? C.ver : C.ink } }); c.alignment = { horizontal: 'right', vertical: 'middle' };
+        for (var k4 = 1; k4 <= NW; k4++) { rw.getCell(k4).border = x.b ? { top: { style: 'thin', color: { argb: C.fb } }, bottom: { style: 'thin', color: { argb: C.fb } } } : { bottom: thin }; if (x.b) rw.getCell(k4).fill = fill(C.fc); }
+        amt(r); rw.height = Math.max(22, Math.ceil(dw(x.n) / (wide ? 44 : 60)) * 17 + 4); out.push({ a: A, v: x.v, k: 'part', n: x.n, id: x.id }); r++;
+      });
+    });
     r++;
     
     if ((sp.why || []).length) { line('판단 근거', { f: { bold: true }, col: C.fg, bg: C.fb, ht: 22 }); sp.why.slice(0, 3).forEach(function (w) { line('- ' + w); }); }   
     if (sp.note) line('[참고] ' + sp.note, { col: C.fb });
     line((sp.back || '뒤 시트 = 참고자료') + (warn.length ? ' · ⚠ ' + warn.join(' / ') : ''), { col: C.ink3 });
+    
+    var brk = false, portrait = sp.orient === 'portrait' || !!sp.inst;
+    if (sp.inst && (sp.inst.rows || []).length) {
+      var I = sp.inst, h0 = 0; for (var q0 = 1; q0 < r; q0++) h0 += ws.getRow(q0).height || 15;
+      var h1 = 22 + 22 + 22 * (I.rows.length + 1) + 40 + 12;   
+      var widthPt = ws.columns.reduce(function (t, c) { return t + ((c.width || 9) * 7 + 5) * 0.75; }, 0), scale = Math.min(1, (595 - 0.8 * 72) / widthPt), cap = (842 - 1.1 * 72 - 30) / scale;
+      if (h0 + 12 + h1 > cap) { ws.getRow(r - 1).addPageBreak(); brk = true; } else r++;
+      line(I.head, { f: { bold: true }, col: C.fg, bg: C.fb, ht: 22 });
+      thead([I.c0 || '회 (납부기한)'].concat(I.cols.slice(0, NW - 1)));
+      var put = function (x, tot) {
+        var rw = ws.getRow(r); rw.getCell(1).value = x.n; rw.getCell(1).font = font({ bold: !!tot, color: { argb: C.fd } }); rw.getCell(1).alignment = { indent: 1, vertical: 'middle', wrapText: true };
+        for (var j3 = 0; j3 < NW - 1; j3++) { var z = x.c[j3], c = rw.getCell(2 + j3), A = String.fromCharCode(66 + j3) + r;
+          if (!z) { c.value = '—'; c.alignment = { horizontal: 'right', vertical: 'middle' }; c.font = font({ color: { argb: C.ink3 } }); continue; }
+          c.value = z.f ? { formula: z.f, result: z.v } : z.v; c.numFmt = NFW; c.font = font({ bold: !!tot, color: { argb: tot && j3 === NW - 2 ? C.ver : C.ink } }); c.alignment = { horizontal: 'right', vertical: 'middle' };
+          out.push({ a: A, v: z.v, k: 'inst', n: x.n, j: j3, id: z.id }); }
+        for (var k5 = 1; k5 <= NW; k5++) { if (tot) { rw.getCell(k5).fill = fill(C.fc); rw.getCell(k5).border = { top: { style: 'medium', color: { argb: C.fb } }, bottom: { style: 'medium', color: { argb: C.fb } } }; } else rw.getCell(k5).border = { bottom: thin }; }
+        rw.height = tot ? 24 : 22; r++; };
+      I.rows.forEach(function (x) { put(x, false); });
+      if (I.total) put(I.total, true);
+      if (I.note) line(I.note, { col: C.ink3 });
+    }
     r--;   
-    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, printArea: 'A1:' + L + r, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 } };
+    ws.pageSetup = { paperSize: 9, orientation: portrait ? 'portrait' : 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: sp.inst ? 0 : 1, horizontalCentered: true, printArea: 'A1:' + L + r, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 } };
+    out.brk = brk;
     out.warn = warn;
     return out;
   }

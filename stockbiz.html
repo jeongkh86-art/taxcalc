@@ -14816,6 +14816,7 @@ window.__FSPDF={M:"AAEAAAAMAIAAAwBARFNJRwAAAAEACfTYAAAACEdQT1MBV/JlAAnmoAAADjZPU
   var MID = /과세표준|산출세액|공제(?!.*세액$)|^ *연( |$)|^ *연 보험료|판정$|기한|^\s*⚠|차이\(/;   
   var CMP = /^비교|\(엔진 값\)|시가대로 사고팔 때|일반 증여할 때|— 현행 법|— 현행법|— 개정법/;      
   var OFF = /지금 안 냄|돌려받음|가산세 포함|회사 부담|탈락 시/;   
+  var ALT = /^\s*\[비교\]|^\s+(비교|그 경우|그중)/, ALT2 = /^합쳐서 판정/, SFX_IN = '(합계 안 내역)', SFX_ALT = '(다른 길, 참고)', SFX_REF = '(참고)';   
   function clean(l) { return strip(l).replace(/^[①-⑳]\s*/, ''); }
   function fromModel(M, ADDR, o) {
     o = o || {};
@@ -14830,19 +14831,28 @@ window.__FSPDF={M:"AAEAAAAMAIAAAwBARFNJRwAAAAEACfTYAAAACEdQT1MBV/JlAAnmoAAADjZPU
       return o.sum1 ? (o.sum1(M, R, sp) || sp) : sp; }
     var num = function (x) { return typeof x.v === 'number' && x.fmt !== 't'; };
     sp.win = num(H) ? { lab: clean(H.label), f: R(H.id), v: H.v, id: H.id } : { lab: clean(H.label), f: R(H.id), v: H.v, text: 1 };
-    var ind = S.slice(1).filter(function (x) { return /^\s{2}/.test(x.label) && num(x); });
-    S.slice(1).forEach(function (x) {
+    
+    var alt = function (x) { return ALT.test(x.label) || ALT2.test(strip(x.label)); };
+    var up = true, uh = S.slice(1).map(function (x) { if (!/^\s{2}/.test(x.label)) up = false; return up; });   
+    var ind = S.slice(1).filter(function (x, i) { return /^\s{2}/.test(x.label) && uh[i] && num(x) && !alt(x); }), rest = [];
+    S.slice(1).forEach(function (x, i) {
       if (!num(x)) return;
       var l = clean(x.label);
-      if (CMP.test(x.label)) { sp.cmp.push({ lab: l.replace(/^비교\s*:\s*/, '').replace(/\(엔진 값\)/, '').trim(), f: R(x.id), v: x.v }); return; }
+      if (CMP.test(x.label) && !/차이\(/.test(x.label)) { sp.cmp.push({ lab: l.replace(/^비교\s*:\s*/, '').replace(/\(엔진 값\)/, '').trim(), f: R(x.id), v: x.v }); return; }   
       if (OFF.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }
       if (MID.test(x.label)) { if (/과세표준|산출세액|공제/.test(x.label) && !/판정|기한|⚠|차이\(/.test(x.label)) sp.flow.push({ lab: l, f: R(x.id), v: x.v, id: x.id }); return; }   
-      if (ind.length && !/^\s{2}/.test(x.label)) { sp.off.push({ lab: l, f: R(x.id), v: x.v }); return; }   
+      if (alt(x)) { sp.off.push({ lab: l.replace(/^\[비교\]\s*/, ''), f: R(x.id), v: x.v, sfx: SFX_ALT }); return; }
+      if (ind.length && !(/^\s{2}/.test(x.label) && uh[i])) { var o2 = { lab: l, f: R(x.id), v: x.v, sfx: /^납부할 세액\(/.test(l) ? SFX_IN : SFX_REF }; rest.push(o2); sp.off.push(o2); return; }   
       sp.rows.push({ n: l, c: [{ f: R(x.id), v: x.v, id: x.id }] });
     });
     if (num(H)) {
-      var s = sp.rows.reduce(function (t, r) { return t + (+r.c[0].v || 0); }, 0);
-      if (!sp.rows.length || Math.abs(s - H.v) > 0.5) { if (sp.rows.length) sp.off = sp.rows.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v }; }).concat(sp.off); sp.rows = [{ n: clean(H.label), c: [{ f: R(H.id), v: H.v, id: H.id }] }]; }
+      var sum = function (a) { return a.reduce(function (t, r) { return t + (+(r.c ? r.c[0].v : r.v) || 0); }, 0); }, s = sum(sp.rows);
+      if (rest.length && Math.abs(sum(rest) - H.v) < 0.5) rest.forEach(function (x) { x.sfx = SFX_IN; });   
+      if (sp.rows.length > 1 && Math.abs(s - H.v) > 0.5) {   
+        var sub = sp.rows.filter(function (r) { return /합계/.test(r.n); }), keep = sp.rows.filter(function (r) { return !/합계/.test(r.n); });
+        if (sub.length && keep.length && Math.abs(sum(keep) - H.v) < 0.5) { sp.rows = keep; s = sum(keep); sp.off = sub.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v, sfx: SFX_IN }; }).concat(sp.off); }
+      }
+      if (!sp.rows.length || Math.abs(s - H.v) > 0.5) { if (sp.rows.length) sp.off = sp.rows.map(function (r) { return { lab: r.n, f: r.c[0].f, v: r.c[0].v, sfx: SFX_REF }; }).concat(sp.off); sp.rows = [{ n: clean(H.label), c: [{ f: R(H.id), v: H.v, id: H.id }] }]; }
       sp.total = { n: o.totalLab || (/합계/.test(H.label) ? clean(H.label).replace(/\s*\([^)]*\)\s*$/, '') : '세금 합계'), c: [{ f: R(H.id), v: H.v, id: H.id }] };
     }
     sp.why = (M.info && M.info.why || []).map(strip).filter(Boolean).slice(0, 3);
@@ -14914,8 +14924,8 @@ window.__FSPDF={M:"AAEAAAAMAIAAAwBARFNJRwAAAAEACfTYAAAACEdQT1MBV/JlAAnmoAAADjZPU
         var l2 = line({ formula: f2, result: t2 }, { col: C.ink2, f: { bold: true } }); out.push({ a: 'A' + l2, v: t2, k: 'cmp' }); return; }
       var tx = '비교 : ' + x.lab + ' ' + cm(x.v) + '원', ft = q('비교 : ' + x.lab + ' ') + '&' + TX(x.f) + '&"원"';
       if (base && !x.noDiff) { var dd = (+x.v || 0) - (+base.v || 0), DD = '(' + x.f + ')-(' + base.f + ')';
-        tx += dd > 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 적음' : dd < 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 많음' : ' → 같음';   
-        ft += '&IF(' + DD + '>0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 적음",IF(' + DD + '<0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 많음"," → 같음"))'; }
+        tx += dd > 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 많음' : dd < 0 ? ' → ' + x.lab + ' ' + cm(dd) + '원 적음' : ' → 같음';   
+        ft += '&IF(' + DD + '>0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 많음",IF(' + DD + '<0,' + q(' → ' + x.lab + ' ') + '&' + TX(DD) + '&"원 적음"," → 같음"))'; }
       var lr = line({ formula: ft, result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'cmp' }); });
     (sp.off || []).filter(Boolean).forEach(function (x) { var sf = x.sfx != null ? x.sfx : '(세금 합계 밖)', tx = '- ' + x.lab + ' : ' + (x.v < 0 ? '−' : '') + cm(x.v) + '원' + sf;
       var lr = line({ formula: q('- ' + x.lab + ' : ') + '&IF(' + x.f + '<0,"−","")&' + TX(x.f) + '&' + q('원' + sf), result: tx }, { col: C.ink2 }); out.push({ a: 'A' + lr, v: tx, k: 'off' }); });
