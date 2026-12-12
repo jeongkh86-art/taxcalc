@@ -476,6 +476,10 @@ body .y4box .y4e{color:var(--pd-acc)!important}
       <div class="fld"><label>피상속인 경영 햇수(년)</label><input id="i_bizY" type="number" value="0" min="0"><span class="dfl">10년 미만 공제 없음 · 10/20/30년 300/400/600억 한도</span></div>
       <div class="fld"><label>가업상속 요건</label><select id="i_bizFail"><option value="" selected>갖춤(모르면 이쪽 · 확인 필요)</option><option value="big">중소·중견기업 아님 — 공제 없음</option><option value="req">피상속인·상속인 요건 못 갖춤 — 공제 없음</option></select><span class="dfl">지분 40% 10년, 대표 재직, 상속인 승계(령 §15③)</span></div>
     </div>
+    <div class="row">
+      <div class="fld"><label>상속재산 분할 방식(배우자 있을 때)</label><select id="i_bizSplit"><option value="" selected>안 고름(종전 · 배우자 몫과 주식 겹침 안 따짐)</option><option value="legal">② 배우자 몫을 다른 재산에서 먼저, 모자라면 주식(그 주식 = 공제 밖)</option><option value="other">① 배우자는 주식 말고 다른 재산만(주식 전부 공제)</option></select><span class="dfl">민법 §1013 협의분할 · §18의2① 가업상속인이 받은 재산만 · §19① 배우자 실제 받은 금액 · 결과에 ①·② 나란히</span></div>
+      <div class="fld"><label>가업 주식 가액(사업무관 몫 포함)</label><input id="i_bizSh" type="number" value=""><span class="dfl">상속재산에 든 회사 주식 평가액 · 빈칸 = 가업상속 재산가액과 같다고 봄</span></div>
+    </div>
     <label class="chk"><input id="i_bizMid" type="checkbox"> 중견기업 — 납부능력 요건 따짐(§18의2② · 령 §15⑥⑦)</label>
     <div class="row">
       <div class="fld"><label>가업상속인의 그 밖 상속재산</label><input id="i_bizOther" type="number" value="0"><span class="dfl">가산 증여 포함, 가업 재산 뺀 것(령 §15⑥)</span></div>
@@ -1196,11 +1200,40 @@ var IGTC = (function () {
     return { amount: amt, hit: hit, th: th, ded: ded, unexplained: u, base: a, within: two ? 2 : 1 };
   }
   
+  
+  function splitOf(B) { var v = B && B.split; return v === 'other' || v === 'input' ? v : 'legal'; }
+  function spouseCap(o) {
+    var B = o && o.bizInh; if (!o || !o.spouse || !B || splitOf(B) !== 'other' || !(num(B.spShares) > 0)) return Infinity;
+    return Math.max(0, num(o.estate) - num(o.debts) - num(B.spShares));
+  }
+  function splitCompare(o) {
+    o = o || {}; var B = o.bizInh;
+    if (!B || !o.spouse || !(num(B.spShares) > 0) || !(num(B.asset) > 0)) return { on: false, cur: splitOf(B) };
+    function one(sp, keepAct) {
+      var n = Object.assign({}, o, { bizInh: Object.assign({}, B, { split: sp }) }); if (!keepAct) delete n.spouseActual;
+      var r = inherit(n), F = r.bizInh && r.bizInh.spFrom;
+      return { split: sp, payableTax: r.payableTax, payable10: r.payable10, bizInhDeduction: r.bizInhDeduction || 0, spouseDeduction: r.spouseDeduction || 0, spouseActual: r.spouseActual || 0, fromShares: F ? F.fromShares : 0, other: F ? F.other : null, totalDeduction: r.totalDeduction, r: r };
+    }
+    var a = one('other', false), b = one('legal', false), c = has(o.spouseActual) ? one('input', true) : null;
+    var pa = a.payable10 != null ? a.payable10 : a.payableTax, pb = b.payable10 != null ? b.payable10 : b.payableTax;
+    return { on: true, cur: splitOf(B) === 'legal' && has(o.spouseActual) ? 'input' : splitOf(B), other: a, legal: b, input: c, better: pa < pb ? 'other' : pa > pb ? 'legal' : 'same', diff: pb - pa,
+      law: '상증법 §18의2①(가업상속인이 받은 가업상속재산) · §19①④(배우자 실제 상속받은 금액 · 5억 최소 · 30억 상한) · 민법 §1013(협의분할)' };
+  }
   function bizInhPrep(o) {
     var B = o.bizInh; if (!B || !(num(B.asset) > 0)) return null;
     var asset = Math.max(0, num(B.asset)), yrs = Math.max(0, num(B.years)), cap = yrs >= 10 ? (G.bizInhCapAt ? G.bizInhCapAt(yrs, B.date || '', B.law) : G.bizInhCap(yrs)) : 0;
     var RU = G.bizInhRule ? G.bizInhRule(yrs, B.date || '', B.law) : { reform: false, min: 10, follow: 5 };      
     var I = { asset: asset, years: yrs, cap: cap, ded: Math.min(asset, cap), rule: RU, fail: B.fail ? String(B.fail) : (yrs < RU.min ? '피상속인 경영 ' + RU.min + '년 미만' + (RU.reform ? '(2027.7.1. 이후 상속 = 개정법 20년)' : '') : ''), mid: !!B.mid, pay: null };
+    
+    
+    if (o.spouse && num(B.spShares) > 0 && asset > 0) {
+      var spl = splitOf(B), shV = num(B.spShares), spA = has(o.spouseActual) ? Math.max(0, num(o.spouseActual)) : (function () { var n0 = Object.assign({}, o); delete n0.bizInh; return inheritCore(n0).spouseActual || 0; })();
+      var othN = Math.max(0, num(o.estate) - num(o.debts) - shV), fromSh = spl === 'other' ? 0 : Math.min(shV, Math.max(0, spA - othN));
+      if (spl === 'other') { I.spSet = Math.min(spA, othN); I.spFrom = { spouse: I.spSet, want: spA, other: othN, fromShares: 0, shares: shV, asset0: asset, split: spl, capped: spA > othN }; }
+      else if (fromSh > 0) { I.spFrom = { spouse: spA, other: othN, fromShares: fromSh, shares: shV, asset0: asset }; var redPart = has(B.spAsset) ? Math.min(asset, Math.max(0, num(B.spAsset))) : asset; asset = Math.max(0, asset - Math.floor(redPart * fromSh / shV + 1e-6)); I.asset = asset;    I.ded = Math.min(asset, cap); }
+      else I.spFrom = { spouse: spA, other: othN, fromShares: 0, shares: shV, asset0: asset };
+      I.spFrom.split = spl;
+    }
     if (I.fail) I.ded = 0;
     if (I.mid && I.ded > 0) {
       var n = Object.assign({}, o); delete n.bizInh; var R0 = inherit(n);
@@ -1257,7 +1290,7 @@ var IGTC = (function () {
     
     if (hasSp) { share = G.legalShares({ spouse: true, kids: kids, parents: kids ? 0 : parents }); spLegalRaw = Math.floor(spBase * share.spouse + 1e-6); }
     var spE = Math.max(0, num(o.spousePriorBase)), spLegal = Math.max(0, spLegalRaw - spE);
-    var spActual = has(o.spouseActual) ? num(o.spouseActual) : spLegalRaw;
+    var spActual = BI && BI.spSet != null ? BI.spSet : has(o.spouseActual) ? num(o.spouseActual) : spLegalRaw;   
     var spouseDeduct = hasSp ? Math.floor(G.spouseDed(spActual, spLegal) + 1e-6) : 0;   
     var finDeduct = num(o.financial) > 0 ? G.finDeduct(num(o.financial)) : 0;
     
@@ -1546,7 +1579,7 @@ var IGTC = (function () {
     if (o.defer && !gift && TB > 0) r.notes.push('10년 거치 = 허가 후 10년이 되는 날부터 10년 나눠 냄(§71②1호가 · 령 §68①1호) · 가산금 = §72 문언대로 거치 기간 몫을 첫 회분에 더함(해마다 내도 합계 같음)');
     return r;
   }
-  return { R: R, REL: REL, SH: SH, num: num, gift: gift, giftSpecial: giftSpecial, presumedInherit: presumedInherit, inherit: inherit, corpTax: corpTax, corpGift: corpGift, credited: credited, lowBuy: lowBuy, lowGift: lowGift, installment: installment };
+  return { R: R, REL: REL, SH: SH, num: num, gift: gift, giftSpecial: giftSpecial, presumedInherit: presumedInherit, inherit: inherit, splitCompare: splitCompare, spouseCap: spouseCap, splitOf: splitOf, corpTax: corpTax, corpGift: corpGift, credited: credited, lowBuy: lowBuy, lowGift: lowGift, installment: installment };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports.IGTC = IGTC;
 
@@ -5651,6 +5684,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     [].forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.dataset.m === m); });
   }
   
+  function spSel() { var e = $('i_bizSplit'), v = e ? e.value : ''; return v === 'other' || v === 'legal' ? v : ''; }   
   function input() {
     var m = $('mode').value;
     if (m === 'gift') return { fn: 'gift', o: { amount: man('g_amt') || 0, debt: man('g_debt') || 0, rel: $('g_rel').value, minor: $('g_minor').checked, parentDead: $('g_dead').checked,
@@ -5676,7 +5710,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       skipAuto: true, skipEstate: man('i_skipAmt') || 0, skipMinor: !!($('i_skipMin') && $('i_skipMin').checked),
       reinherit: cnt('i_reY') > 0 ? { years: cnt('i_reY'), prevTax: man('i_reTax') || 0, prevEstate: man('i_reEst') || 0, reAmt: man('i_reAmt') || 0 } : null,
       
-      bizInh: man('i_bizAmt') > 0 ? { asset: man('i_bizAmt'), years: cnt('i_bizY'), mid: !!($('i_bizMid') && $('i_bizMid').checked), heirOther: man('i_bizOther') || 0, heirDebt: man('i_bizDebt') || 0,
+      bizInh: man('i_bizAmt') > 0 ? { asset: man('i_bizAmt'), years: cnt('i_bizY'), split: spSel() || undefined, spShares: spSel() ? (man('i_bizSh') || man('i_bizAmt')) : undefined , mid: !!($('i_bizMid') && $('i_bizMid').checked), heirOther: man('i_bizOther') || 0, heirDebt: man('i_bizDebt') || 0,
         fail: ({ big: '중소·중견기업 아님(§18의2① · 3년 평균 매출 5천억원 이상 등)', req: '피상속인·상속인 요건 못 갖춤(령 §15③)' })[$('i_bizFail') ? $('i_bizFail').value : ''] || '' } : null } };         
   }
   function stepRows(L) {
@@ -5730,9 +5764,12 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       return { kind: 'corp', shErr: true, sum: hSum() };
     }
     var R = IGTC[I.fn](I.o), H = head(R), ck = checks(R);
+    if (I.fn === 'inherit' && IGTC.splitCompare && I.o.spouse && I.o.bizInh) { var spO = JSON.parse(JSON.stringify(I.o)); spO.bizInh.spShares = spO.bizInh.spShares || spO.bizInh.asset; R.splitCmp = IGTC.splitCompare(spO); }   
     window.IGLAST = { fn: I.fn, o: I.o, R: R };
     var h = '<div class="card"><h3>' + esc(H.lab) + '</h3><div class="big">' + won(H.big) + '<small>' + esc(H.sub) + '</small></div>' +
       (ck.length ? '<ul class="rs">' + ck.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+    if (R.splitCmp && R.splitCmp.on) { var SC = R.splitCmp, scV = function (x) { return x.payable10 != null ? x.payable10 : x.payableTax; };
+      h += '<div class="card"><h3>상속재산 분할 방식별 상속세</h3><table class="st"><tbody>' + [['other', '① 배우자는 회사 주식 말고 다른 재산만'], ['legal', '② 배우자 법정상속분까지(모자라면 주식에서)'], ['input', '③ 배우자 받는 금액 직접(입력값)']].filter(function (z) { return SC[z[0]]; }).map(function (z) { var x = SC[z[0]]; return '<tr><td>' + esc(z[1]) + (SC.better === z[0] ? ' ✓ 세금 적은 쪽' : '') + '<small> 가업상속공제 ' + won(x.bizInhDeduction) + ' · 배우자 받음 ' + won(x.spouseActual) + ' → 배우자공제 ' + won(x.spouseDeduction) + '</small></td><td>' + won(scV(x)) + '</td></tr>'; }).join('') + '</tbody></table><ul class="rs"><li>' + esc(SC.better === 'same' ? '①, ② 상속세 같음' : '세금 적은 쪽 = ' + (SC.better === 'other' ? '①' : '②') + ' (' + won(Math.abs(SC.diff)) + ' 적음)') + ' · ' + esc(SC.law) + '</li></ul></div>'; }   
     h += '<div class="card"><h3>' + (R.kind === 'corp' ? '법인세, 특정법인 판정' : '계산 단계') + '</h3><table class="st"><tbody>' + stepRows(R.lines) + '</tbody></table></div>';
     if (R.kind === 'corp' && R.special) h += '<div class="card"><h3>주주별 증여세(§45의5)</h3>' + shTable(R) + '<ul class="rs"><li>증여의제이익 = 특정법인의 이익 × 지분율(§45의5①) · 법인세 상당액 = 산출세액 × 이 증여 이익 ÷ 소득금액(령 §34의5④2호)</li><li>한도 = 직접 증여받았다면 증여세(할증 제외) − 법인세 상당액 × 지분율(령 §34의5⑨), 할증은 한도 뒤에 붙임</li></ul></div>';
     h += '<div class="xlbox"><button type="button" class="xlb" data-igxl="out">엑셀 받기 (수식)</button><div class="xlm igxl-m"></div></div>';   
@@ -8186,6 +8223,10 @@ window.LANDQ = (function () {
     { id: 'iBizReq', t: 'b', stg: 'dedH', on: function (a) { return N(a) && a.iBiz === 'y' && a.iBizSz !== 'big'; }, q: '가업상속 요건을 모두 갖췄나요?',
       h: '돌아가신 분 = 가족과 합쳐 지분 40%(상장 20%) 이상을 10년 넘게 갖고, 대표이사로 일정 기간 재직 · 이어받는 상속인(1명 이상) = 18세 이상, 상속 전 2년 넘게 가업에 종사, 신고기한까지 임원 취임, 그 뒤 2년 안 대표이사 취임(령 §15③)',
       o: [['y', '예 — 모두 갖췄어요'], ['u', '모르겠어요 — 갖췄다고 보고 계산'], ['n', '아니요 — 못 갖춘 게 있어요']] },
+    
+    { id: 'iBizSp', t: 'b', stg: 'dedH', pdef: '', on: function (a) { return N(a) && a.iBiz === 'y' && a.iSp === 'y' && a.iBizSz !== 'big' && a.iBizReq !== 'n'; }, q: '배우자 몫은 회사 주식 말고 다른 재산에서만 받나요?',
+      h: '상속재산은 가족이 협의로 나눠요(민법 §1013) · 가업상속공제는 이어받는 상속인이 받은 가업 재산만, 배우자공제는 배우자가 실제 받은 금액만큼(§18의2①, §19①) · 결과에 두 방식 상속세를 나란히 보여 드려요',
+      o: [['legal', '아니요 — 배우자 몫이 다른 재산보다 크면 주식에서도 받음(모자란 만큼 주식 → 그 주식은 가업상속공제 밖)'], ['other', '예 — 주식은 모두 이어받는 상속인, 배우자는 다른 재산만(배우자공제 = 그 받은 금액 · 최소 5억)']] },
     { id: 'iBizOther', t: 'm', stg: 'dedH', unk: '모르겠어요 — 요건 통과로 보고 계산', on: function (a) { return N(a) && a.iBiz === 'y' && a.iBizSz === 'mid' && a.iBizReq !== 'n'; }, q: '가업을 잇는 상속인이 가업 말고 받는 다른 상속재산은요?',
       h: '그 상속인이 받는 상속재산 + 10년 안 미리 받은 증여 중 가업 재산을 뺀 것(령 §15⑥) · 여기서 그 사람 빚을 뺀 금액이 그 사람 상속세의 2배를 넘으면 공제 안 됨(중견기업 §18의2② · 령 §15⑦)' },
     { id: 'iBizDebt', t: 'm', stg: 'dedH', unk: '없어요', pdef: '', on: function (a) { return N(a) && a.iBiz === 'y' && a.iBizSz === 'mid' && a.iBizReq !== 'n' && a.iBizOther !== '' && a.iBizOther != null; }, q: '그 상속인이 떠안는 돌아가신 분 빚은요?', h: '위 다른 재산에서 빼요(령 §15⑥1호)' },
@@ -8527,9 +8568,11 @@ window.LANDQ = (function () {
       var BZ = a.iBiz === 'y' && +a.iBizAmt > 0, BM = BZ && a.iBizSz === 'mid' && a.iBizReq !== 'n' && a.iBizOther !== '' && a.iBizOther != null;
       setV('i_bizAmt', BZ ? mv(a.iBizAmt) : '0'); setV('i_bizY', BZ ? (mv(a.iBizY) || '0') : '0'); setV('i_bizFail', !BZ ? '' : a.iBizSz === 'big' ? 'big' : a.iBizReq === 'n' ? 'req' : '');
       setV('i_bizMid', BM); setV('i_bizOther', BM ? (mv(a.iBizOther) || '0') : '0'); setV('i_bizDebt', BM ? (mv(a.iBizDebt) || '0') : '0');
+      setV('i_bizSplit', BZ && a.iSp === 'y' && a.iBizSz !== 'big' && a.iBizReq !== 'n' && (a.iBizSp === 'other' || a.iBizSp === 'legal') ? a.iBizSp : '');   
       W.K = [];
       if (BZ && a.iBizReq === 'u') W.K.push('가업상속 요건(지분 40% 10년 보유, 대표이사 재직, 상속인 18세·2년 종사·임원/대표 취임) 모름 → 갖췄다고 보고 공제 넣음(령 §15③) — 못 갖추면 공제 0원');
       if (BZ && a.iBizSz === 'mid' && a.iBizReq !== 'n' && !BM) W.K.push('중견기업 납부능력 요건(§18의2② · 령 §15⑦) — 가업 잇는 상속인의 다른 상속재산 모름 → 요건 통과로 보고 공제 넣음');
+      if (BZ && a.iSp === 'y' && (a.iBizSp === 'other' || a.iBizSp === 'legal')) Df.push('가업 주식 가액 = 이어받는 가업 재산 금액으로 봄(사업무관자산 몫 모름 → 배우자 몫이 주식에 닿는지 따질 때 · 정확히는 전체 입력 보기)');   
       if (BZ) W.K.push('가업상속공제 사후관리 5년 — 가업용 자산 40% 이상 처분, 가업 종사 안 함, 지분 감소, 정규직 수·총급여 90% 미달이면 공제액을 상속세 과세가액에 다시 넣어 추징(§18의2⑤)');
       
       if (BZ) Df.push('가업상속공제 한도 = 지금 법 표(10년 300억, 20년 400억, 30년 600억원 · 상속개시일 기준 개정안 한도는 「세무조정 주식평가」 탭)');
@@ -9066,6 +9109,9 @@ window.LANDQ = (function () {
     var KK = R.kind === 'inherit' && W.a.mode === 'inh' ? (W.K || []).slice() : [];   
     if (KK.length && R.bizInh && R.bizInh.fail) KK.unshift('가업상속공제 0원 — ' + R.bizInh.fail);
     if (KK.length && R.bizInh && R.bizInh.pay && !R.bizInh.pay.fail && R.bizInh.pay.shareAssumed) KK.push('중견 납부능력 요건 판정의 「그 상속인 상속세」 = 공제 없을 때 상속세 × (가업 재산 + 다른 재산 − 빚) ÷ (상속재산 + 사전증여 − 채무)로 근사(§3의2 상속인별 몫 · 상속인별 실제 몫이 다르면 달라짐)');
+    
+    if (R.kind === 'inherit' && R.splitCmp && R.splitCmp.on) { var SC = R.splitCmp, scV = function (x) { return x.payable10 != null ? x.payable10 : x.payableTax; }, scR = function (k, nm, x) { return '<tr' + (SC.better === k ? ' style="font-weight:700"' : '') + '><td>' + esc(nm) + (SC.cur === k ? ' (위 결과)' : '') + (SC.better === k ? ' ✓ 세금 적은 쪽' : '') + '<small>가업상속공제 ' + esc(won(x.bizInhDeduction)) + ' · 배우자 받음 ' + esc(won(x.spouseActual)) + ' → 배우자공제 ' + esc(won(x.spouseDeduction)) + '</small></td><td>' + esc(won(scV(x))) + '</td></tr>'; };
+      h += '<div class="pk-wr ok"><div class="pk-wr0">상속재산 분할 방식별 상속세</div><table class="ig-st"><tbody>' + scR('other', '① 배우자는 회사 주식 말고 다른 재산만', SC.other) + scR('legal', '② 배우자 법정상속분까지(모자라면 주식에서)', SC.legal) + (SC.input ? scR('input', '③ 배우자 받는 금액 직접(위 답)', SC.input) : '') + '</tbody></table><div class="pk-wr3">' + esc(SC.better === 'same' ? '①, ② 상속세 같음' : '세금 적은 쪽 = ' + (SC.better === 'other' ? '①' : '②') + ' (' + won(Math.abs(SC.diff)) + ' 적음)') + ' · ' + esc(SC.law) + '</div></div>'; }
     
     if (window.INSTUI && R.kind !== 'corp') { INSTUI.on.wz = function () { if (W.done) draw(); }; h += INSTUI.block('wz', INSTUI.fromR(R)); }   
     if (KK.length) h += '<div class="pk-wdf"><b>[확인 필요]</b><br>' + KK.map(esc).join('<br>') + '</div>';   
@@ -11921,45 +11967,185 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 })();
 
 </script>
-<script>
-(function(){
+<script id="dmiJs">
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || (window.DATEIN && window.DATEIN.v >= 2)) return;
+  var P = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  var raw = function (el) { return P.get.call(el); };
+  var put = function (el, v) { P.set.call(el, v); };
+  var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  var EX = '예 20160131, 2016-01-31, 2016.1.31';
   
-  var D=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
-  function raw(el){ return D.get.call(el); }
-  function put(el,v){ D.set.call(el,v); }
-  function ok(s){ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s); if(!m) return false; var y=+m[1],mo=+m[2],d=+m[3]; if(y<1900||y>2199||mo<1||mo>12||d<1) return false; return d<=new Date(y,mo,0).getDate(); }
-  function fmt(s,del){ var y='',m='',d='',st=0,i,c;
-    for(i=0;i<s.length;i++){ c=s[i];
-      if(/\d/.test(c)){
-        if(st===0){ y+=c; if(y.length===4) st=1; }
-        else if(st===1){ if(m===''&&+c>1){ m='0'+c; st=2; } else { m+=c; if(m.length===2) st=2; } }
-        else if(st===2){ if(d.length>=2) break; if(d===''&&+c>3) d='0'+c; else d+=c; } }
-      else { if(st===1&&m.length===1){ m='0'+m; st=2; } else if(st===2&&d.length===1) d='0'+d; } }
-    var o=y+(st>=1?'-':'')+m+(st>=2?'-':'')+d; if(del) o=o.replace(/-$/,''); return o; }
-  function full(s){ var m=/^\s*(\d{4})\D*(\d{1,2})\D+(\d{1,2})\s*$/.exec(s)||/^\s*(\d{4})(\d{2})(\d{2})\s*$/.exec(s); if(!m) return s; return m[1]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[3]).slice(-2); }
-  function mark(el){ var r=raw(el); el.style.outline=(r&&!ok(r))?'2px solid #e5484d':''; el.title=(r&&!ok(r))?'날짜 확인 — 예 20150302':''; }
-  function commit(el){ var r=raw(el), f=full(r); if(f!==r) put(el,f); mark(el);
-    if(el._dmLast!==raw(el)){ el._dmLast=raw(el); el.dispatchEvent(new Event('change',{bubbles:true})); } }
-  function up(el){
-    if(el._dm||el.type!=='date') return; el._dm=1;
-    var v=raw(el); el.type='text'; put(el,v);
-    Object.defineProperty(el,'value',{configurable:true,get:function(){ var r=raw(this); return ok(r)?r:''; },set:function(x){ put(this,x==null?'':String(x)); this._dmLast=raw(this); mark(this); }});
-    el._dmLast=raw(el); el.setAttribute('inputmode','numeric'); el.setAttribute('maxlength','10'); el.setAttribute('autocomplete','off');
-    if(!el.placeholder) el.placeholder='연월일 숫자 8자리'; el.classList.add('dm-date');
-    el.addEventListener('focus',function(){ this._dmLast=raw(this); });
-    el.addEventListener('blur',function(){ commit(this); });
+  function parse(t) {
+    var s = String(t == null ? '' : t).replace(/\s+/g, '');
+    if (!s) return { v: '' };
+    var m = /^(\d{4})(\d{2})(\d{2})$/.exec(s) || /^(\d{4})[-./년](\d{1,2})[-./월](\d{1,2})[.일]?$/.exec(s);
+    if (!m) return { err: '날짜 꼴이 아니에요 — ' + EX };
+    var y = +m[1], mo = +m[2], d = +m[3], dt = new Date(Date.UTC(y, mo - 1, d));
+    if (y < 1900 || y > 2199 || mo < 1 || mo > 12 || d < 1 || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return { err: '없는 날짜예요 — ' + y + '년 ' + mo + '월 ' + d + '일' };
+    return { v: y + '-' + pad(mo) + '-' + pad(d) };
   }
-  function scan(r){ if(r.matches&&r.matches('input[type=date]')) up(r); if(r.querySelectorAll) [].forEach.call(r.querySelectorAll('input[type=date]'),up); }
+  function range(el, r) {
+    if (r.err || !r.v) return r;
+    var mn = el.getAttribute('min'), mx = el.getAttribute('max');
+    if (mn && /^\d{4}-\d{2}-\d{2}$/.test(mn) && r.v < mn) return { err: mn + ' 이후 날짜만 넣을 수 있어요' };
+    if (mx && /^\d{4}-\d{2}-\d{2}$/.test(mx) && r.v > mx) return { err: mx + ' 이전 날짜만 넣을 수 있어요' };
+    return r;
+  }
   
-  window.addEventListener('input',function(e){ var el=e.target; if(!el||!el._dm) return;
-    var r=raw(el), at=el.selectionStart; if(at!==r.length) return;
-    var f=fmt(r,/^delete/.test(e.inputType||'')); if(f!==r) put(el,f); mark(el); },true);
+  function fmt(s, del) {
+    var y = '', m = '', d = '', st = 0, i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s.charAt(i);
+      if (c >= '0' && c <= '9') {
+        if (st === 0) { y += c; if (y.length === 4) st = 1; }
+        else if (st === 1) { if (m === '' && +c > 1) { m = '0' + c; st = 2; } else { m += c; if (m.length === 2) st = 2; } }
+        else { if (d.length >= 2) break; if (d === '' && +c > 3) d = '0' + c; else d += c; }
+      } else if (st === 1 && m.length === 1) { m = '0' + m; st = 2; }
+      else if (st === 2 && d.length === 1) d = '0' + d;
+    }
+    var o = y + (st >= 1 ? '-' : '') + m + (st >= 2 ? '-' : '') + d;
+    return del ? o.replace(/-$/, '') : o;
+  }
+  function done(s) { return /^\d{8,}$/.test(s) || /^\d{4}\D+\d{1,2}\D+\d{2}/.test(s); }   
+  var CSS = '.dmi-w{display:inline-flex!important;flex-wrap:wrap!important;align-items:stretch;gap:6px;max-width:100%;vertical-align:middle;box-sizing:border-box;flex:0 1 auto!important;white-space:normal!important;font-weight:inherit!important;color:inherit!important;font-size:inherit!important;position:static!important}' +   
+    '.dmi-w.dmi-blk{display:flex!important;width:100%!important;flex:1 1 100%!important}' +
+    '.dmi-w>input.dmi-in{flex:1 1 0;min-width:0;width:auto!important;max-width:100%;margin:0!important;box-sizing:border-box;text-align:left;font-variant-numeric:tabular-nums;letter-spacing:.02em}' +
+    '.dmi-w.dmi-nocal>input.dmi-in{flex-basis:100%}' +
+    '.dmi-w.dmi-tight>.dmi-cal{display:none!important}' +
+    'input.dmi-in.dmi-bad{border-color:#D92D20!important;outline:2px solid #D92D20!important;outline-offset:-1px}' +
+    '.dmi-cal{position:relative!important;flex:0 0 40px!important;width:40px!important;min-height:40px;align-self:stretch;border:1px solid #CBD5E1;border-radius:8px;box-sizing:border-box;overflow:hidden;cursor:pointer;' +
+    'background:#fff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%231E3A8A%27 stroke-width=%272%27 stroke-linecap=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2716%27 rx=%272%27/%3E%3Cpath d=%27M3 10h18M8 3v4M16 3v4%27/%3E%3C/svg%3E") center/22px 22px no-repeat}' +
+    '.dmi-cal>input.dmi-pick{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none;-webkit-appearance:none;appearance:none}' +
+    '.dmi-cal>input.dmi-pick::-webkit-calendar-picker-indicator{position:absolute;left:0;top:0;right:0;bottom:0;width:auto;height:auto;margin:0;padding:0;opacity:0;cursor:pointer}' +
+    '.dmi-err{order:9;flex:1 0 100%!important;width:100%;color:#D92D20!important;font-size:16px!important;line-height:1.4;margin:2px 0 0;text-align:left;font-weight:600!important;white-space:normal!important;position:static!important}' +
+    '.dmi-err:empty{display:none}';
+  function addCss() {
+    if (document.getElementById('dmiCss')) return;
+    var st = document.createElement('style'); st.id = 'dmiCss'; st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
   
-  window.addEventListener('keydown',function(e){ var el=e.target; if(!el||!el._dm) return;
-    if(e.key==='Enter'){ commit(el); if(el.dataset.pkwi===undefined){ e.preventDefault(); var g=document.getElementById('go'); if(g&&!(el.closest&&el.closest('#pkRoot'))&&ok(raw(el))) g.click(); } } },true);
-  var css=document.createElement('style'); css.textContent='input.dm-date{text-align:left;font-variant-numeric:tabular-nums;letter-spacing:.02em}'; document.head.appendChild(css);
-  function go(){ scan(document); new MutationObserver(function(L){ L.forEach(function(x){ [].forEach.call(x.addedNodes,function(n){ if(n.nodeType===1) scan(n); }); }); }).observe(document.body,{childList:true,subtree:true}); }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',go); else go();
+  function mark(el, hard) {
+    var E = el.__dmi; if (!E) return;
+    var s = raw(el).replace(/\s+/g, ''), r = s ? range(el, parse(s)) : { v: '' };
+    var msg = r.err && (hard || done(s)) ? r.err : '';
+    el.classList.toggle('dmi-bad', !!msg);
+    if (E.er) E.er.textContent = msg;
+    if (msg) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  }
+  function val(el) { var r = range(el, parse(raw(el))); return r.v || ''; }
+  
+  function fin(el) {
+    var E = el.__dmi; if (!E) return;
+    var r = parse(raw(el));
+    if (r.v && raw(el) !== r.v) put(el, r.v);
+    mark(el, true);
+    var now = E.dt ? raw(el) : val(el);
+    if (now !== E.last) { E.last = now; E.own = 1; try { el.dispatchEvent(new Event('change', { bubbles: true })); } finally { E.own = 0; } }
+  }
+  function shown(el) {   
+    var E = el.__dmi; if (!E || !E.w) return;
+    var hide = el.hidden || el.style.display === 'none' || el.type === 'hidden';
+    E.w.style.display = hide ? 'none' : '';
+    if (E.cal) E.cal.style.display = el.disabled || el.readOnly ? 'none' : '';
+  }
+  function enhance(el) {
+    if (!el || el.__dmi || el.tagName !== 'INPUT' || !el.parentNode) return;
+    var isDate = el.type === 'date', isDt = !isDate && el.type === 'text' && el.hasAttribute('data-dt');
+    if (!isDate && !isDt) return;
+    if (el.classList.contains('dmi-pick')) return;   
+    var E = el.__dmi = { dt: isDt, own: 0, last: '' };
+    var cs = window.getComputedStyle ? getComputedStyle(el) : null, par = el.parentNode;
+    var blk = !!(cs && (cs.display === 'block' || cs.display === 'flex' || /100%/.test(el.style.width || '') || (par.clientWidth && el.offsetWidth >= par.clientWidth * 0.9)));
+    var v0 = raw(el);
+    if (isDate) {
+      el.type = 'text'; put(el, v0);
+      try {
+        Object.defineProperty(el, 'value', { configurable: true, enumerable: true,
+          get: function () { return val(this); },
+          set: function (x) { var s = x == null ? '' : String(x), r = parse(s); put(this, r.v ? r.v : s); if (this.__dmi) { this.__dmi.last = val(this); if (document.activeElement !== this) mark(this, false); } } });
+      } catch (e) {}
+    }
+    el._dm = 1; el.classList.add('dm-date'); el.classList.add('dmi-in'); el.setAttribute('data-dmi', '');
+    el.setAttribute('inputmode', 'numeric'); el.setAttribute('autocomplete', 'off'); el.removeAttribute('maxlength');
+    if (!el.placeholder || /^(YYYY|연월일)/.test(el.placeholder)) el.placeholder = '예 20160131';
+    else if (/^\d{8}$/.test(el.placeholder)) el.placeholder = '예 ' + el.placeholder;
+    if (!el.getAttribute('aria-label') && !el.id) el.setAttribute('aria-label', '날짜(숫자 8자리)');
+    var w = document.createElement('span'); w.className = 'dmi-w' + (blk ? ' dmi-blk' : '');
+    par.insertBefore(w, el); w.appendChild(el); E.w = w;
+    if (!window.DATEIN_NOCAL) {
+      
+      var cal = document.createElement('span'); cal.className = 'dmi-cal'; cal.title = '달력에서 고르기'; cal.setAttribute('role', 'button'); cal.setAttribute('aria-label', '달력에서 고르기');
+      w.appendChild(cal); E.cal = cal;
+      cal.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      cal.addEventListener('click', function () {
+        if (el.disabled || el.readOnly) return;
+        var old = cal.querySelector('input'); if (old) cal.removeChild(old);
+        var pk = document.createElement('input'); pk.type = 'date'; pk.className = 'dmi-pick'; pk.tabIndex = -1; pk.setAttribute('aria-hidden', 'true');
+        if (pk.type !== 'date') return;
+        if (el.getAttribute('min')) pk.min = el.getAttribute('min');
+        if (el.getAttribute('max')) pk.max = el.getAttribute('max');
+        try { put(pk, val(el) || ''); } catch (x) {}
+        cal.appendChild(pk);
+        var gone = function () { setTimeout(function () { if (pk.parentNode) pk.parentNode.removeChild(pk); }, 0); };
+        pk.addEventListener('input', function (e) { e.stopPropagation(); });
+        pk.addEventListener('change', function (e) { e.stopPropagation(); var v = raw(pk); if (v) { put(el, v); mark(el, true); el.dispatchEvent(new Event('input', { bubbles: true })); fin(el); } gone(); });
+        pk.addEventListener('cancel', gone); pk.addEventListener('blur', gone);
+        try { if (pk.showPicker) { pk.showPicker(); return; } } catch (x) {}
+        try { pk.style.pointerEvents = 'auto'; pk.focus(); pk.click(); } catch (x) {}
+      });
+    } else w.classList.add('dmi-nocal');
+    var er = document.createElement('span'); er.className = 'dmi-err'; er.setAttribute('role', 'alert'); w.appendChild(er); E.er = er;
+    var f = parse(v0); if (f.v && v0 !== f.v) put(el, f.v);
+    E.last = isDt ? raw(el) : val(el);
+    el.addEventListener('focus', function () { E.last = isDt ? raw(el) : val(el); if (raw(el)) setTimeout(function () { try { if (document.activeElement === el) el.select(); } catch (x) {} }, 0); });   
+    el.addEventListener('blur', function () { fin(el); });
+    shown(el);
+    
+    if (E.cal && window.ResizeObserver) { try { new ResizeObserver(function () { var cw = w.clientWidth; if (cw > 0) w.classList.toggle('dmi-tight', cw < 160); }).observe(w); } catch (e) {} }
+    try { new MutationObserver(function () { shown(el); }).observe(el, { attributes: true, attributeFilter: ['disabled', 'readonly', 'hidden', 'style', 'type'] }); } catch (e) {}
+  }
+  
+  window.addEventListener('input', function (e) {
+    var el = e.target; if (!el || !el.__dmi) return;
+    var r = raw(el), at = el.selectionStart;
+    if (at === r.length) { var f = fmt(r, /^delete/.test(e.inputType || '')); if (f !== r) { put(el, f); try { el.setSelectionRange(f.length, f.length); } catch (x) {} } }
+    mark(el, false);
+  }, true);
+  window.addEventListener('change', function (e) {   
+    var el = e.target; if (!el || !el.__dmi || el.__dmi.own) return;
+    var r = parse(raw(el)); if (r.v && raw(el) !== r.v) put(el, r.v);
+    el.__dmi.last = el.__dmi.dt ? raw(el) : val(el); mark(el, true);
+  }, true);
+  window.addEventListener('keydown', function (e) {
+    var el = e.target; if (!el || !el.__dmi || e.key !== 'Enter') return;
+    fin(el);
+    if (!el.__dmi.dt && el.dataset.pkwi === undefined) {   
+      e.preventDefault();
+      var g = document.getElementById('go'); if (g && !(el.closest && el.closest('#pkRoot')) && val(el)) g.click();
+    }
+  }, true);
+  function scan(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.tagName === 'INPUT') { enhance(root); return; }
+    var L = root.querySelectorAll('input[type="date"]:not(.dmi-pick),input[data-dt]'); for (var i = 0; i < L.length; i++) enhance(L[i]);
+  }
+  function start() {
+    addCss(); scan(document.documentElement);
+    try {
+      new MutationObserver(function (ms) {
+        for (var i = 0; i < ms.length; i++) {
+          var m = ms[i];
+          if (m.type === 'attributes') { if (m.target.tagName === 'INPUT') enhance(m.target); continue; }
+          for (var j = 0; j < m.addedNodes.length; j++) { var n = m.addedNodes[j]; if (n.nodeType === 1) scan(n); }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'data-dt'] });
+    } catch (e) {}
+  }
+  window.DATEIN = { v: 2, parse: parse, fmt: fmt, scan: scan, enhance: enhance, value: val };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 </script>
 
@@ -12663,7 +12849,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 </script>
 
 
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-12<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-13<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="gsgJs">(function () {
   'use strict';
   var TAB = "igx", KEY = "66360EF1-780E-4AB9-A5AA-A119D3364B46", BOXID = TAB === 'isv' || TAB === 'mhs' ? 'isvQ' : 'pkWz';   /* 2026-12-02 다주택 정리(mhs)도 #isvQ */   /* 2026-11-30 상속세 절감 비교 = 질문 상자 #isvQ */

@@ -5732,11 +5732,40 @@ var IGTC = (function () {
     return { amount: amt, hit: hit, th: th, ded: ded, unexplained: u, base: a, within: two ? 2 : 1 };
   }
   
+  
+  function splitOf(B) { var v = B && B.split; return v === 'other' || v === 'input' ? v : 'legal'; }
+  function spouseCap(o) {
+    var B = o && o.bizInh; if (!o || !o.spouse || !B || splitOf(B) !== 'other' || !(num(B.spShares) > 0)) return Infinity;
+    return Math.max(0, num(o.estate) - num(o.debts) - num(B.spShares));
+  }
+  function splitCompare(o) {
+    o = o || {}; var B = o.bizInh;
+    if (!B || !o.spouse || !(num(B.spShares) > 0) || !(num(B.asset) > 0)) return { on: false, cur: splitOf(B) };
+    function one(sp, keepAct) {
+      var n = Object.assign({}, o, { bizInh: Object.assign({}, B, { split: sp }) }); if (!keepAct) delete n.spouseActual;
+      var r = inherit(n), F = r.bizInh && r.bizInh.spFrom;
+      return { split: sp, payableTax: r.payableTax, payable10: r.payable10, bizInhDeduction: r.bizInhDeduction || 0, spouseDeduction: r.spouseDeduction || 0, spouseActual: r.spouseActual || 0, fromShares: F ? F.fromShares : 0, other: F ? F.other : null, totalDeduction: r.totalDeduction, r: r };
+    }
+    var a = one('other', false), b = one('legal', false), c = has(o.spouseActual) ? one('input', true) : null;
+    var pa = a.payable10 != null ? a.payable10 : a.payableTax, pb = b.payable10 != null ? b.payable10 : b.payableTax;
+    return { on: true, cur: splitOf(B) === 'legal' && has(o.spouseActual) ? 'input' : splitOf(B), other: a, legal: b, input: c, better: pa < pb ? 'other' : pa > pb ? 'legal' : 'same', diff: pb - pa,
+      law: '상증법 §18의2①(가업상속인이 받은 가업상속재산) · §19①④(배우자 실제 상속받은 금액 · 5억 최소 · 30억 상한) · 민법 §1013(협의분할)' };
+  }
   function bizInhPrep(o) {
     var B = o.bizInh; if (!B || !(num(B.asset) > 0)) return null;
     var asset = Math.max(0, num(B.asset)), yrs = Math.max(0, num(B.years)), cap = yrs >= 10 ? (G.bizInhCapAt ? G.bizInhCapAt(yrs, B.date || '', B.law) : G.bizInhCap(yrs)) : 0;
     var RU = G.bizInhRule ? G.bizInhRule(yrs, B.date || '', B.law) : { reform: false, min: 10, follow: 5 };      
     var I = { asset: asset, years: yrs, cap: cap, ded: Math.min(asset, cap), rule: RU, fail: B.fail ? String(B.fail) : (yrs < RU.min ? '피상속인 경영 ' + RU.min + '년 미만' + (RU.reform ? '(2027.7.1. 이후 상속 = 개정법 20년)' : '') : ''), mid: !!B.mid, pay: null };
+    
+    
+    if (o.spouse && num(B.spShares) > 0 && asset > 0) {
+      var spl = splitOf(B), shV = num(B.spShares), spA = has(o.spouseActual) ? Math.max(0, num(o.spouseActual)) : (function () { var n0 = Object.assign({}, o); delete n0.bizInh; return inheritCore(n0).spouseActual || 0; })();
+      var othN = Math.max(0, num(o.estate) - num(o.debts) - shV), fromSh = spl === 'other' ? 0 : Math.min(shV, Math.max(0, spA - othN));
+      if (spl === 'other') { I.spSet = Math.min(spA, othN); I.spFrom = { spouse: I.spSet, want: spA, other: othN, fromShares: 0, shares: shV, asset0: asset, split: spl, capped: spA > othN }; }
+      else if (fromSh > 0) { I.spFrom = { spouse: spA, other: othN, fromShares: fromSh, shares: shV, asset0: asset }; var redPart = has(B.spAsset) ? Math.min(asset, Math.max(0, num(B.spAsset))) : asset; asset = Math.max(0, asset - Math.floor(redPart * fromSh / shV + 1e-6)); I.asset = asset;    I.ded = Math.min(asset, cap); }
+      else I.spFrom = { spouse: spA, other: othN, fromShares: 0, shares: shV, asset0: asset };
+      I.spFrom.split = spl;
+    }
     if (I.fail) I.ded = 0;
     if (I.mid && I.ded > 0) {
       var n = Object.assign({}, o); delete n.bizInh; var R0 = inherit(n);
@@ -5793,7 +5822,7 @@ var IGTC = (function () {
     
     if (hasSp) { share = G.legalShares({ spouse: true, kids: kids, parents: kids ? 0 : parents }); spLegalRaw = Math.floor(spBase * share.spouse + 1e-6); }
     var spE = Math.max(0, num(o.spousePriorBase)), spLegal = Math.max(0, spLegalRaw - spE);
-    var spActual = has(o.spouseActual) ? num(o.spouseActual) : spLegalRaw;
+    var spActual = BI && BI.spSet != null ? BI.spSet : has(o.spouseActual) ? num(o.spouseActual) : spLegalRaw;   
     var spouseDeduct = hasSp ? Math.floor(G.spouseDed(spActual, spLegal) + 1e-6) : 0;   
     var finDeduct = num(o.financial) > 0 ? G.finDeduct(num(o.financial)) : 0;
     
@@ -6082,7 +6111,7 @@ var IGTC = (function () {
     if (o.defer && !gift && TB > 0) r.notes.push('10년 거치 = 허가 후 10년이 되는 날부터 10년 나눠 냄(§71②1호가 · 령 §68①1호) · 가산금 = §72 문언대로 거치 기간 몫을 첫 회분에 더함(해마다 내도 합계 같음)');
     return r;
   }
-  return { R: R, REL: REL, SH: SH, num: num, gift: gift, giftSpecial: giftSpecial, presumedInherit: presumedInherit, inherit: inherit, corpTax: corpTax, corpGift: corpGift, credited: credited, lowBuy: lowBuy, lowGift: lowGift, installment: installment };
+  return { R: R, REL: REL, SH: SH, num: num, gift: gift, giftSpecial: giftSpecial, presumedInherit: presumedInherit, inherit: inherit, splitCompare: splitCompare, spouseCap: spouseCap, splitOf: splitOf, corpTax: corpTax, corpGift: corpGift, credited: credited, lowBuy: lowBuy, lowGift: lowGift, installment: installment };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports.IGTC = IGTC;
 
@@ -6193,6 +6222,10 @@ var DEEP = (function () {
     var b0 = T.inherit(Object.assign(clone(in1), { spouseActual: undefined }));
     var net = Math.max(0, b0.grossEstate - b0.debts), legal = Math.floor(b0.spouseLimitBase * b0.spouseShareRate + 1e-6);
     if (!Array.isArray(o.kidsAges2) && Array.isArray(o.kidsAges1)) o.kidsAges2 = o.kidsAges1.map(function (x) { return (+x || 0) + Y; });   
+    
+    var P2 = null, p2a = Array.isArray(o.prior2) ? o.prior2 : (o.prior2 ? [o.prior2] : []), d2m10 = addY(d2, -10);
+    p2a.forEach(function (g) { if (!g || !(num(g.prior) > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(g.date || '') || g.date < d2m10 || g.date > d2) return; P2 = P2 || { prior: 0, priorBase: 0, priorTax: 0 }; P2.prior += num(g.prior); P2.priorBase += num(g.priorBase); P2.priorTax += num(g.priorTax); });
+    if (p2a.length) notes.push(P2 ? '2차 상속 = 배우자가 10년 안에 자녀에게 준 증여 ' + eok(P2.prior) + ' 더함(상증법 §13①1호) · 그 증여세 산출세액 ' + eok(P2.priorTax) + ' 공제(§28)' : '배우자가 자녀에게 준 증여 = 2차 상속개시일(' + d2 + ')부터 10년 넘어 안 더함(§13①1호)');
     var minorY2 = Array.isArray(o.kidsAges2) ? o.kidsAges2.reduce(function (a, x) { return a + Math.max(0, R.minor - Math.floor(+x || 0)); }, 0) : 0;
     function one(amt, md) {
       var r1 = T.inherit(Object.assign(clone(in1), { spouseActual: amt })), p1 = pay10(r1);
@@ -6202,17 +6235,24 @@ var DEEP = (function () {
       var sp1 = md === 'spouse' ? Math.min(p1, amt) : fl(p1 * ratio);
       var keep = Math.max(0, amt - sp1), est2 = fl(keep * gf) + fl(own * gf);
       var in2 = { estate: est2, spouse: false, kids: K, minorYears: minorY2, date: d2 };
+      if (P2) { in2.prior = P2.prior; in2.priorBase = P2.priorBase; in2.priorTax = P2.priorTax; }   
       if (Y <= 10 && keep > 0 && r1.calculatedTax > 0) in2.reinherit = { years: Math.max(0, Y), prevTax: r1.calculatedTax, prevEstate: r1.grossEstate, reAmt: keep };   
       var r2 = T.inherit(in2), p2 = pay10(r2);
       return { pct: net > 0 ? amt / net * 100 : 0, amt: amt, spDed: r1.spouseDeduction, tax1: p1, spTax1: sp1, ratio1: ratio, est2: est2, tax2: p2, reCredit: r2.reinheritCredit || 0, reRate: r2.reinheritRate || 0, total: p1 + p2, r1: r1, r2: r2 };
     }
+    
+    var top = Math.min(legal, net);
+    
+    var spCap = T.spouseCap ? T.spouseCap(in1) : Infinity;
+    if (spCap < top) { notes.push('상속재산 분할 ① 배우자는 회사 주식 말고 그 밖 재산만 → 배우자 몫 위 끝 = ' + eok(spCap) + '(주식은 모두 가업 잇는 상속인)'); top = spCap; }
+    if (top < legal) notes.push('배우자 실제 상속분 = 남은 순상속재산 ' + eok(net) + '까지(법정상속분 ' + eok(legal) + '은 10년 안 증여 가산을 넣은 한도 계산이라 실제로 받을 재산보다 큼)');
     var rows = [], i, n = R.steps;
-    for (i = 0; i <= n; i++) rows.push(one(fl(legal * i / n), mode));
+    for (i = 0; i <= n; i++) rows.push(one(fl(top * i / n), mode));
     var bi = 0; rows.forEach(function (x, k) { if (x.total < rows[bi].total - 0.5) bi = k; });
     
-    var lo = fl(legal * Math.max(0, bi - 1) / n), hi = fl(legal * Math.min(n, bi + 1) / n), best = rows[bi];
+    var lo = fl(top * Math.max(0, bi - 1) / n), hi = fl(top * Math.min(n, bi + 1) / n), best = rows[bi];
     for (i = 1; i < 20; i++) { var x = one(fl(lo + (hi - lo) * i / 20), mode); if (x.total < best.total - 0.5) best = x; }
-    var curAmt = has(in1.spouseActual) ? Math.min(Math.max(0, num(in1.spouseActual)), Math.max(legal, num(in1.spouseActual))) : legal, cur = one(curAmt, mode);
+    var curAmt = has(in1.spouseActual) ? Math.min(Math.max(0, num(in1.spouseActual)), Math.max(legal, num(in1.spouseActual)), net, spCap) : top, cur = one(curAmt, mode);
     var alt = null; if (mode === 'share') { var aRows = rows.map(function (r) { return one(r.amt, 'spouse'); }), ab = aRows[0]; aRows.forEach(function (r) { if (r.total < ab.total - 0.5) ab = r; }); alt = { best: ab, cur: one(curAmt, 'spouse') }; }
     notes.push('2차 상속 = ' + Y + '년 뒤(' + d2 + ' · ' + yrSrc + ') 배우자 사망 · 상속인 = 자녀 ' + K + '명(배우자 없음 → 일괄공제 5억 또는 기초 + 인적공제)');
     notes.push('배우자 몫 = 상속재산 − 채무 ' + eok(net) + ' 중 실제 받는 금액 · 법정상속분 ' + eok(legal) + '(민법 §1009 · 배우자 1.5 : 자녀 각 1 · 배우자공제 한도 §19①) · 5억 미만이어도 배우자공제 5억(§19④)');
@@ -6380,6 +6420,7 @@ var S2 = (function () {
     var in2 = clone(in1); in2.spouseActual = md === 'none' ? 0 : undefined;
     var arg = { in1: in2, sex: o.sex, age: has(o.age) ? +o.age : undefined, years: yrs == null ? undefined : yrs, own: own, grow: grow, date: o.date || in1.date };   
     if (Array.isArray(o.kidsAges1)) arg.kidsAges1 = o.kidsAges1.slice();
+    if (o.prior2) arg.prior2 = clone(o.prior2);   
     var s = D.second(arg);
     if (!s.ok) { off.reason = s.reason; return off; }
     
@@ -6406,6 +6447,119 @@ if (typeof module !== 'undefined' && module.exports) module.exports.S2 = S2;
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+var DIVT = (function () {
+  var CG = (typeof CGT !== 'undefined' && CGT) || null;
+  if (!CG && typeof require === 'function') { try { CG = require('./양도세_엔진.js').CGT; } catch (e) { CG = null; } }
+  if (!CG) throw new Error('의제배당_엔진.js — 양도세_엔진.js(CGT)를 먼저 불러야 함(종합소득세율표 원본)');
+  var R = {
+    sep: 20000000,          
+    wh: 0.14,               
+    nb: 0.25,               
+    
+    guByYear: [[0, 2023, 0.11], [2024, 2026, 0.10], [2027, 9999, 0.11]],
+    local: 0.10,            
+    
+    pit: CG.steps()
+  };
+  
+  function pit(x, T) {
+    T = T || R.pit; x = Math.max(0, x || 0);
+    var st = T[T.length - 1];
+    for (var i = 0; i < T.length; i++) if (x <= T[i][0]) { st = T[i]; break; }
+    return Math.max(0, x * st[1] - st[2]);
+  }
+  
+  function guRate(year) {
+    year = +year || (new Date()).getFullYear();
+    for (var i = 0; i < R.guByYear.length; i++) if (year >= R.guByYear[i][0] && year <= R.guByYear[i][1]) return R.guByYear[i][2];
+    return R.guByYear[R.guByYear.length - 1][2];
+  }
+  
+  function xlGu(ref) {
+    var G = R.guByYear, f = '', cl = '';
+    for (var i = 0; i < G.length - 1; i++) { f += 'IF(' + ref + '<=' + G[i][1] + ',' + G[i][2] + ','; cl += ')'; }
+    return f + G[G.length - 1][2] + cl;
+  }
+  
+  function amount(received, cost) { return Math.max(0, (received || 0) - (cost || 0)); }
+  
+  
+  
+  function tax(D, otherTI, o) {
+    o = o || {};
+    var T = o.T, I = +o.int || 0, NB = +o.nb || 0, GUr = o.gu != null ? +o.gu : guRate(o.year), F = D + I + NB;
+    if (D <= 0 && I + NB <= 0) return { inc: 0, gu: 0, credit: 0, local: 0, total: 0, guRate: GUr };
+    var base = pit(otherTI, T), sep = (D + I) * R.wh + NB * R.nb;
+    if (F <= R.sep) { var t0 = sep; return { inc: t0, gu: 0, credit: 0, local: t0 * R.local, total: t0 * (1 + R.local), rate: D > 0 ? (t0 * 1.1) / D : 0, guRate: GUr, t2: sep + base }; }
+    var gu = Math.min(D, F - R.sep) * GUr;                       
+    var t1 = pit(otherTI + (F - R.sep) + gu, T) + R.sep * R.wh;  
+    var t2 = sep + base;                                         
+    var calc = Math.max(t1, t2);
+    var credit = Math.max(0, Math.min(gu, calc - t2));           
+    var inc = calc - credit - base;
+    return { inc: inc, gu: gu, credit: credit, local: inc * R.local, total: inc * (1 + R.local), t1: t1, t2: t2, calc: calc, rate: D > 0 ? inc * (1 + R.local) / D : 0, guRate: GUr };
+  }
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  function reorgDiv(o, kind) {
+    o = o || {};
+    var cost = +o.cost || 0, fv = +o.stockFV || 0, cash = +o.cash || 0, sp = !!o.special;
+    var stockVal = sp ? (cash > 0 ? Math.min(fv, cost) : cost) : fv;
+    var received = stockVal + cash, D = amount(received, cost);
+    var base = sp ? (cash > 0 ? '특례 + 교부금 → 받은 주식 = MIN(시가, 종전 장부가액)' : '특례 → 받은 주식 = 종전 장부가액') : '특례 아님 → 받은 주식 = 시가';
+    var r = { kind: kind, special: sp, stockVal: stockVal, cash: cash, received: received, cost: cost, D: D, base: base,
+      law: (kind === 'split' ? '소득세법 §17②6호, 법인세법 §16①6호' : '소득세법 §17②4호, 법인세법 §16①5호') + ' · 법인령 §14①1호 나목, 소득령 §27①1호 나목' };
+    if ((o.holder || 'person') === 'person') r.tax = tax(D, +o.otherTI || 0, o);
+    return r;
+  }
+  function merger(o) { return reorgDiv(o, 'merger'); }
+  function split(o) { return reorgDiv(o, 'split'); }
+  
+  
+  
+  
+  
+  
+  function gapCapital(o) {
+    o = o || {};
+    var split_ = o.kind === 'split', gap = Math.max(0, +o.gap || 0), ga = Math.max(0, +o.evalGain || 0), na, da = 0;
+    if (split_) { na = Math.max(0, +o.shortfall || 0); if (o.splitCap != null) na = Math.min(na, Math.max(0, +o.splitCap)); }
+    else { na = Math.max(0, +o.capSurplus || 0); da = Math.max(0, +o.retained || 0); }
+    var T = Math.min(gap, ga + na + da), free = gap - T, K = Math.min(Math.max(0, +o.capitalize || 0), gap);
+    var taxed = Math.max(0, K - free), pct = o.pct != null ? +o.pct : 1;
+    return { gap: gap, ga: ga, na: na, da: da, taxable: T, free: free, capitalize: K, taxedCap: taxed, D: taxed * pct, pct: pct,
+      law: split_ ? '법인령 §12①4호, ②' : '법인령 §12①3호, ②' };
+  }
+  return { R: R, pit: pit, guRate: guRate, xlGu: xlGu, amount: amount, tax: tax, merger: merger, split: split, gapCapital: gapCapital };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports.DIVT = DIVT;
+
+
+
+
 var MHS = (function () {
   var REQ = typeof require === 'function' && typeof module !== 'undefined';
   var EDIR = REQ ? require('path').join(require('os').homedir(), '') : '';
@@ -6414,6 +6568,9 @@ var MHS = (function () {
   var A = (typeof ACQ !== 'undefined' && ACQ) || (REQ ? require(EDIR + '취득세_엔진.js') : null);
   var T = (typeof IGTC !== 'undefined' && IGTC) || (REQ ? require(EDIR + '상증세계산_엔진.js').IGTC : null);
   var S2x = (typeof S2 !== 'undefined' && S2) || (REQ ? require(EDIR + '2차상속_엔진.js').S2 : null);   
+  
+  var DV = (typeof DIVT !== 'undefined' && DIVT) || null;
+  if (!DV && REQ) { try { DV = require(EDIR + '의제배당_엔진.js').DIVT; } catch (e) { DV = null; } }
   if (A && A.ACQ) A = A.ACQ;
   if (!J || !H || !A || !T) throw new Error('MHS : JBS · HTX · ACQ · IGTC 엔진이 먼저 있어야 함');
   var YEARS = [2027, 2028, 2029, 2030];
@@ -6446,6 +6603,9 @@ var MHS = (function () {
     S.N = Math.max(1, Math.round(num(S.N))); S.g = num(S.g); S.gS = num(S.gS);
     S.Ne = 5;
     
+    S.rI = Math.max(0, num(S.rI)); S.rTax = S.rTax === 'sep' ? 'sep' : 'comp'; S.rOther = Math.max(0, num(S.rOther));
+    if (S.rI > 0) { D.push('판 돈 운용 = 세전 연 ' + S.rI + '%를 해마다 원금에 더함(이자 세금 뺀 값)'); if (!has(S0 && S0.rOther)) D.push('판 돈 이자 종합과세 = 부부 각자 다른 종합소득 과세표준 0원으로 봄 — 정본 필요(연금, 임대 등 소득)'); }
+    
     if (S.sp) {
       S.spMode = /^(best|legal|none)$/.test(S.spMode || '') ? S.spMode : (D.push('배우자 실제 상속분 = 1차 + 2차 상속세 합이 가장 적은 몫(추천)'), 'best');
       S.y2 = has(S.y2) && num(S.y2) >= 0 ? Math.floor(num(S.y2)) : null; if (S.y2 == null) D.push('2차 상속 = 1차 뒤 배우자 기대여명(통계청 생명표)만큼 지나서');
@@ -6476,7 +6636,9 @@ var MHS = (function () {
       h.debt = num(h.debt);
       if (!(num(h.acq) > 0)) { h.acq = h.value; h.acqSrc = '가정'; D.push(hn(h) + ' 취득가액 = 시가(양도차익 0) — 정본 필요(매매계약서, 분양계약서)'); } else h.acq = num(h.acq);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(h.acqDate || '')) { h.acqDate = '2016-01-01'; D.push(hn(h) + ' 취득일 = 2016. 1. 1.(보유 10년 이상) — 정본 필요(등기부)'); }
-      h.adjAcq = h.adjAcq === undefined ? h.adj : !!h.adjAcq;
+      
+      if (h.adjAcq == null) { h.adjAcq = !!h.adj && h.acqDate >= '2017-08-03'; if (h.adjAcq) D.push(hn(h) + ' 취득 당시 조정대상지역 = 지금과 같게 봄(1세대 1주택이면 거주 2년 있어야 비과세) — 정본 필요(취득 당시 지정 고시)'); } else h.adjAcq = !!h.adjAcq;
+      if (!has(h.resY)) { if (h.resid) D.push(hn(h) + ' 거주 기간 = 0년으로 봄(지금 살아도 산 햇수를 안 넣음 · 1세대 1주택 비과세 거주 2년, 장기보유특별공제 표2에 씀) — 정본 필요(주민등록초본)'); }
       h.resY = Math.max(0, num(h.resY));
       
       h.lease = h.lease === 'long' ? 'long' : '';
@@ -6492,7 +6654,8 @@ var MHS = (function () {
     AS.push('2026 공시가격 = ' + (S.houses.some(function (h) { return h.price26 !== h.price; }) ? '집마다 입력값' : '2027과 같음(회사 서식 수정본과 같음)') + ' · 공시가격 상승률 연 ' + S.g + '% · 보유세는 2027~2030 4년만 셈(그 뒤 해는 안 넣음)');
     AS.push(S.sp ? '상속 = 실행일부터 ' + S.N + '년 뒤 ' + S.me.name + '(1차, 배우자 생존, 자녀 ' + S.kids.length + '명) → 배우자 기대여명 뒤 ' + S.sp.name + '(2차, 자녀만) · 배우자 실제 상속분 = ' + S2x.label(S.spMode) + ' · 집값 연 ' + S.gS + '% 상승 · 세금 낸 돈의 운용수익(기회비용), 임대소득 미반영'
       : '상속 = 실행일부터 ' + S.N + '년 뒤 ' + S.me.name + '(자녀 ' + S.kids.length + '명) · 집값 연 ' + S.gS + '% 상승 · 세금 낸 돈의 운용수익(기회비용), 임대소득 미반영');
-    AS.push('매도 대금, 부담부증여 채무만큼 받은 돈 = 상속 때까지 그대로(이자 미반영) · 보유세는 소득에서 냄(상속재산에서 안 뺌)');
+    AS.push(S.rI > 0 ? '매도 대금, 부담부증여 채무만큼 받은 돈 = 세전 연 ' + S.rI + '%로 운용, 해마다 이자 세금(' + (S.rTax === 'sep' ? '분리과세 14% + 지방소득세' : '금융소득 2천만원 넘으면 종합과세 · 소득세법 §14③6호 · §62') + ')을 빼고 원금에 더함 · 보유세는 소득에서 냄(상속재산에서 안 뺌)'
+      : '매도 대금, 부담부증여 채무만큼 받은 돈 = 상속 때까지 그대로(이자 미반영) · 보유세는 소득에서 냄(상속재산에서 안 뺌)');
     AS.push('부부 = 같은 세대, 자녀 = 따로 사는 세대(받은 집 보유세 = 자녀 몫으로 따로 셈 · 19세 미만 자녀 몫 집 = 부모 세대 양도세 주택 수에도 셈 · 19~29세 미혼, 소득 없는 자녀는 세법상 부모 세대일 수 있음 — 확인 필요(소득세법 §88 6호)) · 증여세, 취득세 = 받는 사람이 냄');
     return { S: S, D: D, AS: AS };
   }
@@ -6519,7 +6682,32 @@ var MHS = (function () {
 
   
   function holdPerson(S, base, objs, sp) {
-    var HH = J.household(base, objs, sp), out = [];
+    var P0 = holdPerson1(S, J.household(base, objs, sp));
+    var HH = P0.HH;
+    
+    if (!(HH.jointOne || HH.jointDeem || HH.jointNo || HH.jointDeemNo)) return P0;
+    var on = !!(HH.jointOne || HH.jointDeem);
+    var P1 = holdPerson1(S, J.household(base, objs.map(function (o) { return Object.assign({}, o, { elect: !on }); }), sp));
+    function payY(P, i) { return P.people.reduce(function (a, p) { return a + (p.rows[i] ? p.rows[i].pay : 0); }, 0); }
+    function pay26(P) { return P.people.reduce(function (a, p) { return a + p.y26.pay; }, 0); }
+    var nY = P0.people.length ? P0.people[0].rows.length : 0, pickY = [], keys = [];
+    for (var i = 0; i < nY; i++) pickY.push(payY(P1, i) < payY(P0, i) ? P1 : P0);
+    var pick26 = pay26(P1) < pay26(P0) ? P1 : P0;
+    P0.people.concat(P1.people).forEach(function (p) { if (keys.indexOf(p.key) < 0) keys.push(p.key); });
+    var out = keys.map(function (k) {
+      function of(P) { return P.people.filter(function (p) { return p.key === k; })[0]; }
+      var me0 = of(P0) || of(P1);
+      var rows = pickY.map(function (P, i) { var p = of(P); var y = P0.people[0].rows[i].year; return p ? p.rows[i] : { year: y, sum: 0, base: 0, ded: 0, fmv: 0, ptCredit: 0, calcTax: 0, credit: 0, capCut: 0, jbs: 0, agri: 0, pay: 0, prop: 0, local: 0, propAll: 0, total: 0, flags: [] }; });
+      var p26 = of(pick26);
+      return { key: k, inp: me0.inp, rows: rows, y26: p26 ? p26.y26 : { pay: 0, total: 0, propAll: 0 }, total: rows.reduce(function (a, r) { return a + r.total; }, 0) };
+    });
+    var lab = function (P) { return (P === P0) === on ? '특례 신청(1명 1주택)' : '각자 과세(지분별 공제)'; };
+    HH.jointPick = pickY.map(function (P, i) { return P0.people[0].rows[i].year + ' ' + lab(P); }).join(', ');
+    HH.jointPickNote = '부부 공동명의 1주택 = 해마다 §10의2 특례 신청 / 각자 과세 중 종부세가 적은 쪽(현행 = 납세자 선택, 통과안 §10의2② = 과세관청이 적은 쪽) · ' + HH.jointPick;
+    return { HH: HH, people: out };
+  }
+  function holdPerson1(S, HH) {
+    var out = [];
     HH.people.forEach(function (p) {
       var Y = J.yearly(p.inp, { start: 2026, years: 5, g: S.g / 100, mode: S.mode, reformStart: 2027 });
       var rows = Y.rows.filter(function (r) { return r.year >= 2027 && r.year <= 2030; }).map(function (r) {
@@ -6550,7 +6738,7 @@ var MHS = (function () {
       var hy = function (w) { var ds = []; S.houses.forEach(function (h, i) { if (st[i][w] > 1e-9 && /^\d{4}-\d{2}-\d{2}$/.test(h.acqDate || '')) ds.push(h.acqDate); }); if (!ds.length) return 0; ds.sort(); var d = ds[0]; return Math.max(0, 2026 - +d.slice(0, 4) - (d.slice(5) > '06-01' ? 1 : 0)); };
       var P = holdPerson(S, { owner: '개인', age: S.me.age, hold: hy('me'), resid: 0, prev: null, multi: '산식' }, objs, S.sp ? { age: S.sp.age, hold: hy('sp'), resid: 0 } : { age: 0, hold: 0, resid: 0 });
       P.people.forEach(function (p) { p.who = p.key === 'me' ? 'me' : 'sp'; p.name = p.key === 'me' ? S.me.name : S.sp.name; });
-      res.parents = P;
+      res.parents = P; if (P.HH.jointPickNote) flags.push(P.HH.jointPickNote);   
     }
     S.kids.forEach(function (k, ki) {
       var ko = []; S.houses.forEach(function (h, i) { var s = st[i].kids[ki]; if (s > 1e-9) ko.push(objOf(h, 'me', s)); });
@@ -6588,6 +6776,20 @@ var MHS = (function () {
     var o = A.calc(I);
     if (o.err) throw new Error('취득세 엔진 : ' + o.err.join(', '));
     return { I: I, total: o.total10, rate: o.sumRate / A.P / 100, why: o.why || [] };
+  }
+
+  
+  function intTax(S, i, mode) {
+    if (!(i > 0)) return 0;
+    if (mode === 'sep' || !DV) { var t = fl(i * 0.14); return t + fl(t * 0.1); }
+    var r = DV.tax(0, S.rOther, { int: i }); return fl(r.inc) + fl(r.inc * 0.1);
+  }
+  
+  function cashGrow(S, c, n, mode) {
+    var o = { v: c, int: 0, tax: 0, y1: { int: 0, tax: 0 } };
+    if (!(c > 0) || !(S.rI > 0) || !(n > 0)) return o;
+    for (var y = 0; y < n; y++) { var i = fl(o.v * S.rI / 100), t = intTax(S, i, mode); if (y === 0) o.y1 = { int: i, tax: t }; o.v += i - t; o.int += i; o.tax += t; }
+    return o;
   }
 
   
@@ -6680,6 +6882,8 @@ var MHS = (function () {
       line({ id: 'holdJ', tax: '보유세(종부세 + 농특세)', who: p.name, when: '2027~2030', amt: pay, law: '종부세법 §8 · §9 · §10 · 농특세법 §5①8호', note: p.rows.map(function (r) { return r.year + ' ' + eok(r.pay) + (r.capCut > 0 ? '(상한 −' + eok(r.capCut) + ')' : ''); }).join(', ') });
     });
     
+    function cAt(w, n) { return cash[w] > 0 ? cashGrow(S, cash[w], n, S.rTax).v : cash[w]; }
+    
     function inh(n) {
       var out = { tax: 0, acq: 0, rows: [] };
       var s2in = null;   
@@ -6689,8 +6893,9 @@ var MHS = (function () {
         S.houses.forEach(function (h, i) { var s = st[i][w]; if (!(s > 1e-9)) return; var v = grow(h.value * s, S.gS, n); hs += v; debts += fl(h.debt * s); desc.push(hn(h) + (s < 1 ? ' ' + pct(s) : ''));
           var ai = A.calc({ kind: h.ot ? 'bldg' : 'house', cause: 'inh', owner: 'person', price: grow(h.price, S.gS, n), share: Math.round(s * 1e6) / 1e4, std: grow(h.price, S.gS, n), adj: h.adj, area: num(h.area), date: addY(S.exec, n) });
           if (!ai.err) acqI += ai.total10; });
-        var estate = hs + Math.max(0, cash[w]) + num(S.other[w]);
-        if (cash[w] < 0) debts += -cash[w];
+        var cw = cAt(w, n);   
+        var estate = hs + Math.max(0, cw) + num(S.other[w]);
+        if (cw < 0) debts += -cw;
         
         var prior = 0, pBase = 0, pTax = 0;
         if (n <= 10) {
@@ -6699,17 +6904,20 @@ var MHS = (function () {
           gifts.forEach(function (gg, ki) { var g = giftRes[ki]; if (!g || !(gg.from[w] > 0)) return; var r = gg.from[w] / Math.max(1, gg.from.me + gg.from.sp); prior += fl(g.grossGift * r); pBase += fl(g.taxBase * r); pTax += fl(g.calculatedTax * r); });
         }
         var K = S.kids.length, minorY = S.kids.reduce(function (a, k) { return a + Math.max(0, MINOR - (k.age + n)); }, 0);
-        var fin = Math.max(0, cash[w]);   
+        var fin = Math.max(0, cw);   
         var I = T.inherit({ estate: estate, debts: debts, financial: fin, spouse: !!S.sp, kids: K, minorYears: minorY, prior: prior, priorBase: pBase, priorTax: pTax });
         var t = I.payable10 != null ? I.payable10 : I.payableTax;
         if (S.sp && w === 'me') s2in = { estate: estate, debts: debts, financial: fin, spouse: true, kids: K, minorYears: minorY, prior: prior, priorBase: pBase, priorTax: pTax };
         if (S.sp && w === 'sp') {   
-          var X = S2x.after({ in1: s2in, mode: S.spMode, age: num(S.sp.age) + n, years: S.y2, sex: S.spSex, own: Math.max(0, estate - debts), spend: S.spSpend, grow: 0, kidsAges1: S.kids.map(function (k) { return k.age + n; }), date: addY(S.exec, n) });   
+          
+          var p2 = { date: S.exec, prior: 0, priorBase: 0, priorTax: 0 };
+          gifts.forEach(function (gg, ki) { var g = giftRes[ki]; if (!g || !(gg.from.sp > 0)) return; var r = gg.from.sp / Math.max(1, gg.from.me + gg.from.sp); p2.prior += fl(g.grossGift * r); p2.priorBase += fl(g.taxBase * r); p2.priorTax += fl(g.calculatedTax * r); });
+          var X = S2x.after({ prior2: p2.prior > 0 ? p2 : null, in1: s2in, mode: S.spMode, age: num(S.sp.age) + n, years: S.y2, sex: S.spSex, own: Math.max(0, estate - debts), spend: S.spSpend, grow: 0, kidsAges1: S.kids.map(function (k) { return k.age + n; }), date: addY(S.exec, n) });   
           out.s2 = X; out.rows[0].tax = X.tax1; out.rows[0].tax1Base = X.tax1Base; out.tax += X.tax1 - out.rows[0].tax1Base;
           t = X.tax2;
         }
         out.tax += t; out.acq += acqI;
-        out.rows.push({ who: w, name: w === 'me' ? S.me.name : S.sp.name, estate: estate, houses: hs, cash: cash[w], other: num(S.other[w]), debts: debts, prior: prior, tax: t, acq: acqI, desc: desc.join(', '), ded: I.totalDeduction, base: I.taxBase, rate: I.marginalRate });
+        out.rows.push({ who: w, name: w === 'me' ? S.me.name : S.sp.name, estate: estate, houses: hs, cash: cw, other: num(S.other[w]), debts: debts, prior: prior, tax: t, acq: acqI, desc: desc.join(', '), ded: I.totalDeduction, base: I.taxBase, rate: I.marginalRate });
       });
       return out;
     }
@@ -6726,9 +6934,19 @@ var MHS = (function () {
     
     var fH = 0, fD = 0; S.houses.forEach(function (h, i) { var o = st[i], sh = o.me + o.sp + o.kids.reduce(function (a, x) { return a + x; }, 0); if (sh > 1e-9) fH += grow(h.value * sh, S.gS, N); fD += fl(h.debt * (o.me + o.sp)); });
     var fDK = gifts.reduce(function (a, gg) { return a + gg.debt; }, 0), paidNow = L.filter(function (l) { return /^(cgtSell|cgtB|gtS|acqS)$/.test(l.id) && !l.ref; }).reduce(function (a, l) { return a + l.amt; }, 0);
-    var famParts = { houses: fH, cash: cash.me + cash.sp, debt: fD + debtKeep + fDK, taxLater: total - paidNow };
+    var famParts = { houses: fH, cash: cAt('me', N) + cAt('sp', N), debt: fD + debtKeep + fDK, taxLater: total - paidNow };
+    
+    var intInfo = null;
+    if (S.rI > 0 && (cash.me > 0 || cash.sp > 0)) {
+      intInfo = { rI: S.rI, mode: S.rTax, N: N, rows: [] };
+      ['me', 'sp'].forEach(function (w) { if (!(cash[w] > 0)) return; var a = cashGrow(S, cash[w], N, S.rTax), b = cashGrow(S, cash[w], N, S.rTax === 'sep' ? 'comp' : 'sep');
+        intInfo.rows.push({ who: w, name: w === 'me' ? S.me.name : S.sp.name, c0: cash[w], cN: a.v, int: a.int, tax: a.tax, y1: a.y1, alt: { cN: b.v, int: b.int, tax: b.tax, y1: b.y1 } }); });
+      var tA = intInfo.rows.reduce(function (s, r) { return s + r.tax; }, 0), tB = intInfo.rows.reduce(function (s, r) { return s + r.alt.tax; }, 0);
+      if (tA !== tB) dual.push(S.rTax === 'sep' ? { t: '판 돈 이자 세금 ' + N + '년 — 분리과세 14%(선택) ' + won(tA) + ' / 종합과세(2천만원 넘는 해) ' + won(tB), law: '소득세법 §14③6호 · §62 · §129①1호', pick: '분리과세' }
+        : { t: '판 돈 이자 세금 ' + N + '년 — 종합과세(기본 · 이자 2천만원 넘는 해) ' + won(tA) + ' / 분리과세 14%였다면 ' + won(tB) + (DV ? '' : ' · 종합과세 엔진 없음 → 분리 값'), law: '소득세법 §14③6호 · §62 · §129①1호', pick: '종합과세' });
+    }
     var famNet = famParts.houses + famParts.cash - famParts.debt - famParts.taxLater;
-    return { key: plan.key, label: plan.label, acts: plan.acts || [], famNet: famNet, famParts: famParts, lines: L, hold: hold, holdD: HD, once: once, inh: IN, inhE: IE, total: total, early: early, risks: risks, notes: notes, dual: dual, kidNeed: kidNeed, cash: cash, st: st,
+    return { key: plan.key, label: plan.label, acts: plan.acts || [], famNet: famNet, famParts: famParts, intInfo: intInfo, lines: L, hold: hold, holdD: HD, once: once, inh: IN, inhE: IE, total: total, early: early, risks: risks, notes: notes, dual: dual, kidNeed: kidNeed, cash: cash, st: st,
       people: HD.people.map(function (p) { return { who: p.who, name: p.name, rows: p.rows, y26: p.y26, total: p.total }; }) };
   }
 
@@ -6769,6 +6987,24 @@ var MHS = (function () {
     [[0, '집값 상승률' + ' 0%'], [g + 3, '집값 상승률' + ' 연 ' + (Math.round((g + 3) * 10) / 10) + '%']].forEach(function (a) { if (Math.abs(a[0] - g) < 1e-9) return; var o2 = Object.assign({}, o); o2['gS'] = a[0];
       try { var t = famTop(calc(o2)); out.push({ label: a[1], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key }); } catch (e) {} });
     return { base: '집값 상승률' + ' 연 ' + g + '%', top: t0, alts: out };
+  }
+  
+  function need(S0, hid) {
+    var n = norm(S0), S = n.S, h = S.houses.filter(function (x) { return !hid || x.id === hid; })[0];
+    if (!h) throw new Error('need : 집 ' + (hid || '') + ' 없음');
+    var sell = evalPlan(S, { key: 'needSell', acts: [{ h: h.id, act: 'sell', pct: 1 }] }, S.N);
+    var P = { me: Math.max(0, sell.cash.me), sp: Math.max(0, sell.cash.sp) }, cgt = sell.lines.filter(function (l) { return l.id === 'cgtSell'; }).reduce(function (a, l) { return a + l.amt; }, 0);
+    function y1(mode) { var g = 0, t = 0; ['me', 'sp'].forEach(function (w) { var o = cashGrow(S, P[w], 1, mode); g += o.y1.int; t += o.y1.tax; }); return { gross: g, tax: t, net: g - t }; }
+    var I1 = y1(S.rTax), I1alt = y1(S.rTax === 'sep' ? 'comp' : 'sep');
+    function holdY(mode) { var S2 = JSON.parse(JSON.stringify(S)); S2.mode = mode; var b = evalPlan(S2, { key: 'needHold', acts: [] }, S.N), Y = {};
+      b.holdD.people.forEach(function (p) { p.rows.forEach(function (r) { Y[r.year] = (Y[r.year] || 0) + r.total; }); });
+      return Y; }
+    var Hc = holdY('cur'), Hr = holdY('reform'), V = h.value;
+    var years = YEARS.map(function (y) { var c = Math.round(Hc[y] || 0), r = Math.round(Hr[y] || 0);
+      return { year: y, holdCur: c, holdRef: r, int: I1.net, costCur: I1.net + c, costRef: I1.net + r, rateCur: (I1.net + c) / V * 100, rateRef: (I1.net + r) / V * 100 }; });
+    var all = years.map(function (x) { return x.rateCur; }).concat(years.map(function (x) { return x.rateRef; }));
+    return { house: hn(h), V: V, cgt: cgt, P: P.me + P.sp, rI: S.rI, rTax: S.rTax, int1: I1, int1Alt: I1alt, years: years, min: Math.min.apply(null, all), max: Math.max.apply(null, all),
+      formula: '필요 상승률 = (포기한 이자(세후) + 그해 보유세) ÷ 시가', note: '1년째 이자 기준 · 보유세 = 지금대로 보유 ' + YEARS[0] + '~' + YEARS[YEARS.length - 1] + ' 현행법/개정법 · 나중 양도세, 상속세 차이는 안 넣음' };
   }
   function calc(S0) {
     var n = norm(S0), S = n.S;
@@ -6856,7 +7092,7 @@ var MHS = (function () {
   }
   var NEED = /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/;
 
-  return { regionOf: regionOf, calc: calc, sens: sens, famTop: famTop, norm: norm, evalPlan: evalPlan, fromForm: fromForm, zipList: zipList, NEED: NEED, cells: cells, sheetPath: sheetPath, YEARS: YEARS, ACT: ACT, TAXES: TAXES, eok: eok, won: won, hn: hn };
+  return { regionOf: regionOf, calc: calc, need: need, cashGrow: cashGrow, intTax: intTax, sens: sens, famTop: famTop, norm: norm, evalPlan: evalPlan, fromForm: fromForm, zipList: zipList, NEED: NEED, cells: cells, sheetPath: sheetPath, YEARS: YEARS, ACT: ACT, TAXES: TAXES, eok: eok, won: won, hn: hn };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
 
@@ -7000,7 +7236,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
   var eok=MHS.eok, won=function(v){return Math.round(v).toLocaleString('ko-KR')+'원';};
   var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
   var THIS_Y=new Date(Date.now()+9*3600e3).getUTCFullYear();
-  function init(){ return {hasSp:null, me:{}, sp:null, nH:null, houses:[], nKids:null, kids:[], pick:{}, pS:{}, pD:{}, pK:{}, exec:null, N:null, gS:null, g:null}; }
+  function init(){ return {hasSp:null, me:{}, sp:null, nH:null, houses:[], nKids:null, kids:[], pick:{}, pS:{}, pD:{}, pK:{}, exec:null, N:null, gS:null, g:null, rI:null, rTax:null}; }
   var S=init(), D=[], GA={};   
   
   function weTxt(u,v){ var x=E(v); if(x==null||!isFinite(x)) return ''; if(u==='억원') return x?'= '+won(x*1e8):''; if(u==='세') return x>=1900&&x<=THIS_Y?'= '+x+'년생 → 올해 '+(THIS_Y-x)+'세(올해 생일 지난 것으로)':''; return ''; }
@@ -7123,6 +7359,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
         f:function(){return '<div class="sbz-pvf">'+inpD('qv','취득일(숫자 8자리)',H(i).acqDate,'20160101')+'</div>';},
         read:function(){ var d=$('qv').value.trim().replace(/[.\/]\s*/g,'-').replace(/-$/,''); var m=/^(\d{4})-?(\d{1,2})-?(\d{1,2})$/.exec(d); if(!m) return '취득일 = YYYY-MM-DD'; H(i).acqDate=m[1]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[3]).slice(-2); },
         box:function(){return ['보유 기간 = 양도세율(1년, 2년), 장기보유특별공제','보유 3년 이상부터 장기보유특별공제','소득세법 §95④, §104'];},dflt:function(){ H(i).acqDate=null; return ''; },dl:'2016. 1. 1.(보유 10년 이상 · 정본 필요)'});
+      
+      Q.push({k:'hRy_'+i,q:function(){return hname(i)+' — 이 집에 실제로 사신 기간은 모두 몇 년인가요?';},h:'지금 안 사셔도 가진 동안 산 기간을 모두 더해서 · 안 살았으면 0',
+        f:function(){return '<div class="sbz-pvf">'+inp('qv','산 기간',H(i).resY!=null?H(i).resY:'','0','','년')+'</div>';},
+        read:function(){ var v=E($('qv').value); if(v==null||!(v>=0&&v<=80)) return '0~80년으로 넣어 주세요(안 살았으면 0)'; H(i).resY=v; },
+        box:function(){return ['1세대 1주택을 팔 때','취득 당시 조정지역이면 거주 2년 있어야 비과세 · 거주 2년↑ = 장기보유특별공제 표2(보유 4% + 거주 4%, 최대 80%)','소득세법 §89①3호, §95② 표2 · 영 §154①, §159의4'];},
+        dflt:function(){ H(i).resY=null; return ''; },dl:'0년(세금 많은 쪽)'});
+      Q.push({k:'hAj_'+i,on:function(){ var d=H(i).acqDate; return !d||d>='2017-08-03'; },q:function(){return hname(i)+' — 살 때(취득일) 그 지역이 조정대상지역이었나요?';},h:'2017. 8. 3. 이후 취득분만 물음 · 그 전 취득 = 거주 요건 없음',
+        o:function(){return [['y','예','1세대 1주택 비과세에 거주 2년 필요'],['n','아니오','보유 2년이면 비과세']];},cur:function(){var a=H(i).adjAcq; return a==null?null:a?'y':'n';},
+        pick:function(v){ H(i).adjAcq=v==='y'; return true; },
+        box:function(){return ['1세대 1주택 비과세 요건','취득 당시 조정대상지역 = 보유 2년 + 거주 2년','소득세법 시행령 §154① 단서 · 부칙(대통령령 제28293호) §2'];},dflt:function(){ H(i).adjAcq=null; return ''; },dl:'지금 조정지역과 같게(세금 많은 쪽)'});
       Q.push({k:'hD_'+i,q:function(){return hname(i)+' — 대출, 전세 보증금은요?';},h:'이 집에 걸린 대출 + 세입자 보증금(없으면 0)',
         f:function(){return '<div class="sbz-pvf">'+inp('qv','대출 + 보증금',H(i).debt!=null?ek(H(i).debt):'','0','','억원')+'</div>';},
         read:function(){ var v=E($('qv').value); if(v==null||!(v>=0)) return '금액을 넣어 주세요(없으면 0)'; H(i).debt=Math.round(v*1e8); },
@@ -7160,6 +7406,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
     Q.push({k:'g',q:'공시가격은 해마다 얼마나 오른다고 볼까요?',f:function(){return '<div class="sbz-pvf">'+inp('qv','공시가격 상승률',S.g,'0','','%')+'</div>';},
       read:function(){ var v=E($('qv').value); if(v==null||!isFinite(v)) return '%를 넣어 주세요(모르면 기본값으로 넘기기)'; S.g=v; },
       box:function(){return ['2028~2030년분 보유세','공시가격 = 2027년 값 × (1 + 상승률)^해','종부세법 §8'];},dflt:function(){ S.g=null; return ''; },dl:'연 0%(공시가 변동 없음)'});
+    
+    Q.push({k:'rI',q:'판 돈은 해마다 몇 %로 굴린다고 볼까요?',h:'매도 대금 등 손에 쥔 돈 — 이자 세금을 뺀 뒤 원금에 더함 · 참고 : 국고채 10년 연 3.902%(한국은행 2026.11.)',f:function(){return '<div class="sbz-pvf">'+inp('qv','판 돈 운용수익률(세전)',S.rI,'0','','%')+'</div>';},
+      read:function(){ var v=E($('qv').value); if(v==null||!(v>=0&&v<=20)) return '0~20%(모르면 기본값으로 넘기기)'; S.rI=v; },
+      box:function(){return ['매도, 부담부증여로 받은 돈','상속 때 = 불어난 금액이 상속재산','소득세법 §16 · 상증법 §22'];},dflt:function(){ S.rI=null; return ''; },dl:'연 0%(운용 안 함)'});
+    Q.push({k:'rTax',on:function(){return S.rI>0;},q:'판 돈 이자 세금은 어떻게 셀까요?',h:'부부 각자 한 해 이자, 배당이 2천만원을 넘으면 종합과세',
+      o:function(){return [['comp','종합과세(추천)','2천만원 넘는 해 = 다른 소득과 합산'],['sep','분리과세 14%만','지방소득세 포함 15.4%']];},cur:function(){return S.rTax;},
+      pick:function(v){ S.rTax=v; return true; },
+      box:function(){return ['이자 세금','2천만원 넘으면 종합과세 세액과 분리 세액 중 큰 것','소득세법 §14③6호 · §62'];},dflt:function(){ S.rTax=null; return '판 돈 이자 = 종합과세'; },dl:'종합과세'});
     Q.push({k:'y2',on:function(){return S.hasSp!==false;},q:'본인 상속 뒤 몇 년 지나 배우자 상속이 있을까요?',h:'모르면 기본값 = 배우자 기대여명(통계청 생명표)',f:function(){return '<div class="sbz-pvf">'+inp('qv','2차 상속까지',S.y2,'','int','년 뒤')+'</div>';},
       read:function(){ var n=Math.round(E($('qv').value)); if(!(n>=0&&n<=50)) return '0~50년(모르면 기본값으로 넘기기)'; S.y2=n; },
       box:function(){return ['2차 상속 시점','10년 안이면 단기재상속 세액공제','상증법 §30'];},dflt:function(){ S.y2=null; return ''; },dl:'기대여명'});
@@ -7185,8 +7439,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
     o.houses=S.houses.slice(0,nH()).map(function(h,i){ var x={id:'h'+(i+1),name:h.name||('주택'+(i+1)),owner:h.owner||'me'};
       var p27=h.p27>0?h.p27:(h.p26>0?h.p26:null); if(p27) x.price=p27; if(h.p26>0) x.price26=h.p26; if(h.value>0) x.value=h.value;
       if(x.owner==='joint') x.share=h.share!=null?h.share:0.5; x.adj=h.adj==null?true:h.adj; x.resid=!!h.resid; if(h.area!=null) x.area=h.area; x.ot=!!h.ot; if(h.lease) x.lease=h.lease; x.debt=h.debt||0;
-      if(h.acq>0) x.acq=h.acq; if(h.acqDate) x.acqDate=h.acqDate; return x; });
-    if(S.exec) o.exec=S.exec; if(S.N!=null) o.N=S.N; if(S.gS!=null) o.gS=S.gS; if(S.g!=null) o.g=S.g;
+      if(h.acq>0) x.acq=h.acq; if(h.acqDate) x.acqDate=h.acqDate; if(h.resY!=null) x.resY=h.resY; if(h.adjAcq!=null) x.adjAcq=h.adjAcq; return x; });   
+    if(S.exec) o.exec=S.exec; if(S.N!=null) o.N=S.N; if(S.gS!=null) o.gS=S.gS; if(S.g!=null) o.g=S.g; if(S.rI!=null) o.rI=S.rI; if(S.rTax) o.rTax=S.rTax;   
     if(S.meOwn!=null) o.other={me:S.meOwn,sp:0};   
     if(S.kPrior!=null&&o.kids) o.kids.forEach(function(k){ k.prior=S.kPrior; });   
     if(o.sp&&S.spPrior!=null){ o.mePrior=S.spPrior; o.spPrior=S.spPrior; }
@@ -7242,7 +7496,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
     var bR=rows[0], nDef=(r.defaults||[]).length+D.length;
     var V=RB.verdict({warn:r.warn||[],fmt:eok,famWord:(r.S.sp?'배우자 2차 상속까지':r.N+'년 뒤 상속까지')+' 끝난 뒤 가족 손',baseWord:'지금대로 보유',baseWin:'지금대로 보유가',base:{key:'base',label:bR.label,fam:bR.fam,tax:bR.tot},
       cands:rows.slice(1).map(function(z){return {key:z.p.key,label:z.label,fam:z.fam,tax:z.tot};}),
-      lines:['가정 : 집값(공시가격) 연 '+r.S.gS+'% 오름, 판 돈 운용 0%(세금 계산과 같은 가정), '+r.N+'년 뒤 상속 · 기본값으로 둔 것 '+nDef+'개(자세히 → 가정)']});
+      lines:['가정 : 집값(공시가격) 연 '+r.S.gS+'% 오름, 판 돈 운용 '+(r.S.rI>0?'연 '+r.S.rI+'%(이자 세금 뺀 값)':'0%(세금 계산과 같은 가정)')+', '+r.N+'년 뒤 상속 · 기본값으로 둔 것 '+nDef+'개(자세히 → 가정)']});
     var B=rows.filter(function(z){return z.p.key===V.bestKey;})[0]||bR; B.best=true;
     
     (function(){ try{ var SN=MHS.sens(I,r); window.__mhsSens=SN; if(SN.alts.length) V.subs.push('가정 바꿔 보기('+SN.base+' 기준) : '+SN.alts.map(function(a){return a.label+'면 '+(a.same?'1등 같음':'1등 바뀜 → '+a.name);}).join(', ')); }catch(e){} })();
@@ -7277,109 +7531,174 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
   build(); draw();
 })();
 </script>
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-12<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-13<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="dmiJs">
 (function () {
   'use strict';
-  if (typeof window === 'undefined' || window.DATEIN) return;
+  if (typeof window === 'undefined' || (window.DATEIN && window.DATEIN.v >= 2)) return;
   var P = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  var raw = function (el) { return P.get.call(el); };
+  var put = function (el, v) { P.set.call(el, v); };
   var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  var EX = '예 20160131, 2016-01-31, 2016.1.31';
+  
   function parse(t) {
     var s = String(t == null ? '' : t).replace(/\s+/g, '');
     if (!s) return { v: '' };
     var m = /^(\d{4})(\d{2})(\d{2})$/.exec(s) || /^(\d{4})[-./년](\d{1,2})[-./월](\d{1,2})[.일]?$/.exec(s);
-    if (!m) return { err: '날짜 꼴이 아니에요 — 예 2016-12-31, 20161231, 2016.12.31' };
+    if (!m) return { err: '날짜 꼴이 아니에요 — ' + EX };
     var y = +m[1], mo = +m[2], d = +m[3], dt = new Date(Date.UTC(y, mo - 1, d));
-    if (y < 1900 || y > 2200 || mo < 1 || mo > 12 || d < 1 || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return { err: '없는 날짜예요 — ' + y + '년 ' + mo + '월 ' + d + '일' };
+    if (y < 1900 || y > 2199 || mo < 1 || mo > 12 || d < 1 || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return { err: '없는 날짜예요 — ' + y + '년 ' + mo + '월 ' + d + '일' };
     return { v: y + '-' + pad(mo) + '-' + pad(d) };
   }
-  function check(el, r) {
+  function range(el, r) {
     if (r.err || !r.v) return r;
     var mn = el.getAttribute('min'), mx = el.getAttribute('max');
     if (mn && /^\d{4}-\d{2}-\d{2}$/.test(mn) && r.v < mn) return { err: mn + ' 이후 날짜만 넣을 수 있어요' };
     if (mx && /^\d{4}-\d{2}-\d{2}$/.test(mx) && r.v > mx) return { err: mx + ' 이전 날짜만 넣을 수 있어요' };
     return r;
   }
-  var CSS = '.dmi-w{display:inline-flex;flex-wrap:wrap;align-items:stretch;gap:6px;max-width:100%;vertical-align:middle}' +
-    '.dmi-w.dmi-blk{display:flex;width:100%}' +
-    '.dmi-w>input.dmi-txt{order:-1;flex:1 1 9em;min-width:8.5em;width:auto!important;margin:0!important}' +
-    '.dmi-w>input[type=date]{flex:0 0 46px!important;width:46px!important;min-width:46px!important;max-width:46px!important;padding:0!important;margin:0!important;color:transparent!important;caret-color:transparent;' +
-    'background:#fff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%231E3A8A%27 stroke-width=%272%27 stroke-linecap=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2716%27 rx=%272%27/%3E%3Cpath d=%27M3 10h18M8 3v4M16 3v4%27/%3E%3C/svg%3E") center/22px 22px no-repeat!important;' +
-    'cursor:pointer;position:relative;-webkit-appearance:none;appearance:none;overflow:hidden}' +
-    '.dmi-w>input[type=date]::-webkit-datetime-edit{opacity:0}' +
-    '.dmi-w>input[type=date]::-webkit-calendar-picker-indicator{position:absolute;left:0;top:0;right:0;bottom:0;width:auto;height:auto;margin:0;padding:0;opacity:0;cursor:pointer}' +
-    '.dmi-w>input.dmi-bad{border-color:#D92D20!important;box-shadow:0 0 0 1px #D92D20 inset}' +
-    '.dmi-err{order:9;flex:1 0 100%;color:#D92D20;font-size:16px;line-height:1.4;margin:2px 0 0;text-align:left}' +
+  
+  function fmt(s, del) {
+    var y = '', m = '', d = '', st = 0, i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s.charAt(i);
+      if (c >= '0' && c <= '9') {
+        if (st === 0) { y += c; if (y.length === 4) st = 1; }
+        else if (st === 1) { if (m === '' && +c > 1) { m = '0' + c; st = 2; } else { m += c; if (m.length === 2) st = 2; } }
+        else { if (d.length >= 2) break; if (d === '' && +c > 3) d = '0' + c; else d += c; }
+      } else if (st === 1 && m.length === 1) { m = '0' + m; st = 2; }
+      else if (st === 2 && d.length === 1) d = '0' + d;
+    }
+    var o = y + (st >= 1 ? '-' : '') + m + (st >= 2 ? '-' : '') + d;
+    return del ? o.replace(/-$/, '') : o;
+  }
+  function done(s) { return /^\d{8,}$/.test(s) || /^\d{4}\D+\d{1,2}\D+\d{2}/.test(s); }   
+  var CSS = '.dmi-w{display:inline-flex!important;flex-wrap:wrap!important;align-items:stretch;gap:6px;max-width:100%;vertical-align:middle;box-sizing:border-box;flex:0 1 auto!important;white-space:normal!important;font-weight:inherit!important;color:inherit!important;font-size:inherit!important;position:static!important}' +   
+    '.dmi-w.dmi-blk{display:flex!important;width:100%!important;flex:1 1 100%!important}' +
+    '.dmi-w>input.dmi-in{flex:1 1 0;min-width:0;width:auto!important;max-width:100%;margin:0!important;box-sizing:border-box;text-align:left;font-variant-numeric:tabular-nums;letter-spacing:.02em}' +
+    '.dmi-w.dmi-nocal>input.dmi-in{flex-basis:100%}' +
+    '.dmi-w.dmi-tight>.dmi-cal{display:none!important}' +
+    'input.dmi-in.dmi-bad{border-color:#D92D20!important;outline:2px solid #D92D20!important;outline-offset:-1px}' +
+    '.dmi-cal{position:relative!important;flex:0 0 40px!important;width:40px!important;min-height:40px;align-self:stretch;border:1px solid #CBD5E1;border-radius:8px;box-sizing:border-box;overflow:hidden;cursor:pointer;' +
+    'background:#fff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%231E3A8A%27 stroke-width=%272%27 stroke-linecap=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2716%27 rx=%272%27/%3E%3Cpath d=%27M3 10h18M8 3v4M16 3v4%27/%3E%3C/svg%3E") center/22px 22px no-repeat}' +
+    '.dmi-cal>input.dmi-pick{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none;-webkit-appearance:none;appearance:none}' +
+    '.dmi-cal>input.dmi-pick::-webkit-calendar-picker-indicator{position:absolute;left:0;top:0;right:0;bottom:0;width:auto;height:auto;margin:0;padding:0;opacity:0;cursor:pointer}' +
+    '.dmi-err{order:9;flex:1 0 100%!important;width:100%;color:#D92D20!important;font-size:16px!important;line-height:1.4;margin:2px 0 0;text-align:left;font-weight:600!important;white-space:normal!important;position:static!important}' +
     '.dmi-err:empty{display:none}';
   function addCss() {
     if (document.getElementById('dmiCss')) return;
     var st = document.createElement('style'); st.id = 'dmiCss'; st.textContent = CSS;
     (document.head || document.documentElement).appendChild(st);
   }
-  function hidden(el) { return el.hidden || el.style.display === 'none'; }
-  function enhance(el) {
-    if (!el || el.__dmi || el.type !== 'date' || !el.parentNode) return;
-    el.__dmi = 1; el.setAttribute('data-dmi', '');
-    var cs = window.getComputedStyle ? getComputedStyle(el) : null;
-    var blk = cs && (cs.display === 'block' || cs.display === 'flex' || /100%/.test(el.style.width || '') || (el.parentNode.clientWidth && el.offsetWidth >= el.parentNode.clientWidth * 0.9));
-    var w = document.createElement('span'); w.className = 'dmi-w' + (blk ? ' dmi-blk' : '');
-    var t = document.createElement('input'); t.type = 'text'; t.className = (el.className ? el.className + ' ' : '') + 'dmi-txt';
-    t.setAttribute('inputmode', 'numeric'); t.setAttribute('autocomplete', 'off'); t.setAttribute('data-dmi-txt', '');
-    t.placeholder = '예 2016-12-31';
-    t.setAttribute('aria-label', (el.getAttribute('aria-label') || el.title || '날짜') + ' (숫자로 입력)');
-    var er = document.createElement('span'); er.className = 'dmi-err'; er.setAttribute('role', 'alert');
-    el.parentNode.insertBefore(w, el); w.appendChild(el); w.appendChild(t); w.appendChild(er);
-    el.title = el.title || '달력에서 고르기';
-    var own = false;
-    function show() { if (document.activeElement === t) return; t.value = P.get.call(el) || ''; t.classList.remove('dmi-bad'); er.textContent = ''; }
-    function sync() { t.disabled = el.disabled; t.readOnly = el.readOnly; w.style.display = hidden(el) ? 'none' : ''; }
-    function commit(v) {
-      if (P.get.call(el) === v) return;
-      own = true;   
-      try { P.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } finally { own = false; }
-    }
-    function fin() {
-      var r = check(el, parse(t.value));
-      if (r.err) { t.classList.add('dmi-bad'); er.textContent = r.err; commit(''); return false; }
-      t.classList.remove('dmi-bad'); er.textContent = ''; t.value = r.v; commit(r.v); return true;
-    }
-    try {
-      Object.defineProperty(el, 'value', { configurable: true, enumerable: true,
-        get: function () { return P.get.call(this); },
-        set: function (v) { P.set.call(this, v); if (!own) { t.value = P.get.call(this) || ''; t.classList.remove('dmi-bad'); er.textContent = ''; } } });
-    } catch (e) {}
-    t.value = P.get.call(el) || '';
-    el.addEventListener('input', function () { if (!own) show(); });
-    el.addEventListener('change', function () { if (!own) show(); });
-    t.addEventListener('input', function () {
-      var s = t.value.replace(/\s+/g, ''), r = check(el, parse(s));
-      if (!s) { er.textContent = ''; t.classList.remove('dmi-bad'); commit(''); return; }
-      if (!r.err) { er.textContent = ''; t.classList.remove('dmi-bad'); commit(r.v); return; }
-      if (/^\d{8,}$/.test(s) || /^\d{4}[-./년]\d{1,2}[-./월]\d{2}/.test(s)) { t.classList.add('dmi-bad'); er.textContent = r.err; }   
-      else { er.textContent = ''; t.classList.remove('dmi-bad'); }
-    });
-    t.addEventListener('change', fin);
-    t.addEventListener('blur', fin);
-    t.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter') return;
-      e.preventDefault(); e.stopPropagation(); fin();
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-    });
-    var tap = 0;
-    el.addEventListener('pointerdown', function () { tap = Date.now(); });
-    el.addEventListener('mousedown', function () { tap = Date.now(); });
-    el.addEventListener('touchstart', function () { tap = Date.now(); }, { passive: true });
-    el.addEventListener('focus', function () { if (Date.now() - tap > 800) { try { t.focus(); } catch (e) {} } });   
-    sync();
-    try { new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['disabled', 'readonly', 'hidden', 'style'] }); } catch (e) {}
+  
+  function mark(el, hard) {
+    var E = el.__dmi; if (!E) return;
+    var s = raw(el).replace(/\s+/g, ''), r = s ? range(el, parse(s)) : { v: '' };
+    var msg = r.err && (hard || done(s)) ? r.err : '';
+    el.classList.toggle('dmi-bad', !!msg);
+    if (E.er) E.er.textContent = msg;
+    if (msg) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   }
+  function val(el) { var r = range(el, parse(raw(el))); return r.v || ''; }
+  
+  function fin(el) {
+    var E = el.__dmi; if (!E) return;
+    var r = parse(raw(el));
+    if (r.v && raw(el) !== r.v) put(el, r.v);
+    mark(el, true);
+    var now = E.dt ? raw(el) : val(el);
+    if (now !== E.last) { E.last = now; E.own = 1; try { el.dispatchEvent(new Event('change', { bubbles: true })); } finally { E.own = 0; } }
+  }
+  function shown(el) {   
+    var E = el.__dmi; if (!E || !E.w) return;
+    var hide = el.hidden || el.style.display === 'none' || el.type === 'hidden';
+    E.w.style.display = hide ? 'none' : '';
+    if (E.cal) E.cal.style.display = el.disabled || el.readOnly ? 'none' : '';
+  }
+  function enhance(el) {
+    if (!el || el.__dmi || el.tagName !== 'INPUT' || !el.parentNode) return;
+    var isDate = el.type === 'date', isDt = !isDate && el.type === 'text' && el.hasAttribute('data-dt');
+    if (!isDate && !isDt) return;
+    if (el.classList.contains('dmi-pick')) return;   
+    var E = el.__dmi = { dt: isDt, own: 0, last: '' };
+    var cs = window.getComputedStyle ? getComputedStyle(el) : null, par = el.parentNode;
+    var blk = !!(cs && (cs.display === 'block' || cs.display === 'flex' || /100%/.test(el.style.width || '') || (par.clientWidth && el.offsetWidth >= par.clientWidth * 0.9)));
+    var v0 = raw(el);
+    if (isDate) {
+      el.type = 'text'; put(el, v0);
+      try {
+        Object.defineProperty(el, 'value', { configurable: true, enumerable: true,
+          get: function () { return val(this); },
+          set: function (x) { var s = x == null ? '' : String(x), r = parse(s); put(this, r.v ? r.v : s); if (this.__dmi) { this.__dmi.last = val(this); if (document.activeElement !== this) mark(this, false); } } });
+      } catch (e) {}
+    }
+    el._dm = 1; el.classList.add('dm-date'); el.classList.add('dmi-in'); el.setAttribute('data-dmi', '');
+    el.setAttribute('inputmode', 'numeric'); el.setAttribute('autocomplete', 'off'); el.removeAttribute('maxlength');
+    if (!el.placeholder || /^(YYYY|연월일)/.test(el.placeholder)) el.placeholder = '예 20160131';
+    else if (/^\d{8}$/.test(el.placeholder)) el.placeholder = '예 ' + el.placeholder;
+    if (!el.getAttribute('aria-label') && !el.id) el.setAttribute('aria-label', '날짜(숫자 8자리)');
+    var w = document.createElement('span'); w.className = 'dmi-w' + (blk ? ' dmi-blk' : '');
+    par.insertBefore(w, el); w.appendChild(el); E.w = w;
+    if (!window.DATEIN_NOCAL) {
+      
+      var cal = document.createElement('span'); cal.className = 'dmi-cal'; cal.title = '달력에서 고르기'; cal.setAttribute('role', 'button'); cal.setAttribute('aria-label', '달력에서 고르기');
+      w.appendChild(cal); E.cal = cal;
+      cal.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      cal.addEventListener('click', function () {
+        if (el.disabled || el.readOnly) return;
+        var old = cal.querySelector('input'); if (old) cal.removeChild(old);
+        var pk = document.createElement('input'); pk.type = 'date'; pk.className = 'dmi-pick'; pk.tabIndex = -1; pk.setAttribute('aria-hidden', 'true');
+        if (pk.type !== 'date') return;
+        if (el.getAttribute('min')) pk.min = el.getAttribute('min');
+        if (el.getAttribute('max')) pk.max = el.getAttribute('max');
+        try { put(pk, val(el) || ''); } catch (x) {}
+        cal.appendChild(pk);
+        var gone = function () { setTimeout(function () { if (pk.parentNode) pk.parentNode.removeChild(pk); }, 0); };
+        pk.addEventListener('input', function (e) { e.stopPropagation(); });
+        pk.addEventListener('change', function (e) { e.stopPropagation(); var v = raw(pk); if (v) { put(el, v); mark(el, true); el.dispatchEvent(new Event('input', { bubbles: true })); fin(el); } gone(); });
+        pk.addEventListener('cancel', gone); pk.addEventListener('blur', gone);
+        try { if (pk.showPicker) { pk.showPicker(); return; } } catch (x) {}
+        try { pk.style.pointerEvents = 'auto'; pk.focus(); pk.click(); } catch (x) {}
+      });
+    } else w.classList.add('dmi-nocal');
+    var er = document.createElement('span'); er.className = 'dmi-err'; er.setAttribute('role', 'alert'); w.appendChild(er); E.er = er;
+    var f = parse(v0); if (f.v && v0 !== f.v) put(el, f.v);
+    E.last = isDt ? raw(el) : val(el);
+    el.addEventListener('focus', function () { E.last = isDt ? raw(el) : val(el); if (raw(el)) setTimeout(function () { try { if (document.activeElement === el) el.select(); } catch (x) {} }, 0); });   
+    el.addEventListener('blur', function () { fin(el); });
+    shown(el);
+    
+    if (E.cal && window.ResizeObserver) { try { new ResizeObserver(function () { var cw = w.clientWidth; if (cw > 0) w.classList.toggle('dmi-tight', cw < 160); }).observe(w); } catch (e) {} }
+    try { new MutationObserver(function () { shown(el); }).observe(el, { attributes: true, attributeFilter: ['disabled', 'readonly', 'hidden', 'style', 'type'] }); } catch (e) {}
+  }
+  
+  window.addEventListener('input', function (e) {
+    var el = e.target; if (!el || !el.__dmi) return;
+    var r = raw(el), at = el.selectionStart;
+    if (at === r.length) { var f = fmt(r, /^delete/.test(e.inputType || '')); if (f !== r) { put(el, f); try { el.setSelectionRange(f.length, f.length); } catch (x) {} } }
+    mark(el, false);
+  }, true);
+  window.addEventListener('change', function (e) {   
+    var el = e.target; if (!el || !el.__dmi || el.__dmi.own) return;
+    var r = parse(raw(el)); if (r.v && raw(el) !== r.v) put(el, r.v);
+    el.__dmi.last = el.__dmi.dt ? raw(el) : val(el); mark(el, true);
+  }, true);
+  window.addEventListener('keydown', function (e) {
+    var el = e.target; if (!el || !el.__dmi || e.key !== 'Enter') return;
+    fin(el);
+    if (!el.__dmi.dt && el.dataset.pkwi === undefined) {   
+      e.preventDefault();
+      var g = document.getElementById('go'); if (g && !(el.closest && el.closest('#pkRoot')) && val(el)) g.click();
+    }
+  }, true);
   function scan(root) {
-    if (!root || !root.querySelectorAll) return;
+    if (!root || root.nodeType !== 1) return;
     if (root.tagName === 'INPUT') { enhance(root); return; }
-    var L = root.querySelectorAll('input[type="date"]'); for (var i = 0; i < L.length; i++) enhance(L[i]);
+    var L = root.querySelectorAll('input[type="date"]:not(.dmi-pick),input[data-dt]'); for (var i = 0; i < L.length; i++) enhance(L[i]);
   }
   function start() {
-    addCss(); scan(document);
+    addCss(); scan(document.documentElement);
     try {
       new MutationObserver(function (ms) {
         for (var i = 0; i < ms.length; i++) {
@@ -7387,10 +7706,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
           if (m.type === 'attributes') { if (m.target.tagName === 'INPUT') enhance(m.target); continue; }
           for (var j = 0; j < m.addedNodes.length; j++) { var n = m.addedNodes[j]; if (n.nodeType === 1) scan(n); }
         }
-      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'data-dt'] });
     } catch (e) {}
   }
-  window.DATEIN = { parse: parse, scan: scan, enhance: enhance };
+  window.DATEIN = { v: 2, parse: parse, fmt: fmt, scan: scan, enhance: enhance, value: val };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 </script>
