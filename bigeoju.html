@@ -777,6 +777,7 @@ button.sm{font-size:16px!important}
       <div class="fld"><label>재산 소재지</label><select id="g_loc"><option value="dom">국내 재산</option><option value="forn">국외 재산(증여자 = 거주자)</option></select></div>
       <div class="fld"><label>10년 안 같은 증여자(부모는 합쳐서) 앞선 증여</label><input id="g_prior" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>그 앞선 증여의 산출세액(§58)</label><input id="g_priorTax" inputmode="decimal" placeholder="억"></div>
+      <div class="fld"><label>앞선 증여 재산(국외 재산 → 비거주자 경우)</label><select id="g_priorKind"><option value="" selected>모름 — 합산(두 값)</option><option value="forn">국외 재산(국조법 증여) — 합산</option><option value="dom">국내 재산(상증법 증여) — 합산 안 함</option></select></div>
       <div class="fld"><label>그 앞선 증여 때 낸 세대생략 할증세액 <span class="dfl">비우면 다시 셈 · 영 §46의3②</span></label><input id="g_priorSurcharge" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>합산 안 하는 다른 증여자에게서 이미 쓴 공제</label><input id="g_usedDed" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>혼인·출산 공제 받을 금액(거주자만 · 1억 한도)</label><input id="g_marriageBirth" inputmode="decimal" placeholder="억"></div>
@@ -805,6 +806,8 @@ button.sm{font-size:16px!important}
       <div class="row" style="margin-top:8px">
         <div class="fld"><label>증여재산가액</label><input id="w8_amount" inputmode="decimal" placeholder="억"></div>
         <div class="fld"><label>10년 내 동일인 증여재산 <span class="dfl">없으면 비움</span></label><input id="w8_prior" inputmode="decimal" placeholder="억"></div>
+        <div class="fld"><label>그 앞선 증여의 산출세액(§58) <span class="dfl">없으면 비움</span></label><input id="w8_priorTax" inputmode="decimal" placeholder="억"></div>
+        <div class="fld"><label>앞선 증여 재산(국외 재산 → 비거주자 경우)</label><select id="w8_priorKind"><option value="" selected>모름 — 합산(두 값)</option><option value="forn">국외 재산(국조법 증여) — 합산</option><option value="dom">국내 재산(상증법 증여) — 합산 안 함</option></select></div>
       </div>
       <label class="chk"><input type="checkbox" id="w8_minor"> 수증자 미성년</label>
       <label class="chk"><input type="checkbox" id="w8_skip"> 세대생략 증여(조부모 → 손자녀, 30% 할증)</label>
@@ -1426,6 +1429,9 @@ var HTX = (function () {
     var holdYR = sc.rateFrom ? fullYears(sc.rateFrom, I.saleDate) : holdY;   
     var ntHY = I._ntHoldFrom ? fullYears(I._ntHoldFrom, I.saleDate) : holdY, ntNeed = I._ntNeedY || 2;   
     var resYr = (I.resY || 0) + (I.resM || 0) / 12, resYf = Math.floor(resYr + 1e-9);
+    
+    var spN = I._ntHoldFrom && I._ntHoldFrom < sc.acqDate ? span(I._ntHoldFrom, I.saleDate) : sp, holdFr = spN.y + spN.m / 12;
+    if (I.kind === 'house' && sc.acqDate && I.saleDate && resYr > holdFr + 1e-9) { r.resCut = { input: resYr, hold: holdFr }; resYr = holdFr; resYf = Math.floor(resYr + 1e-9); }
     r.holdY = holdY; r.hold = sp; r.resYr = resYr;
     var isHouse = I.kind === 'house', isLand = I.kind === 'land' || I.kind === 'nonbiz';
     var TB = tableFor(I.saleDate); r.table = TB.y;
@@ -1504,7 +1510,11 @@ var HTX = (function () {
     lt.amt = r.hi ? mulDiv(lt.full, W - HP, W) : lt.full;
     if (lt.reform) { var cap0 = I.saleDate < '2029-01-01' ? 2000000000 : 1000000000, capSh = W > I.sale ? I.sale / W : 1, capLt = Math.floor(cap0 * capSh);
       
-      if (lt.amt > capLt) { lt.capCut = lt.amt - capLt; lt.amt = capLt; lt.why += ' · 주택별 한도 ' + (cap0 / 100000000) + '억원' + (capSh < 1 ? ' × 지분·분할 ' + (Math.round(capSh * 10000) / 100) + '%' : ''); } }
+      if (lt.amt > capLt) { lt.capCut = lt.amt - capLt; lt.amt = capLt; lt.why += ' · 주택별 한도 ' + (cap0 / 100000000) + '억원' + (capSh < 1 ? ' × 지분·분할 ' + (Math.round(capSh * 10000) / 100) + '%' : ''); }
+      
+      var ltOth = Math.max(0, Math.round(+I.ltPrior || 0)) + (I.others || []).reduce(function (s, o) { return s + Math.max(0, Math.round(+(o && o.lt) || 0)); }, 0);
+      if (ltOth > 0) { var capY = Math.max(0, cap0 - ltOth); lt.yearCap = { cap: cap0, other: ltOth, left: capY };
+        if (lt.amt > capY) { lt.yearCut = lt.amt - capY; lt.amt = capY; lt.why += ' · 납세자별 연간 한도 ' + (cap0 / 100000000) + '억원 − 같은 해 다른 양도 공제 ' + Math.round(ltOth).toLocaleString('ko-KR') + '원' + ' = ' + Math.round(capY).toLocaleString('ko-KR') + '원'; } } }
     r.lt = lt;
     r.income = r.taxGain - lt.amt;
     if (+I._incCut > 0) { r.lossCut = Math.min(Math.max(0, r.income), Math.round(+I._incCut)); r.income -= r.lossCut; }   
@@ -1721,12 +1731,13 @@ var HTX = (function () {
 
   function flags(I, out) {
     var f = [], r = out.res;
+    if (r && r.resCut) f.push('거주기간 ' + (Math.round(r.resCut.input * 10) / 10) + '년을 넣었지만 보유기간(' + (Math.round(r.resCut.hold * 10) / 10) + '년) 안의 거주만 셈 → 거주 ' + (Math.round(r.resCut.hold * 10) / 10) + '년으로 계산(소득세법 §95② 표2 「보유기간 중 거주기간」, 시행령 §159의4) — 거주기간을 다시 확인해 주세요');   
     if (I.nonres) f.push(I.emig2y ? '비거주자 양도 · 해외이주 2년 예외 — 비과세만 적용, 12억 초과분은 장기보유특별공제 표1만(소득세법 §121② 단서, 시행령 §180의2① 단서, §154①2호 나·다) · 이민 뒤 새로 산 주택, 상속·증여받은 주택은 예외 안 됨' : '비거주자 양도 — 1세대1주택 비과세, 장기보유특별공제 표2 없음(소득세법 §121② 단서, 시행령 §180의2①) · 법인 등이 사면 양도가액 10%와 양도차익 20% 중 적은 금액 원천징수(§156①5호)');
     if (I.saleDate < '2023-01-01') f.push('2023.1.1. 전 양도분 — ' + (r.table || '') + ' 기본세율표 적용(2021~2022년 표 = 「2026 세금절약 가이드 Ⅱ」 p.63, 2020년 이전은 최고 42%) · 옛 소득세법 §55① 원문은 미대조');
     if (I.saleDate < '2021-12-08' && I.kind === 'house') f.push('2021.12.8. 전 양도분 고가주택 기준 = 9억원(2008.10.7.~ · 그 전 6억원) — hiAt() 로 계산(시행령 §156 옛 판 · 소득세법 부칙 제18578호 §7④ · 원문 확인)');
     if (I.saleDate < R.old21 && (I.kind === 'house' || I.kind === 'ipju')) f.push('2021.5.31. 이전 양도 주택·조합원입주권 : 1년 미만 40%, 1~2년 기본세율(「2026 세금절약 가이드 Ⅱ」 p.61 표) · 옛 소득세법 §104①2호, 3호 원문은 미대조');
     if (I.saleDate < R.old21 && I.kind === 'bunyang') f.push('2021.5.31. 이전 양도 분양권 : 조정대상지역(2018.1.1. 이후 양도) 50%, 그 밖 1년 미만 50%·1~2년 40%·2년 이상 기본세율(옛 §104①1~4호 · 책 53 · 옛 원문 미대조 [확인 필요]) · 조정대상지역이면 bunAdj');
-    if (I.saleDate < R.heavy18 && I.kind === 'house') f.push('2018.1.1. 전 양도분은 이 계산기 범위 밖(세율표, 단기세율 다름)');
+    if (I.saleDate < R.heavy18 && I.kind === 'house') f.push('2018.4.1. 전 양도분 — 다주택 중과(2018.4.1.~) 시작 전이라 그때 세율표·단기세율이 지금과 달라 이 계산기는 참고용(그때 법 원문 확인 [확인 필요])');   
     if (r.heavy && r.heavy.old) f.push('2018.4.1.~2021.5.31. 양도 다주택 중과 가산율(+10%p, +20%p)은 책 p.63 표 기준 · 옛 §104⑦ 원문, 그때 중과 제외 주택 범위는 미대조');
     if (r.heavy && r.heavy.sp09) f.push('2009.3.16.~2012.12.31. 취득 주택 특례 : 재산세제과-1422(2023.12.26.)는 회신일 이후 결정·경정분부터 적용 · 취득일(잔금청산일) 증빙 확인');
     if (r.nt && r.nt.ss) f.push('상생임대주택 요건(직전 임대 1년 6개월 이상, 2021.12.20.~2026.12.31. 체결 상생임대차 임대료 5% 이내 인상, 2년 이상 임대, 임대 종료일부터 1년과 2029.12.31. 중 빠른 날까지 양도, 특례적용신고서 제출) 서류로 확인(시행령 §155의3①, ⑤)');
@@ -1743,7 +1754,7 @@ var HTX = (function () {
     else if (I.temp2) f.push('일시적 2주택 등 특례 요건(종전주택 취득 1년 이상 지난 뒤 신규 취득, 신규 취득일부터 3년 내 종전주택 양도 등) 충족 여부 확인(시행령 §155① · 책 p.230)');
     if (r.heavy && r.heavy.on) f.push('주택 수에서 빼는 주택, 중과 제외 주택(장기임대주택, 지방 기준시가 3억원 이하 등)이 있으면 중과가 아닐 수 있음(책 p.295~317)' + (I.region ? '' : ' · 소재지·기준시가 칸을 넣으면 지방 3억원 이하, 기준시가 1억원 이하는 자동 판정'));
     if (r.heavy && r.heavy.auto) f.push('중과 제외 자동 판정 : ' + r.heavy.why + ' · 소재지(읍·면, 광역시 군 여부), 양도 당시 기준시가, 정비구역 여부를 서류로 확인');
-    if (rf(I) && I.saleDate >= '2027-01-01') f.push('개정법 적용(소득세법·조특법 개정 = 2026.12.2. 국회 통과 · 공포 전, 시행령 미정 · 양도일 기준) : 중과 한시 완화(2027·2028 양도, 보유 2년 이상 · 2026.5.10.~12.31. 양도는 2027년 신고 때), 기본공제 2,500만원(2027~, 10년 거주 30억원 이하 1주택), 장기거주 소득공제(2028~), 비사업용 토지 +20%p·장특 배제(2028~), 거주기간 인정(2028~ · resCredit · 주거이전 최장 4년, 어린이집, 공사기간 50%) · 감면 §71의3 고령자 등 이주, §97의11 매입임대 아파트, §30의8 제3자 사업승계 = 감면 칸(relief.list) · 인별 연간 공제한도는 미반영 · 시행령(보유기간 요건, 공사 사업 범위 등)이 나오면 다시 확인');
+    if (rf(I) && I.saleDate >= '2027-01-01') f.push('개정법 적용(소득세법·조특법 개정 = 2026.12.2. 국회 통과 · 공포 전, 시행령 미정 · 양도일 기준) : 중과 한시 완화(2027·2028 양도, 보유 2년 이상 · 2026.5.10.~12.31. 양도는 2027년 신고 때), 기본공제 2,500만원(2027~, 10년 거주 30억원 이하 1주택), 장기거주 소득공제(2028~), 비사업용 토지 +20%p·장특 배제(2028~), 거주기간 인정(2028~ · resCredit · 주거이전 최장 4년, 어린이집, 공사기간 50%) · 감면 §71의3 고령자 등 이주, §97의11 매입임대 아파트, §30의8 제3자 사업승계 = 감면 칸(relief.list) · 납세자별 연간 공제 한도(10억원, 2028년 20억원) = 같은 해 다른 양도에서 받은 장기거주 소득공제(ltPrior · 다른 양도 lt)를 넣으면 반영(다른 양도를 먼저 뺌 · 시행령 미정 [확인 필요]) · 시행령(보유기간 요건, 공사 사업 범위 등)이 나오면 다시 확인');
     else if (!rf(I) && rfSet(I) && I.saleDate >= '2026-05-10') f.push('⚠ 현행법(종전) 비교 계산 — reform26 끔 : 2026.12.2. 국회 통과 개정법을 넣지 않은 값(비교용)');
     if (I.kind === 'bunyang' && rf(I) && I.saleDate >= '2027-01-01') f.push('공공주택 현물보상 분양권(도심공공주택복합사업 등에 기존주택을 넘기고 받은 권리)이면 조합원입주권으로 보아 §89①4호 1세대1주택 비과세 적용(조특 대안 §97의12 신설 · ' + TGs + ' · 대상 사업·기준일 = 시행령 미정) → 재개발·재건축 입주권 계산(원조합원)으로 다시 계산 [확인 필요]');
     if (I.kind === 'ipju') f.push('원조합원 입주권 : 관리처분계획 인가 전 양도차익분 장기보유특별공제, 청산금 안분은 반영하지 않음(시행령 §166 · 책 p.208~211)');
@@ -5588,12 +5599,17 @@ var NRT = (function () {
       out.non = nd;
     } else {
       
+      
+      
+      
       if (!q.related && (q.foreignLevied || pos(q.foreignTax) > 0)) { out.non = { exempt: true, pay: 0, who: '면제(국조법 §35③ — 비특수관계 + 외국 증여세 부과, 세액 면제 포함)' }; }
       else {
-        var A = giftCore(amt, q, true, 0), B = giftCore(amt, q, false, 0);
+        var pF = q.priorKind === 'dom' ? 0 : prior;
+        var A = giftCore(amt, q, true, pF), B = giftCore(amt, q, false, pF);
         A.who = B.who = '증여자(국조법 §35②)'; A.payer = B.payer = '증여자가 납세의무자 — 대납 개념 없음';
         
         out.non = A; out.nonAlt = B; out.nonAltWhy = '⚠ 공제 없음(처분청·국세청 회신 취지) — 참고 값';
+        if (prior > 0 && q.priorKind !== 'forn' && q.priorKind !== 'dom') { out.nonPriorAlt = giftCore(amt, q, true, 0); out.nonPriorAltWhy = '⚠ 앞선 증여가 국내재산(상증법) 증여면 합산 안 함(조심 2026소1527) — 참고 값'; }
       }
       out.resNote = '거주자 수증 국외재산 = 상증법 §4의2①1호 수증자 납세 · 외국 증여세 §59 공제';
     }
@@ -5689,6 +5705,7 @@ var NRT = (function () {
     
     
     out.local = fl(Math.max(0, out.pay - out.penalty) * 0.1);
+    if (!out.applies) { out.payIf = out.pay; out.localIf = out.local; out.pay = 0; out.local = 0; }   
     out.deadline = '출국일이 속하는 달의 말일부터 3개월(납세관리인 신고 시 다음 해 5월 확정신고 기간) · 보유현황·납세관리인 = 출국일 전날까지';
     if (q.defer && q.payDate && date) {
       var m = +date.slice(5, 7), y = +date.slice(0, 4), e = new Date(Date.UTC(y, m + 3, 0));   
@@ -5849,7 +5866,7 @@ var NRT = (function () {
     var cut = 0, k = q.late, m = n(q.months);
     if (k === 'fix') cut = m <= 6 ? 0.9 : m <= 12 ? 0.7 : m <= 24 ? 0.5 : m <= 48 ? 0.3 : 0;   
     if (k === 'after') cut = m <= 1 ? 0.9 : m <= 6 ? 0.7 : m <= 12 ? 0.5 : m <= 24 ? 0.3 : 0; 
-    out.fine = out.must ? base : 0; out.cutRate = cut; out.fineCut = out.must ? fl(base * (1 - cut)) : 0;
+    out.fine = out.must ? base : 0; out.cutRate = cut; out.fineCut = out.must ? fl(base * (100 - Math.round(cut * 100)) / 100) : 0;   
     out.explain = out.must ? fl(pos(q.unexplained) * 0.10) : 0;                    
     out.publish = out.must && pos(q.miss) > 5000000000;                            
     out.crime = out.must && pos(q.miss) > 5000000000;                              
@@ -5988,7 +6005,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       tr(['납부할 세액', W(x.pay)], 'tot'), tr(['내는 사람', x.who + '<small>' + (x.payer || '') + '</small>'])];
   }
   function runGift() {
-    var q = { amount: eok('g_amount'), rel: raw('g_rel'), loc: raw('g_loc'), prior: eok('g_prior'), priorTax: eok('g_priorTax'), priorSurcharge: raw('g_priorSurcharge') === '' ? '' : eok('g_priorSurcharge'), usedDed: eok('g_usedDed'),
+    var q = { amount: eok('g_amount'), rel: raw('g_rel'), loc: raw('g_loc'), prior: eok('g_prior'), priorTax: eok('g_priorTax'), priorKind: raw('g_priorKind'), priorSurcharge: raw('g_priorSurcharge') === '' ? '' : eok('g_priorSurcharge'), usedDed: eok('g_usedDed'),
       marriageBirth: eok('g_marriageBirth'), foreignTax: eok('g_foreignTax'), donorPays: ok('g_donorPays'), skip: ok('g_skip'), minor: ok('g_minor'),
       jointExcluded: ok('g_jointExcluded'), related: ok('g_related') };
     var r = NRT.gift(q), a = r.res, b = r.non;
@@ -6002,7 +6019,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }
     h += table(['', '거주자 수증', '비거주자 수증'], rows);
     if (r.nonAlt) h += '<p class="err">⚠ 국외재산 → 비거주자 : 증여재산공제를 두고 해석이 갈림 — 공제 적용(위 값 · 국조법 §35⑥ 상증법 §53 준용 · 조심 2016서0113, 2016.03.30.) ' + W(b.pay) + ' / 공제 없음(처분청·국세청 회신 취지) ' + W(r.nonAlt.pay) + ' · 신고 전 세무대리인 확인</p>';   
-    if (q.loc === 'forn') h += '<p class="law">거주자 수증 국외재산 = 수증자가 납세(상증법 §4의2①1호), 외국 증여세는 §59 공제 · 비거주자 수증 국외재산 = 증여자가 납세(국조법 §35②) · 상증법 쪽 증여와 10년 합산 안 함(조심 2026소1527, 2026.08.18.)</p>';
+    if (r.nonPriorAlt) h += '<p class="err">⚠ 참고 — 두 값, 국외재산 → 비거주자 10년 합산 : 앞선 증여도 국외 재산(국조법) 증여면 합산(위 값 · 국조법 §35⑥ 상증법 §47②·§58 준용) / 앞선 증여가 국내 재산(상증법) 증여면 합산 안 함(조심 2026소1527, 2026.08.18.) ' + W(r.nonPriorAlt.pay) + ' — 「앞선 증여 재산」 칸에서 고르면 한 값</p>';   
+    if (q.loc === 'forn') h += '<p class="law">거주자 수증 국외재산 = 수증자가 납세(상증법 §4의2①1호), 외국 증여세는 §59 공제 · 비거주자 수증 국외재산 = 증여자가 납세(국조법 §35②) · 10년 합산 = 앞선 국외 재산(국조법) 증여만, 상증법 쪽 증여와는 합산 안 함(국조법 §35⑥ §47②·§58 준용 · 조심 2026소1527, 2026.08.18.)</p>';
     h += law('· 비거주자 수증 = 국내에 있는 증여재산만 과세(상증법 §4의2①2호) · 증여재산공제는 「거주자가」 받은 경우만(§53) → 비거주자 공제 0 · 혼인·출산 공제(§53의2)도 거주자만<br>· 수증자가 비거주자면 증여자가 연대납세의무(§4의2⑥3호) → 증여자가 낸 증여세는 다시 증여 아님(서면-2020-법령해석재산-5328, 2021.12.10. · 서면-2018-상속증여-2015, 2019.02.11.) · 단, 초과배당 등 §4의2⑥ 단서 증여는 연대납세 없음 → 대납하면 증여(서면-2020-상속증여-5010, 2021.04.28.)<br>· 거주자 수증자를 위해 대신 낸 증여세는 다시 증여 → 대납분까지 합쳐 반복 계산(§47② 10년 합산 · §58 납부세액공제는 이 화면 계산에 넣지 않음, 대납분을 한 건으로 봄)<br>· 거주자가 비거주자에게 국외재산 증여 = 증여자 납세(국조법 §35②) · 비특수관계인 + 외국 증여세 부과면 면제(§35③) · 외국 납부 증여세 공제(§35⑤) · §53 등 준용(§35⑥)<br>· 신고 = 증여받은 날이 속하는 달 말일부터 3개월(§68) · 비거주자 수증은 증여자 주소지 관할<br>· 국세청 「재미납세자가 알아야 할 한·미 세금상식(2026)」 p.265 사례(21억 = 배우자 11억, 자녀 5억씩) 산출세액 거주자 2.5억 / 비거주자 4.6억 = 이 엔진 값과 같음');
     $('o-gift').innerHTML = card('증여세 비교', h);
   }
@@ -6010,9 +6028,10 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
   
   function runHouse() {
     if (!raw('h_acqDate') || !raw('h_saleDate')) { $('o-house').innerHTML = card('주택 양도', '<p class="err">취득일, 양도일 입력 필요</p>'); return; }
+    var adj17 = ok('h_adjAcq') && raw('h_acqDate') < '2017-08-03';   
     var hk = raw('h_kind') || 'house';   
     var q = { kind: hk, related: ok('h_related'), acqKnown: !ok('h_acqUnknown'), y26file: ok('h_y26file') ? true : undefined, sale: eok('h_sale'), acq: eok('h_acq'), exp: eok('h_exp'), acqDate: raw('h_acqDate'), saleDate: raw('h_saleDate'),
-      count: Math.max(1, Math.round(v('h_count'))), resY: Math.floor(v('h_resY')), resM: Math.round((v('h_resY') % 1) * 12), adjAcq: ok('h_adjAcq'), adjSale: ok('h_adjSale'),
+      count: Math.max(1, Math.round(v('h_count'))), resY: Math.floor(v('h_resY')), resM: Math.round((v('h_resY') % 1) * 12), adjAcq: ok('h_adjAcq') && !adj17, adjSale: ok('h_adjSale'),
       emig2y: ok('h_emig2y'), buyerCorp: ok('h_buyerCorp'), prepaid: ok('h_prepaid'), efile: ok('h_efile'), reform26: raw('h_law') === 'cur' ? false : raw('h_law') === 'reform' ? true : undefined };   
     var r = NRT.house(q), a = r.res, b = r.non;
     (window.NRTLAST = window.NRTLAST || {}).house = { t: 'house', q: q, r: r };   
@@ -6032,16 +6051,20 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     if (y26 && !q.y26file) h += '<p class="law">2026.5.10.~10.31. 양도 + 2027년에 신고하면 통과안 부칙 §14② 중과 가산이 붙을 수 있음 → 「2027년에 신고」 칸으로 확인(공포 전)</p>';   
     if (hk !== 'house') h += '<p class="law">' + (hk === 'nonbiz' ? '비사업용 토지 = 기본세율 + 10%p(소득세법 §104①8호) · ' : '') + '주택 외 자산 = 1세대1주택 비과세·해외이주 2년 예외 해당 없음 · 비거주자도 같은 세율·표1(§121②)</p>';
     h += law('· 비거주자 = 1세대1주택 비과세(§89①3호)와 장기보유특별공제 표2(§95② 단서) 배제(소득세법 §121② 단서 · 영 §180의2①) → 표1(보유 3년 6% ~ 15년 30%)<br>· 예외 : 해외이주법상 해외이주 또는 1년 이상 국외 취학·근무로 세대전원 출국 + 출국일 현재 1주택 + 출국일부터 2년 안 양도 = 비과세(영 §154①2호 나·다 · §180의2① 단서) · 현지이주는 영주권 등 취득일을 출국일로 봄 · 12억 초과분은 과세하되 표1만<br>· 이민 뒤 새로 산 주택, 상속·증여받은 주택은 2년 예외 안 됨(책 Q8) · 거주자 → 비거주자 → 거주자면 보유기간 통산(책 Q9)<br>· 양수자가 법인이면 원천징수(§156①5호) · 미리 신고·납부하거나 비과세 증명하면 안 함(§156⑮)<br>· 계산 = 주택양도세_시뮬레이터 엔진 HTX(2026-11-02 비거주자 칸 추가 · 비우면 종전과 같음) · 다주택 중과, 단기세율, 12억 안분은 그 엔진 그대로<br>· 재외국민·외국인이 토지·건물을 팔고 소유권이전등기를 신청할 때 = 부동산등양도신고확인서 제출(소득세법 §108 · 세무서 발급) · 등기 위임·인감(재외공관 확인) 절차는 법무사·재외공관 확인 [확인 필요]');
+    if (adj17) h = '<p class="law">살 때 조정대상지역이지만 2017.8.2. 이전 취득 → 1세대1주택 비과세에 거주 2년 요건 없음(소득세법 시행령 부칙 제28293호, 2017.9.19., §2②1호 · 2017.8.2. 이전 계약금 지급한 무주택 세대도 같음 §2②2호)</p>' + h;   
     $('o-house').innerHTML = card('주택 양도 비교', h);
   }
 
   
   function runStock() {
-    var q = { sale: eok('s_sale'), acq: eok('s_acq'), exp: eok('s_exp'), pct: v('s_pct') / 100, listed: raw('s_listed') === '1', big: ok('s_big'), sme: ok('s_sme'), short: ok('s_short'),
+    var big4 = !ok('s_big') && v('s_pct') >= 4;   
+    var stkNote = big4 ? '<p class="err">⚠ 참고 — 지분율 ' + v('s_pct') + '% : 4% 이상이면 상장(코스피 1%, 코스닥 2%, 코넥스 4%), 비상장(4%) 모두 대주주(소득세법 시행령 §157①·②, §167의8①2호 · 직전 사업연도 말 기준) → 대주주로 계산함</p>'
+      : (!ok('s_big') && raw('s_listed') === '1' && v('s_pct') >= 1 ? '<p class="err">⚠ 참고 — 지분율 ' + v('s_pct') + '% : 코스피 1%, 코스닥 2% 이상(또는 시가총액 50억원 이상)이면 대주주(영 §157①·②) · 해당하면 「대주주」를 체크해 다시 계산</p>' : '');
+    var q = { sale: eok('s_sale'), acq: eok('s_acq'), exp: eok('s_exp'), pct: v('s_pct') / 100, listed: raw('s_listed') === '1', big: ok('s_big') || big4, sme: ok('s_sme'), short: ok('s_short'),
       reRich: ok('s_reRich'), reStock: ok('s_reStock'), treaty: ok('s_treaty'), acqKnown: !ok('s_acqUnknown'), market: raw('s_market') };   
     var r = NRT.stock(q), a = r.res, b = r.non;
     (window.NRTLAST = window.NRTLAST || {}).stock = { t: 'stock', q: q, r: r };   
-    var h = vs('거주자로 양도', a.total, a.why, '비거주자로 양도', b.total, b.why) +
+    var h = stkNote + vs('거주자로 양도', a.total, a.why, '비거주자로 양도', b.total, b.why) +
       table(['', '거주자', '비거주자'], [
         tr(['양도차익', W(r.gain), W(r.gain)]), tr(['과세표준', W(a.base), b.base != null ? W(b.base) : '— (원천징수)']),
         tr(['소득세', W(a.nat), W(b.nat)]), tr(['지방소득세', W(a.local), W(b.local)]), tr(['합계', W(a.total), W(b.total)], 'tot'),
@@ -6088,12 +6111,13 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }
     var r = NRT.exitTax(q);
     (window.NRTLAST = window.NRTLAST || {}).exit = { t: 'exit', q: q, r: r };   
-    var head = r.applies ? '<div class="verdict ng">국외전출세 대상</div>' : '<div class="verdict ok">대상 아님 — ' + (!r.req.resid ? '출국 전 10년 중 국내 5년 미만' : '직전 연도 말 대주주 아님') + '</div>';
+    var head = r.applies ? '<div class="verdict ng">국외전출세 대상 — 낼 세금 ' + W(r.pay + r.local) + '(양도소득세 + 지방소득세) · 출국한 달 말일부터 3개월 안에 신고·납부</div>' : '<div class="verdict ok">대상 아님 — ' + (!r.req.resid ? '출국 전 10년 중 국내 5년 미만' : '직전 연도 말 대주주 아님') + '</div>';
     var it = r.items.map(function (x) { return tr([x.name + (x.foreign ? ' <span class="tag na">국외</span>' : ''), W(x.value), W(x.gain), x.out ? '<span class="tag na">2026년 출국분 제외</span>' : (x.foreign ? (x.sme ? '10%' : '20%') : '20~25%')]); });
     var h = head + table(['주식', '출국일 시가', '양도차익', '세율'], it.length ? it : [tr(['—', '', '', ''])]) +
       table(['', '금액'], [tr(['양도소득금액', W(r.income)]), tr(['− 기본공제 250만', W(r.ded)]), tr(['= 과세표준', W(r.base) + (r.baseF ? '<small>국내 ' + W(r.baseD) + ' / 국외 ' + W(r.baseF) + '</small>' : '')], 'sub'),
-        tr(['산출세액', W(r.calc)]), tr(['− 조정공제(§118의12)', W(r.adjust)]), tr(['− 외국납부세액공제(§118의13)', W(r.foreignCredit)]), tr(['− 국내원천 원천징수 공제(§118의14)', W(r.nrCredit)]),
-        tr(['+ 보유현황 미신고 가산(액면가 × 2%)', W(r.penalty)]), tr(['납부할 양도소득세', W(r.applies ? r.pay : 0)], 'tot'), tr(['지방소득세(10%)', W(r.applies ? r.local : 0) + '<small>지방세법 §103의3⑧(국세의 10% · 미신고 가산세는 국세에만 · 2026-12-12 BG-EXITLOC)</small>'])]);
+        tr(['산출세액' + (r.applies ? '' : '(대상이었다면)'), W(r.calc) + (r.applies ? '' : '<small>참고 — 대상이 아니라 내지 않음</small>')]), tr(['− 조정공제(§118의12)', W(r.adjust)]), tr(['− 외국납부세액공제(§118의13)', W(r.foreignCredit)]), tr(['− 국내원천 원천징수 공제(§118의14)', W(r.nrCredit)]),
+        tr(['+ 보유현황 미신고 가산(액면가 × 2%)', W(r.penalty)]), tr(['납부할 양도소득세', W(r.applies ? r.pay : 0)]), tr(['지방소득세(10%)', W(r.applies ? r.local : 0) + '<small>지방세법 §103의3⑧(국세의 10% · 미신고 가산세는 국세에만 · 2026-12-12 BG-EXITLOC)</small>']),
+        tr(['낼 세금 합계(양도소득세 + 지방소득세)', W(r.applies ? r.pay + r.local : 0)], 'tot')]);   
     if (r.defer && r.applies) h += '<p>납부유예 : 신고기한 ' + r.defer.due + ' 다음 날부터 ' + r.defer.days + '일 × 연 ' + (Math.round((r.defer.rate != null ? r.defer.rate : 0.031) * 100000) / 1000) + '% → 이자상당액 ' + W(r.defer.interest) + ' · 유예 한도 ' + r.defer.years + '년(그 안에 안 팔면 5년 되는 달 말일부터 3개월 안에 납부)</p>';
     if (!r.withForeign && r.items.some(function (x) { return x.foreign; })) h += '<p class="law">국외주식 : 2027.1.1. 이후 출국분부터 대상(법률 제21221호 부칙 §1 2호, §8) · 이 출국일엔 빠짐</p>';
     h += '<p class="law">신고 : ' + r.deadline + '</p>' +
@@ -6108,13 +6132,13 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
 
   
   var NOLOCAL = ['미국', '필리핀', '남아프리카공화국', '콜롬비아'];
-  var sel = $('d_country');
+  var sel = $('d_country'), dAuto = null;   
   sel.innerHTML = '<option value="">조약 없음 / 직접 입력</option>' + TREATY.map(function (t, i) { return '<option value="' + i + '">' + t.n + '</option>'; }).join('');
   function showTreaty() {
     var i = sel.value, k = raw('d_kind');
-    if (i === '') { $('d_note').textContent = '조약이 없으면 국내 세율(배당 20%, 이자 20%, 국가·내국법인 채권 이자 14%) + 지방소득세 10% 별도'; return; }
+    if (i === '') { if (dAuto !== null && String($('d_rate').value).trim() === dAuto) { $('d_rate').value = ''; $('d_inclLocal').checked = true; } dAuto = null; $('d_note').textContent = '조약이 없으면 국내 세율(배당 20%, 이자 20%, 국가·내국법인 채권 이자 14%) + 지방소득세 10% 별도'; return; }
     var t = TREATY[+i];
-    $('d_rate').value = (k === 'div' ? t.d : t.i);
+    $('d_rate').value = (k === 'div' ? t.d : t.i); dAuto = String($('d_rate').value).trim();
     $('d_inclLocal').checked = NOLOCAL.indexOf(t.n) < 0;
     $('d_note').textContent = t.n + ' · 배당 「' + t.dt + '」 · 이자 「' + t.it + '」 · 개인 주주 기준 「기타」 세율을 넣음 — 법인 주주 지분 요건, 수익적 소유자, 조약 남용 방지 조항은 조약 원문 확인(「외국법인 및 외국인투자기업 납세안내(2026)」 부록3, 2026.1. 현재)';
   }
@@ -6457,7 +6481,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
   };
   function runG8() {
     var key = raw('w8_donor') + ',' + raw('w8_donee') + ',' + raw('w8_loc'), id = Object.keys(G8).filter(function (x) { return G8[x].k === key; })[0], c = G8[id];
-    var amt0 = eok('w8_amount'), mkQ = function (loc) { return { amount: amt0, rel: raw('w8_rel') === 'asc' && ok('w8_minor') ? 'ascMinor' : raw('w8_rel'), loc: loc, prior: eok('w8_prior'), priorTax: 0, usedDed: 0, marriageBirth: 0, foreignTax: 0, foreignLevied: ok('w8_unrel'),   
+    var amt0 = eok('w8_amount'), mkQ = function (loc) { return { amount: amt0, rel: raw('w8_rel') === 'asc' && ok('w8_minor') ? 'ascMinor' : raw('w8_rel'), loc: loc, prior: eok('w8_prior'), priorTax: eok('w8_priorTax'), priorKind: raw('w8_priorKind'), usedDed: 0, marriageBirth: 0, foreignTax: 0, foreignLevied: ok('w8_unrel'),   
         donorPays: raw('w8_pay') === 'donor', skip: ok('w8_skip'), minor: ok('w8_minor'), jointExcluded: false, related: !ok('w8_unrel') }; };
     
     var pay8 = {}; if (amt0 > 0) Object.keys(G8).forEach(function (x) { var k = G8[x].k.split(','); if (x === 'H') { pay8[x] = 0; return; } var r8 = NRT.gift(mkQ(k[2])); pay8[x] = (k[1] === 'r' ? r8.res : r8.non).pay || 0; });
@@ -6474,11 +6498,12 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       var r = NRT.gift(q), side = raw('w8_donee') === 'r' ? r.res : r.non;
       h += '<h3 style="margin-top:12px">세액 (증여세 시뮬레이터 엔진 그대로)</h3>' + '<div class="big">' + W(side.pay) + '<small>' + (side.exempt ? side.who : (side.payer || '')) + '</small></div>' + table(['', '금액'], giftRows(side));
       if (raw('w8_donee') === 'n' && raw('w8_loc') === 'forn' && r.nonAlt) h += '<p class="err">⚠ 위 값 = 증여재산공제 적용(국조법 §35⑥ §53 준용 · 조심 2016서0113) · 공제 없음 해석(처분청·국세청 회신)이면 ' + W(r.nonAlt.pay) + ' — 두 값 다 보고 결정</p>';   
+      if (raw('w8_donee') === 'n' && raw('w8_loc') === 'forn' && r.nonPriorAlt) h += '<p class="err">⚠ 참고 — 두 값 : 위 값 = 10년 내 앞선 증여 합산(국조법 §35⑥ → 상증법 §47②·§58 준용 · 앞선 증여도 국외 재산 증여일 때) · 앞선 증여가 국내 재산(상증법 증여)이면 합산 안 함(조심 2026소1527, 2026.08.18.) ' + W(r.nonPriorAlt.pay) + ' — 「앞선 증여 재산」 칸에서 고르면 한 값</p>';   
       if (raw('w8_donor') === 'n') h += '<p class="law">증여자가 비거주자여도 수증자 기준으로 계산이 같음(공제는 수증자가 거주자일 때만), 엔진 화면 이름의 「증여자 = 거주자」는 무시</p>';
       if (raw('w8_pay') === 'donor' && (id === 'A' || id === 'B' || id === 'E' || id === 'F')) h += '<p class="err">수증자가 거주자라 연대납세 사유가 없음 → 대신 낸 세금이 다시 증여로 더해진 값</p>';
     } else if (id !== 'H') h += '<p class="src">금액을 넣으면 세액까지 계산</p>';
     h += '<h3 style="margin-top:12px">8가지 한눈에' + (amt0 > 0 ? ' (세금 적은 순)' : '') + '</h3>' + (amt0 > 0 ? '<p class="src">세액 = 위 조건(관계, 미성년, 세대생략, 대납 등)은 그대로 두고 증여자, 수증자 거주 구분과 재산 소재지만 바꿔 계산 · H는 한국 과세 없음</p>' : '') + table(['경우', '한국 과세' + (amt0 > 0 ? ' / 세액' : ''), '납세의무자'], rows) +
-      law('· 거주자, 비거주자 = 증여일 현재 한국 상증법 기준(§2 8호), 비거주자 수증 = 국내 재산만 과세(§4의2①2호)<br>· 연대납세 대납이 증여가 아니라는 예규는 모두 「거주자 증여자 → 비거주자 수증자」 사안<br>· 해외 재산 → 비거주자(D) : 수증자가 특수관계인이 아니고 외국에서 증여세가 부과되면 납부의무 면제(국제조세조정법 §35③), 상증법 증여와 10년 합산 안 함(조심 2026소1527)');
+      law('· 거주자, 비거주자 = 증여일 현재 한국 상증법 기준(§2 8호), 비거주자 수증 = 국내 재산만 과세(§4의2①2호)<br>· 연대납세 대납이 증여가 아니라는 예규는 모두 「거주자 증여자 → 비거주자 수증자」 사안<br>· 해외 재산 → 비거주자(D) : 수증자가 특수관계인이 아니고 외국에서 증여세가 부과되면 납부의무 면제(국제조세조정법 §35③), 10년 합산 = 앞선 국외 재산(국조법) 증여만, 상증법 증여(국내 재산 등)와는 합산 안 함(국조법 §35⑥ §47②·§58 준용 · 조심 2026소1527)');
     $('o-g8').innerHTML = card('증여 8가지 판정', h);
   }
 
@@ -6907,8 +6932,10 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       ['minor', '받는 사람이 미성년인가요', YN],   
       ['skip', '할아버지·할머니가 손자녀에게 주는 증여(세대생략)인가요', YN],
       ['unrel', '[국외→비거주자] 가족 등 특수관계가 아니고, 외국에서 증여세가 부과되나요(세액 면제 포함)', YN],
-      ['prior', '10년 안에 같은 사람(부부는 한 사람으로)에게 받은 증여재산은 얼마예요?(없으면 비움)', 'num', '억']],
-      go: function (a) { ['donor', 'donee', 'loc', 'rel', 'pay'].forEach(function (k) { if (a[k]) setChip('w8_' + k, a[k]); }); sv('w8_amount', a.amount || ''); sv('w8_minor', a.minor === '1'); sv('w8_skip', a.skip === '1'); sv('w8_unrel', a.unrel === '1' && a.loc === 'forn' && a.donee === 'n'); sv('w8_prior', a.prior || ''); return 'g8'; } },
+      ['prior', '10년 안에 같은 사람(부부는 한 사람으로)에게 받은 증여재산은 얼마예요?(없으면 비움)', 'num', '억'],
+      ['pKind', '[국외→비거주자] 10년 안 앞선 증여 재산은 어디에 있었어요?', [['국외 재산(국조법 증여)', 'forn'], ['국내 재산(상증법 증여)', 'dom'], ['모름, 앞선 증여 없음', 'unk']]],   
+      ['pTax', '그 앞선 증여 때 산출세액은 얼마예요?(없으면 비움)', 'num', '억']],
+      go: function (a) { ['donor', 'donee', 'loc', 'rel', 'pay'].forEach(function (k) { if (a[k]) setChip('w8_' + k, a[k]); }); sv('w8_amount', a.amount || ''); sv('w8_minor', a.minor === '1'); sv('w8_skip', a.skip === '1'); sv('w8_unrel', a.unrel === '1' && a.loc === 'forn' && a.donee === 'n'); sv('w8_prior', a.prior || ''); sv('w8_priorTax', a.pTax || ''); sv('w8_priorKind', a.pKind === 'forn' || a.pKind === 'dom' ? a.pKind : ''); return 'g8'; } },
     { g: '한국 세금', k: 'inh', l: '상속세', q: [
       ['who', '피상속인(돌아가신 분)은 거주자였어요, 비거주자였어요?', RN],
       ['dom', '국내 상속재산은 얼마예요?', 'num', '억'], ['forn', '국외 상속재산은 얼마예요?', 'num', '억'], ['debt', '국내 재산에 담보로 잡힌 채무는 얼마예요?', 'num', '억'],
@@ -7108,10 +7135,10 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     if (Array.isArray(t)) h += '<div class="pk-wo">' + t.map(function (o) { return '<button type="button" class="' + (v === o[1] ? 'on' : '') + '" data-wzv="' + esc(o[1]) + '"><span>' + esc(o[0]) + '</span></button>'; }).join('') + '</div>';
     else {
       var inp;
-      if (t === 'num') inp = '<div class="pk-wm"><input type="number" inputmode="decimal" data-a="' + id + '" value="' + esc(v || '') + '" placeholder="0"><span>' + esc(wzUnit(q)) + '</span></div>' + (q[3] === '억' ? '<div class="pk-we" id="wzWe">' + esc(wzEokTxt(v)) + '</div>' : '');   
+      if (t === 'num') inp = '<div class="pk-wm"><input type="text" inputmode="decimal" autocomplete="off" data-a="' + id + '" value="' + esc(v || '') + '" placeholder="0"><span>' + esc(wzUnit(q)) + '</span></div>' + (q[3] === '억' ? '<div class="pk-we" id="wzWe">' + esc(wzEokTxt(v)) + '</div>' : '');   
       else if (t === 'date') inp = '<input type="date" data-a="' + id + '" value="' + esc(v || '') + '">';
       else inp = '<select data-a="' + id + '" class="pk-wsel">' + $(t === 'stt' ? 'm_stt' : 'd_country').innerHTML + '</select>';
-      h += '<div class="pk-wi">' + inp + '</div><div class="pk-wn"><button type="button" class="pk-go" data-wznext="1">' + (wzStep < N - 1 ? '다음' : '결과 보기') + '</button></div><div class="pk-wer" id="wzErr"></div>';
+      h += '<div class="pk-wi">' + inp + '</div><div class="pk-wn"><button type="button" class="pk-go" data-wznext="1">' + (wzStep < N - 1 && !wzEd ? '다음' : '결과 보기') + '</button></div><div class="pk-wer" id="wzErr"></div>';
     }
     h += '<div class="pk-wn"><button type="button" class="pk-wz0" data-wzskip="1">모르겠어요 — 비워 두고 ' + (wzStep < N - 1 ? '다음' : '결과 보기') + '(화면 기본값)</button></div>';
     box.innerHTML = h;
@@ -7134,7 +7161,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     R.line = (c ? c.textContent.replace(/^결론/, '').trim() : err ? err.textContent.trim() : '').replace(/ · /g, ', ');
     R.cls = c && c.classList.contains('ng') ? ' ng' : c && c.classList.contains('ok') ? ' ok' : '';
     var rows = [], tbs = [].filter.call(o.querySelectorAll('table'), function (x) { return /\d원/.test(x.textContent); }), tb = tbs[0];   
-    if (tb) [].forEach.call(tb.querySelectorAll('tr'), function (r) { var td = r.querySelectorAll('td'); if (td.length < 2) return; var x = td[col && col < td.length ? col : td.length - 1].textContent.trim(); if (!/^-?[\d,]+원$/.test(x)) return; var n = +x.replace(/[^\d-]/g, ''); rows.push({ l: td[0].textContent.trim().replace(/\(.*$/, ''), n: n, tot: r.classList.contains('tot') }); });
+    for (var ti = 0; ti < tbs.length && !rows.length; ti++) [].forEach.call(tbs[ti].querySelectorAll('tr'), function (r) { var td = r.querySelectorAll('td'); if (td.length < 2) return; var x = td[col && col < td.length ? col : td.length - 1].textContent.trim(); if (!/^-?[\d,]+원$/.test(x)) return; var n = +x.replace(/[^\d-]/g, ''); rows.push({ l: td[0].textContent.trim().replace(/\(.*$/, ''), n: n, tot: r.classList.contains('tot') }); });   
     var mx = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.n); }).concat([1]));
     R.rows = rows.filter(function (r) { return r.n; }).slice(0, 6);
     if (col) (function () { var t0 = rows.filter(function (r) { return r.tot && r.n; })[0]; if (t0 && R.rows.indexOf(t0) < 0) R.rows = R.rows.slice(0, 5).concat([t0]); })();   
@@ -7142,8 +7169,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     var d = o.querySelector('details.calcdet'); if (d) { var k = d.cloneNode(true), s = k.querySelector('summary'); if (s) s.remove(); R.det = k.innerHTML; } else R.det = o.innerHTML;
     return R;
   }
-  function wzDef(q) { var x = wzAns[q[0]]; return x === undefined || (x === '' && !(Array.isArray(q[2]) && q[2].some(function (o) { return o[1] === ''; }))); }   
-  function wzLab(q) { if (wzHas(q[0])) return wzShow(q, q[0]); if (!wzDef(q)) { var o = q[2].filter(function (o) { return o[1] === ''; })[0]; return o[0]; } return '모름(비워 둠)'; }
+  function wzDef(q) { var x = wzAns[q[0]]; return x === undefined || (x === '' && !(q[2] === 'cty' || Array.isArray(q[2]) && q[2].some(function (o) { return o[1] === ''; }))); }      
+  function wzLab(q) { if (wzHas(q[0])) return wzShow(q, q[0]); if (!wzDef(q)) { if (q[2] === 'cty') return '조약 없음'; var o = q[2].filter(function (o) { return o[1] === ''; })[0]; return o[0]; } return '모름(비워 둠)'; }
   function wzResult(w) {
     var box = $('wzQs'), Q = wzQ(w), t;
     $('wzLive').classList.add('hide');
@@ -7160,7 +7187,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
         (R.rows && R.rows.length ? '<ul class="pk-wl">' + R.rows.filter(function (r) { return r !== big; }).map(function (r) { return '<li>' + esc(r.l) + ' ' + esc(r.n.toLocaleString('ko-KR')) + '원</li>'; }).join('') + '</ul>' : '') + '</div>';
       var sk = Q.filter(function (q) { return wzDef(q); }).map(function (q) { return wzTitle(q); });
       if (sk.length) x += '<div class="pk-wdf"><b>[기본값으로 둔 것]</b> (질문형, 비워 둔 질문 = 아래 칸 기본값)<br>' + sk.map(esc).join('<br>') + '</div>';
-      if (Q.length) x += '<div class="pk-wa"><h4>내 답</h4><ul>' + Q.map(function (q, i) { return '<li><span>' + esc(wzTitle(q)) + ' <b>' + esc(wzHas(q[0]) ? wzShow(q, q[0]) : '모름(비워 둠)') + '</b></span><button type="button" data-wzed="' + i + '">고치기</button></li>'; }).join('') + '</ul></div>';
+      if (Q.length) x += '<div class="pk-wa"><h4>내 답</h4><ul>' + Q.map(function (q, i) { return '<li><span>' + esc(wzTitle(q)) + ' <b>' + esc(wzLab(q)) + '</b></span><button type="button" data-wzed="' + i + '">고치기</button></li>'; }).join('') + '</ul></div>';
       x += '<details class="pk-wd"><summary>자세히(계산 내역)</summary><div class="pk-wdet">' + R.det + '</div></details>';
       if (window.NRTXL && NRTXL.XLT[t]) x += '<button type="button" class="pk-go pk-xl" data-nrtxl="' + t + '">엑셀 받기 (수식)</button><div class="pk-xlm nrtxl-m"></div>';
       else if (window.TXTBL && $('o-' + t)) x += '<button type="button" class="pk-go pk-xl" data-nrttb="' + t + '">엑셀 받기 (결과표)</button><div class="pk-xlm nrttb-m"></div>';      
@@ -7170,6 +7197,15 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }, 60);
   }
   
+  
+  function wzNorm(q, x) {
+    x = String(x == null ? '' : x).replace(/\s+/g, ''); if (x === '') return { v: '' };
+    if (q[3] === '억') x = x.replace(/억원?$/, ''); else if (q[3] === '$') x = x.replace(/^\$|\$$|달러$/g, ''); else if (q[3]) x = x.split(q[3]).join('');
+    if (/,/.test(x)) { if (q[3] === '억') return { err: '억 칸은 쉼표 없이 넣어 주세요(예 25.5 = 25억 5,000만원)' }; if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(x)) x = x.replace(/,/g, ''); else return { err: '숫자만 넣어 주세요' }; }
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(x)) return { err: '숫자만 넣어 주세요' + (q[3] === '억' ? ' — 예 25.5(억원)' : '') };
+    return { v: x };
+  }
+  var wzFar = '', wzEd = false;
   var WZ_ORD = [['ad', 'sd', '취득일', '양도일'], ['dA', 'gD', '증여자 취득일', '증여일'], ['gD', 'sD', '증여일', '양도일'], ['dA', 'sD', '증여자 취득일', '양도일']];
   function wzChk(id, x) {
     var Q = wzQ(wzW()), q = Q.filter(function (y) { return y[0] === id; })[0]; if (!q) return '';
@@ -7183,6 +7219,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }
     if (q[2] !== 'date') return '';
     var has = function (k) { return Q.some(function (y) { return y[0] === k; }) && wzAns[k]; }, t = function (d) { return d.replace(/-/g, '.') + '.'; };
+    if (x > (new Date().getFullYear() + 30) + '-12-31' && wzFar !== id + x) { wzFar = id + x; return '먼 미래 날짜예요(' + t(x) + ') — 맞으면 「다음」을 한 번 더 눌러 주세요'; }
     for (var i = 0; i < WZ_ORD.length; i++) {
       var o = WZ_ORD[i];
       if (id === o[0] && has(o[1]) && x > wzAns[o[1]]) return o[2] + '이 ' + o[3] + '(' + t(wzAns[o[1]]) + ')보다 늦어요 — 날짜를 확인해 주세요';
@@ -7190,7 +7227,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }
     return '';
   }
-  function wzNextStep() { var w = wzW(); if (!w) return; if (wzStep < wzQ(w).length - 1) wzStep++; else wzDone = true; wzDraw(); var r = $('wiz'); if (r && r.getBoundingClientRect().top < 0) r.scrollIntoView({ block: 'start' }); }
+  function wzNextStep() { var w = wzW(); if (!w) return; if (wzEd) { wzEd = false; wzDone = true; } else if (wzStep < wzQ(w).length - 1) wzStep++; else wzDone = true; wzDraw(); var r = $('wiz'); if (r && r.getBoundingClientRect().top < 0) r.scrollIntoView({ block: 'start' }); }
   $('wzQs').addEventListener('click', function (ev) {
     var b = ev.target.closest('button'); if (!b) return; var d = b.dataset;
     if (d.wzg !== undefined) { wzGrp = +d.wzg; wzDraw(); return; }
@@ -7200,12 +7237,14 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     if (d.wznext) { var f = $('wzQs').querySelector('[data-a]');
       
       if (f && f.classList.contains('dm-date')) { var r9 = ''; try { r9 = String(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(f)).trim(); } catch (e9) {} if (r9 && !f.value) { $('wzErr').textContent = '날짜를 숫자 8자리로 넣어 주세요(예 20150302) — 모르면 「모르겠어요」'; return; } }
+      if (f && f.closest && f.closest('.pk-wm')) { var nz = wzNorm(wzQ(wzW())[wzStep], f.value); if (nz.err) { $('wzErr').textContent = nz.err; return; } f.value = nz.v; }
       if (f) { var ve = wzChk(f.dataset.a, f.value); if (ve) { $('wzErr').textContent = ve; return; } wzAns[f.dataset.a] = f.value; } wzNextStep(); return; }
     if (d.wzskip) { var q = wzQ(wzW())[wzStep]; delete wzAns[q[0]]; wzNextStep(); return; }
+    if (d.wzback || d.wzhome || d.wzre || d.wzk) wzEd = false;
     if (d.wzback) { if (wzDone) { wzDone = false; wzStep = Math.max(0, wzQ(wzW()).length - 1); } else if (wzStep > 0) wzStep--; else wzCur = null; if (!wzQ(wzW() || { q: [] }).length) wzCur = null; wzDraw(); return; }
     if (d.wzhome) { wzCur = null; wzDone = false; wzStep = 0; wzDraw(); return; }
     if (d.wzre) { wzAns = {}; wzStep = 0; wzDone = false; wzDraw(); return; }
-    if (d.wzed !== undefined) { wzStep = +d.wzed; wzDone = false; wzDraw(); return; }
+    if (d.wzed !== undefined) { wzStep = +d.wzed; wzDone = false; wzEd = true; wzDraw(); return; }
   });
   function wzEokTxt(x) { x = String(x == null ? '' : x).trim(); if (!/^\d*\.?\d*$/.test(x) || x === '' || x === '.') return ''; var p = x.split('.'), m = Number(p[0] || '0') * 10000 + Number(((p[1] || '') + '0000').slice(0, 4)); if ((p[1] || '').length > 4 && +(p[1] || '').charAt(4) >= 5) m += 1; if (!(m > 0)) return ''; var e = Math.floor(m / 10000), r = m % 10000; return '= ' + (e ? e.toLocaleString('ko-KR') + '억' : '') + (r ? (e ? ' ' : '') + r.toLocaleString('ko-KR') + '만' : '') + '원'; }
   $('wzQs').addEventListener('input', function (ev) { var e = ev.target, w = $('wzWe'); if (w && e.dataset && e.dataset.a) w.textContent = wzEokTxt(e.value); });
@@ -7229,10 +7268,31 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
   
 
   var RUN = { res: runRes, crit: runCrit, treaty: runTreaty, inh: runInh, gift: runGift, g8: runG8, house: runHouse, stock: runStock, exit: runExit, mv: runMv, div: runDiv, fa: runFa, us: runUs, ustax: runUstax, cfc: runCfc, rent: runRent };
+  
+  function xChk(k) {
+    var sec = $('t-' + k), M = [], W8 = [], lab = function (e) { var f = e.closest('.fld'), l = f && f.querySelector('label'); return l && l.firstChild ? l.firstChild.textContent.replace(/\s+/g, ' ').trim() : e.id; };
+    if (sec) [].forEach.call(sec.querySelectorAll('input[placeholder="억"]'), function (e) { var x = String(e.value).replace(/,/g, '').trim(); if (x === '') return; var n0 = parseFloat(x);
+      if (!isFinite(n0) || !/^-?(\d+\.?\d*|\.\d+)$/.test(x)) M.push('숫자만 넣어 주세요(억 단위 · 예 25.5) — ' + lab(e));
+      else if (n0 < 0) M.push('0 이상으로 넣어 주세요 — ' + lab(e));
+      else if (n0 > 1000000) M.push('금액이 너무 커요 — 억 단위 칸이에요(예 25 = 25억원), 100조원(1,000,000억) 이하로 넣어 주세요 · ' + lab(e)); });
+    if (k === 'house') {
+      if (raw('h_sale') === '') M.push('양도가액을 넣어 주세요');
+      if (raw('h_acqDate') && raw('h_saleDate') && raw('h_acqDate') > raw('h_saleDate')) M.push('취득일이 양도일보다 늦어요 — 날짜를 확인해 주세요');
+      if (raw('h_acq') === '' && raw('h_sale') !== '') W8.push('취득가액 빈칸 = 0원으로 계산했어요 — 아는 값을 넣으면 정확해져요');
+    }
+    if (k === 'stock') { if (raw('s_sale') === '') M.push('양도가액을 넣어 주세요'); if (raw('s_acq') === '' && raw('s_sale') !== '') W8.push('취득가액 빈칸 = 0원으로 계산했어요'); if (v('s_pct') > 100 || v('s_pct') < 0) M.push('지분율은 0~100% 사이로 넣어 주세요'); }
+    if (k === 'rent') {
+      var nh = raw('r_houses'), nb = raw('r_bigHouses');
+      if (nh !== '' && nb !== '' && v('r_bigHouses') > v('r_houses')) M.push('12억 넘는 집 수(' + v('r_bigHouses') + '채)가 전체 집 수(' + v('r_houses') + '채)보다 많아요');
+      if (nh !== '' && v('r_houses') === 0 && (v('r_hMon') > 0 || v('r_hDep') > 0)) M.push('집 수가 0채인데 집 월세·보증금이 있어요 — 집 수를 넣거나 비워 두세요(빈칸 = 1채)');
+    }
+    return { stop: M, warn: W8 };
+  }
   document.querySelectorAll('[data-run]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var k = b.dataset.run;
-      try { RUN[k](); } catch (e) { $('o-' + k).innerHTML = card('오류', '<p class="err">' + e.message + '</p>'); console.error(e); }
+      var k = b.dataset.run, xc = xChk(k);
+      if (xc.stop.length) { $('o-' + k).innerHTML = card('입력 확인', xc.stop.map(function (m) { return '<p class="err">' + m + '</p>'; }).join('')); var o0 = $('o-' + k); if (o0 && o0.scrollIntoView) o0.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      try { RUN[k](); if (xc.warn.length && $('o-' + k).firstElementChild) $('o-' + k).firstElementChild.insertAdjacentHTML('afterbegin', xc.warn.map(function (m) { return '<p class="err">⚠ 참고 — ' + m + '</p>'; }).join('')); } catch (e) { $('o-' + k).innerHTML = card('오류', '<p class="err">' + e.message + '</p>'); console.error(e); }
       var o = $('o-' + k); if (o && o.scrollIntoView) o.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   });
@@ -7360,6 +7420,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     g_loc: ['주는 재산이 한국 안인지 밖인지', '', '', 'n'],
     g_prior: ['10년 안 같은 사람에게 이미 받은 증여', '3년 전 아버지에게 2억 = 2', '부모는 한 사람으로 합쳐서 봄', 'o:0'],
     g_priorTax: ['그 앞선 증여 때 계산된 산출세액', '', '', 'o:0'],
+    g_priorKind: ['앞선 증여 재산이 국외였는지(국외 재산 → 비거주자 경우)', '국외 재산', '국외면 합산, 국내면 합산 안 함', 'o:모름 = 두 값'],
     g_priorSurcharge: ['그 앞선 증여 때 낸 세대생략 할증세액', '', '이번 할증에서 뺌(영 §46의3②)', 'o:다시 셈'],
     g_usedDed: ['다른 사람에게 받을 때 이미 쓴 증여재산공제', '', '', 'o:0'],
     g_marriageBirth: ['혼인, 출산 공제로 받을 금액', '1억 = 1', '거주자만, 1억 한도', 'o:0'],
@@ -7372,6 +7433,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     
     w8_amount: ['주는 재산의 평가액', '10억 = 10', '', 'n'],
     w8_prior: ['10년 안 같은 사람에게 받은 증여', '', '', 'o:0'],
+    w8_priorTax: ['그 앞선 증여 때 계산된 산출세액', '', '', 'o:0'],
+    w8_priorKind: ['앞선 증여 재산이 국외였는지(국외 재산 → 비거주자 경우)', '국외 재산', '국외면 합산, 국내면 합산 안 함', 'o:모름 = 두 값'],
     w8_minor: ['받는 사람이 미성년이면 체크', '', ''],
     w8_skip: ['조부모 → 손자녀 증여면 체크', '', ''],
     w8_unrel: ['가족이 아닌 사이 + 외국에서 증여세를 냈으면 체크', '', '이때만 국외재산 증여의 한국 증여세가 면제될 수 있음'],
@@ -7828,6 +7891,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     g_loc: '수증자가 비거주자면 국내 재산만 한국 과세. 국외 재산이면 납세자가 바뀌거나 면제될 수 있음',
     g_prior: '10년 안 같은 사람(부모는 합쳐서)에게 받은 증여는 합쳐서 세율을 매김 → 세율이 올라감',
     g_priorTax: '합쳐서 계산한 세금에서 앞서 낸 세금만큼 빼 줌',
+    g_priorKind: '앞선 증여가 국외 재산(국조법) 증여면 합산, 국내 재산(상증법) 증여면 합산 안 함',
     g_usedDed: '공제는 10년에 한 번만. 이미 쓴 만큼 이번 공제가 줄어듦',
     g_marriageBirth: '혼인, 출산 때는 1억을 더 빼 줌. 거주자 수증자만',
     g_foreignTax: '같은 재산에 외국 증여세를 냈으면 한국 세금에서 빼 줌',
@@ -7839,6 +7903,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     
     w8_amount: '넣으면 이 경우의 증여세와 8가지 경우별 세금 순위까지 계산',
     w8_prior: '10년 안 같은 사람에게 받은 증여는 합쳐서 세율을 매김 → 세율이 올라감',
+    w8_priorTax: '합쳐서 계산한 세금에서 앞서 낸 세금만큼 빼 줌',
+    w8_priorKind: '앞선 증여가 국외 재산(국조법) 증여면 합산, 국내 재산(상증법) 증여면 합산 안 함',
     w8_minor: '미성년이면 공제가 2,000만으로 줄어듦',
     w8_skip: '세대를 건너뛰면 세금이 30% 더 붙음',
     w8_unrel: '국외 재산 → 비거주자 경우, 가족이 아니고 외국에서 증여세를 냈으면 한국 증여세가 면제됨',
@@ -9141,7 +9207,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
           b.IN('EXTRA', '증여자가 대신 낸 증여세(신고 금액 · 아래 「검산」이 0 이 되는 값)', Math.round(x.extra || 0), { law: '§4의2⑥, 서면-2020-법령해석재산-5328' });
           b.F('AMT', '증여재산가액(받은 재산 + 대신 낸 증여세)', '{I:AMT}+{EXTRA}', x.amount, { law: '§4의2⑥' }); }
         else b.F('AMT', '증여재산가액', '{I:AMT}', x.amount, {});
-        b.F('PRIOR', '+ 10년 합산', priorOn ? '{I:PRIOR}' : '0', x.prior, { law: '§47②', d: priorOn ? '' : '국조법 증여 = 상증법 증여와 합산 안 함(조심 2026소1527)' });
+        b.F('PRIOR', '+ 10년 합산', priorOn ? '{I:PRIOR}' : '0', x.prior, { law: '§47②', d: priorOn ? '' : '앞선 증여 = 상증법(국내 재산) 증여 → 국조법 증여와 합산 안 함(조심 2026소1527)' });
         b.F('CAP', '  증여재산공제 한도', dedOn ? capRef : '0', null, { law: '§53', d: dedOn ? '' : '비거주자 = 공제 없음(§53 「거주자가」)' });
         b.F('DED', '− 증여재산공제', 'MIN(MAX(0,{CAP}-MAX(0,{I:USED})),{AMT}+{PRIOR})', x.ded, { law: '§53' });
         b.F('MBD', '− 혼인·출산 공제', dedOn ? 'MIN(MAX(0,{I:MB}),{$DMB},MAX(0,{AMT}+{PRIOR}-{DED}))' : '0', x.mb, { law: '§53의2' });
@@ -9164,8 +9230,9 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     }
     core('A', '수증자 거주자', r.res, true, true, !!q.donorPays);
     if (r.non.exempt) M.block('B', '수증자 비거주자', function (b) { b.JD('PAY', '납부할 세액', 0, { big: 1, d: r.non.who }); });
-    else core('B', '수증자 비거주자' + (loc === 'forn' ? ' — 국외재산(국조법 §35 · 증여자 납세 · 공제 적용 = §35⑥ §53 준용)' : ''), r.non, loc === 'forn', loc !== 'forn', !!(q.donorPays && q.jointExcluded && loc !== 'forn'));   
-    if (r.nonAlt) core('C', '⚠ 수증자 비거주자 국외재산 — 공제 없음 해석(처분청, 국세청 회신)', r.nonAlt, false, false, false);
+    else core('B', '수증자 비거주자' + (loc === 'forn' ? ' — 국외재산(국조법 §35 · 증여자 납세 · 공제 적용 = §35⑥ §53 준용)' : ''), r.non, loc === 'forn', loc !== 'forn' || q.priorKind !== 'dom', !!(q.donorPays && q.jointExcluded && loc !== 'forn'));      
+    if (r.nonAlt) core('C', '⚠ 수증자 비거주자 국외재산 — 공제 없음 해석(처분청, 국세청 회신)', r.nonAlt, false, q.priorKind !== 'dom', false);
+    if (r.nonPriorAlt) M.info.dual.push('국외재산 → 비거주자 10년 합산 : 앞선 증여가 국내 재산(상증법) 증여면 합산 안 함(조심 2026소1527) ' + Math.round(r.nonPriorAlt.pay).toLocaleString('ko-KR') + '원 / 기본 = 합산(국조법 §35⑥ §47② 준용) ' + Math.round(r.non.pay).toLocaleString('ko-KR') + '원');   
     M.sum('A', '수증자 거주자 납부할 세액', '{A:PAY}', r.res.pay, { big: 1 });
     M.sum('B', '수증자 비거주자 납부할 세액', '{B:PAY}', r.non.pay, { big: 1 });
     M.sum('D', '  차이(비거주자 − 거주자 · 양수 = 거주자 수증이 덜 냄)', '{B:PAY}-{A:PAY}', r.non.pay - r.res.pay);   
@@ -11419,7 +11486,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
 </script>
 
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-13<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-14<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 </body>
 
 </html>
