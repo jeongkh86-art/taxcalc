@@ -1807,6 +1807,9 @@ var HTX = (function () {
     var holdYR = sc.rateFrom ? fullYears(sc.rateFrom, I.saleDate) : holdY;   
     var ntHY = I._ntHoldFrom ? fullYears(I._ntHoldFrom, I.saleDate) : holdY, ntNeed = I._ntNeedY || 2;   
     var resYr = (I.resY || 0) + (I.resM || 0) / 12, resYf = Math.floor(resYr + 1e-9);
+    
+    var spN = I._ntHoldFrom && I._ntHoldFrom < sc.acqDate ? span(I._ntHoldFrom, I.saleDate) : sp, holdFr = spN.y + spN.m / 12;
+    if (I.kind === 'house' && sc.acqDate && I.saleDate && resYr > holdFr + 1e-9) { r.resCut = { input: resYr, hold: holdFr }; resYr = holdFr; resYf = Math.floor(resYr + 1e-9); }
     r.holdY = holdY; r.hold = sp; r.resYr = resYr;
     var isHouse = I.kind === 'house', isLand = I.kind === 'land' || I.kind === 'nonbiz';
     var TB = tableFor(I.saleDate); r.table = TB.y;
@@ -1885,7 +1888,11 @@ var HTX = (function () {
     lt.amt = r.hi ? mulDiv(lt.full, W - HP, W) : lt.full;
     if (lt.reform) { var cap0 = I.saleDate < '2029-01-01' ? 2000000000 : 1000000000, capSh = W > I.sale ? I.sale / W : 1, capLt = Math.floor(cap0 * capSh);
       
-      if (lt.amt > capLt) { lt.capCut = lt.amt - capLt; lt.amt = capLt; lt.why += ' · 주택별 한도 ' + (cap0 / 100000000) + '억원' + (capSh < 1 ? ' × 지분·분할 ' + (Math.round(capSh * 10000) / 100) + '%' : ''); } }
+      if (lt.amt > capLt) { lt.capCut = lt.amt - capLt; lt.amt = capLt; lt.why += ' · 주택별 한도 ' + (cap0 / 100000000) + '억원' + (capSh < 1 ? ' × 지분·분할 ' + (Math.round(capSh * 10000) / 100) + '%' : ''); }
+      
+      var ltOth = Math.max(0, Math.round(+I.ltPrior || 0)) + (I.others || []).reduce(function (s, o) { return s + Math.max(0, Math.round(+(o && o.lt) || 0)); }, 0);
+      if (ltOth > 0) { var capY = Math.max(0, cap0 - ltOth); lt.yearCap = { cap: cap0, other: ltOth, left: capY };
+        if (lt.amt > capY) { lt.yearCut = lt.amt - capY; lt.amt = capY; lt.why += ' · 납세자별 연간 한도 ' + (cap0 / 100000000) + '억원 − 같은 해 다른 양도 공제 ' + Math.round(ltOth).toLocaleString('ko-KR') + '원' + ' = ' + Math.round(capY).toLocaleString('ko-KR') + '원'; } } }
     r.lt = lt;
     r.income = r.taxGain - lt.amt;
     if (+I._incCut > 0) { r.lossCut = Math.min(Math.max(0, r.income), Math.round(+I._incCut)); r.income -= r.lossCut; }   
@@ -2102,12 +2109,13 @@ var HTX = (function () {
 
   function flags(I, out) {
     var f = [], r = out.res;
+    if (r && r.resCut) f.push('거주기간 ' + (Math.round(r.resCut.input * 10) / 10) + '년을 넣었지만 보유기간(' + (Math.round(r.resCut.hold * 10) / 10) + '년) 안의 거주만 셈 → 거주 ' + (Math.round(r.resCut.hold * 10) / 10) + '년으로 계산(소득세법 §95② 표2 「보유기간 중 거주기간」, 시행령 §159의4) — 거주기간을 다시 확인해 주세요');   
     if (I.nonres) f.push(I.emig2y ? '비거주자 양도 · 해외이주 2년 예외 — 비과세만 적용, 12억 초과분은 장기보유특별공제 표1만(소득세법 §121② 단서, 시행령 §180의2① 단서, §154①2호 나·다) · 이민 뒤 새로 산 주택, 상속·증여받은 주택은 예외 안 됨' : '비거주자 양도 — 1세대1주택 비과세, 장기보유특별공제 표2 없음(소득세법 §121② 단서, 시행령 §180의2①) · 법인 등이 사면 양도가액 10%와 양도차익 20% 중 적은 금액 원천징수(§156①5호)');
     if (I.saleDate < '2023-01-01') f.push('2023.1.1. 전 양도분 — ' + (r.table || '') + ' 기본세율표 적용(2021~2022년 표 = 「2026 세금절약 가이드 Ⅱ」 p.63, 2020년 이전은 최고 42%) · 옛 소득세법 §55① 원문은 미대조');
     if (I.saleDate < '2021-12-08' && I.kind === 'house') f.push('2021.12.8. 전 양도분 고가주택 기준 = 9억원(2008.10.7.~ · 그 전 6억원) — hiAt() 로 계산(시행령 §156 옛 판 · 소득세법 부칙 제18578호 §7④ · 원문 확인)');
     if (I.saleDate < R.old21 && (I.kind === 'house' || I.kind === 'ipju')) f.push('2021.5.31. 이전 양도 주택·조합원입주권 : 1년 미만 40%, 1~2년 기본세율(「2026 세금절약 가이드 Ⅱ」 p.61 표) · 옛 소득세법 §104①2호, 3호 원문은 미대조');
     if (I.saleDate < R.old21 && I.kind === 'bunyang') f.push('2021.5.31. 이전 양도 분양권 : 조정대상지역(2018.1.1. 이후 양도) 50%, 그 밖 1년 미만 50%·1~2년 40%·2년 이상 기본세율(옛 §104①1~4호 · 책 53 · 옛 원문 미대조 [확인 필요]) · 조정대상지역이면 bunAdj');
-    if (I.saleDate < R.heavy18 && I.kind === 'house') f.push('2018.1.1. 전 양도분은 이 계산기 범위 밖(세율표, 단기세율 다름)');
+    if (I.saleDate < R.heavy18 && I.kind === 'house') f.push('2018.4.1. 전 양도분 — 다주택 중과(2018.4.1.~) 시작 전이라 그때 세율표·단기세율이 지금과 달라 이 계산기는 참고용(그때 법 원문 확인 [확인 필요])');   
     if (r.heavy && r.heavy.old) f.push('2018.4.1.~2021.5.31. 양도 다주택 중과 가산율(+10%p, +20%p)은 책 p.63 표 기준 · 옛 §104⑦ 원문, 그때 중과 제외 주택 범위는 미대조');
     if (r.heavy && r.heavy.sp09) f.push('2009.3.16.~2012.12.31. 취득 주택 특례 : 재산세제과-1422(2023.12.26.)는 회신일 이후 결정·경정분부터 적용 · 취득일(잔금청산일) 증빙 확인');
     if (r.nt && r.nt.ss) f.push('상생임대주택 요건(직전 임대 1년 6개월 이상, 2021.12.20.~2026.12.31. 체결 상생임대차 임대료 5% 이내 인상, 2년 이상 임대, 임대 종료일부터 1년과 2029.12.31. 중 빠른 날까지 양도, 특례적용신고서 제출) 서류로 확인(시행령 §155의3①, ⑤)');
@@ -2124,7 +2132,7 @@ var HTX = (function () {
     else if (I.temp2) f.push('일시적 2주택 등 특례 요건(종전주택 취득 1년 이상 지난 뒤 신규 취득, 신규 취득일부터 3년 내 종전주택 양도 등) 충족 여부 확인(시행령 §155① · 책 p.230)');
     if (r.heavy && r.heavy.on) f.push('주택 수에서 빼는 주택, 중과 제외 주택(장기임대주택, 지방 기준시가 3억원 이하 등)이 있으면 중과가 아닐 수 있음(책 p.295~317)' + (I.region ? '' : ' · 소재지·기준시가 칸을 넣으면 지방 3억원 이하, 기준시가 1억원 이하는 자동 판정'));
     if (r.heavy && r.heavy.auto) f.push('중과 제외 자동 판정 : ' + r.heavy.why + ' · 소재지(읍·면, 광역시 군 여부), 양도 당시 기준시가, 정비구역 여부를 서류로 확인');
-    if (rf(I) && I.saleDate >= '2027-01-01') f.push('개정법 적용(소득세법·조특법 개정 = 2026.12.2. 국회 통과 · 공포 전, 시행령 미정 · 양도일 기준) : 중과 한시 완화(2027·2028 양도, 보유 2년 이상 · 2026.5.10.~12.31. 양도는 2027년 신고 때), 기본공제 2,500만원(2027~, 10년 거주 30억원 이하 1주택), 장기거주 소득공제(2028~), 비사업용 토지 +20%p·장특 배제(2028~), 거주기간 인정(2028~ · resCredit · 주거이전 최장 4년, 어린이집, 공사기간 50%) · 감면 §71의3 고령자 등 이주, §97의11 매입임대 아파트, §30의8 제3자 사업승계 = 감면 칸(relief.list) · 인별 연간 공제한도는 미반영 · 시행령(보유기간 요건, 공사 사업 범위 등)이 나오면 다시 확인');
+    if (rf(I) && I.saleDate >= '2027-01-01') f.push('개정법 적용(소득세법·조특법 개정 = 2026.12.2. 국회 통과 · 공포 전, 시행령 미정 · 양도일 기준) : 중과 한시 완화(2027·2028 양도, 보유 2년 이상 · 2026.5.10.~12.31. 양도는 2027년 신고 때), 기본공제 2,500만원(2027~, 10년 거주 30억원 이하 1주택), 장기거주 소득공제(2028~), 비사업용 토지 +20%p·장특 배제(2028~), 거주기간 인정(2028~ · resCredit · 주거이전 최장 4년, 어린이집, 공사기간 50%) · 감면 §71의3 고령자 등 이주, §97의11 매입임대 아파트, §30의8 제3자 사업승계 = 감면 칸(relief.list) · 납세자별 연간 공제 한도(10억원, 2028년 20억원) = 같은 해 다른 양도에서 받은 장기거주 소득공제(ltPrior · 다른 양도 lt)를 넣으면 반영(다른 양도를 먼저 뺌 · 시행령 미정 [확인 필요]) · 시행령(보유기간 요건, 공사 사업 범위 등)이 나오면 다시 확인');
     else if (!rf(I) && rfSet(I) && I.saleDate >= '2026-05-10') f.push('⚠ 현행법(종전) 비교 계산 — reform26 끔 : 2026.12.2. 국회 통과 개정법을 넣지 않은 값(비교용)');
     if (I.kind === 'bunyang' && rf(I) && I.saleDate >= '2027-01-01') f.push('공공주택 현물보상 분양권(도심공공주택복합사업 등에 기존주택을 넘기고 받은 권리)이면 조합원입주권으로 보아 §89①4호 1세대1주택 비과세 적용(조특 대안 §97의12 신설 · ' + TGs + ' · 대상 사업·기준일 = 시행령 미정) → 재개발·재건축 입주권 계산(원조합원)으로 다시 계산 [확인 필요]');
     if (I.kind === 'ipju') f.push('원조합원 입주권 : 관리처분계획 인가 전 양도차익분 장기보유특별공제, 청산금 안분은 반영하지 않음(시행령 §166 · 책 p.208~211)');
@@ -4959,6 +4967,7 @@ var ACQ = (function () {
     lowCap: 100000000, lowNon: 200000000, 
     reliefMax: 1200000000,           
     firstCut: 2000000, firstSmall: 3000000, firstEnd: '2028-12-31',
+    firstSmallArea: 60, firstSmallCap: 600000000, firstSmallNon: 300000000,   
     
     firstFrom: '2020-07-10', firstNowFrom: '2022-06-21', firstSmallFrom: '2025-01-01',
     lawAsOf: '2026-01-01',           
@@ -4970,8 +4979,9 @@ var ACQ = (function () {
     nongAreaRural: 100,              
     
     lowStdMax: 100000000,            
-    undueAmt: 300000000, undueRate: 5,   
-    famAmt: 300000000, famRate: 30,  
+    undueAmt: 300000000, undueRate: 5, undueFrom: '2023-01-01',   
+      
+    famAmt: 300000000, famRate: 30, famFrom: '2026-01-01',  
     selfFrom: '2024-01-10', selfTo: '2027-12-31', selfUnsoldTo: '2025-12-31', 
     penNo: 20, penNoFraud: 40, penUnder: 10, penUnderFraud: 40, 
     penDay: 22, penDayD: 100000, penCap: 75, 
@@ -4981,6 +4991,7 @@ var ACQ = (function () {
     holNew: ['05-01', '07-17'], holNewFrom: '2026-05-11', 
     holSub: ['03-01', '05-05', '08-15', '10-03', '10-09', '12-25'], 
     holSubNew: ['05-01', '07-17'],   
+    holSubFrom: { '05-05': '2013-11-05', '03-01': '2021-08-04', '08-15': '2021-08-04', '10-03': '2021-08-04', '10-09': '2021-08-04', '12-25': '2023-05-04' },   
     cut10: 10,                       
     
     hLo: 1 * P, hHi: 3 * P,          
@@ -5014,7 +5025,7 @@ var ACQ = (function () {
     if (s >= R.holNewFrom && R.holNew.indexOf(md) >= 0) return true;
     {   
       for (var k = 1; k <= 3; k++) { var h = addDays(s, -k), hw = dow(h), hm = h.slice(5);
-        if ((R.holSub.indexOf(hm) >= 0 || (h >= R.holNewFrom && R.holSubNew.indexOf(hm) >= 0)) && (hw === 0 || hw === 6)) {
+        if (((R.holSub.indexOf(hm) >= 0 && h >= (R.holSubFrom[hm] || '0000')) || (h >= R.holNewFrom && R.holSubNew.indexOf(hm) >= 0)) && (hw === 0 || hw === 6)) {
           var d = addDays(h, 1); while (dow(d) === 0 || dow(d) === 6 || R.holFixed.indexOf(d.slice(5)) >= 0 || (d >= R.holNewFrom && R.holNew.indexOf(d.slice(5)) >= 0)) d = addDays(d, 1);
           if (d === s) return true; } }
     }
@@ -5079,7 +5090,23 @@ var ACQ = (function () {
 
   
   function calc(Iin) {
-    if (Iin && !Iin._sub && !Iin._decl && Iin.cause === 'buy' && Iin.related && !(+Iin.part > 0) && !(Iin.fam && !Iin.famProof)) {   
+    
+    if (Iin && !Iin._sub && !Iin._decl && Iin.cause === 'buy' && Iin.fam && Iin.famProof && !(+Iin.part > 0) && (Iin.date || '') >= R.famFrom) {
+      var fmv = Math.round(+Iin.mv || 0), fpr = Math.round(+Iin.price || 0), fgp = fmv - fpr;
+      if (fpr > 0 && fgp > 0 && (fgp >= R.famAmt || fgp * 100 >= fmv * R.famRate)) {
+        var fd = calc0(Object.assign({}, Iin, { _decl: 1 })); if (fd.err) return fd;
+        var fg = calc0(Object.assign({}, Iin, { famProof: false, _decl: 1 })); if (fg.err) return fg;
+        fg.famLow = { gap: fgp, total: fg.total, rate: fg.rate, adopted: 'gift', decl: { total: fd.total, total10: fd.total10, base: fd.base, rate: fd.rate } };
+        fg.declared = fd;
+        fg.dual = (fg.dual || []).filter(function (s) { return !/^배우자·직계존비속에게서 산 주택/.test(s); });
+        fg.dual.unshift('배우자·직계존비속 저가 매매 — 차액 ' + won0(fgp) + (fgp >= R.famAmt ? '(3억원 이상)' : '(시가인정액의 30% 이상)') + ' : 대가를 증명해도 증여로 취득한 것으로 봄(§7⑪4호 단서, 영 §11의3 · 2026.1.1. 이후 취득) → 시가인정액 ' + won0(fmv) + ' 증여 기준 ' + won0(fg.total) + '(본값) / 유상(낸 값 ' + won0(fpr) + ') 기준이었다면 ' + won0(fd.total));
+        (fg.notes = fg.notes || []).unshift('배우자·직계존비속에게서 시가인정액보다 ' + won0(fgp) + ' 싸게 삼 → 차액 3억원 이상이거나 시가인정액의 30% 이상이라 대가 증명이 있어도 증여 취득(§7⑪4호 단서, 영 §11의3) — 과세표준 = 시가인정액');
+        return fg;
+      }
+    }
+    
+    if (Iin && !Iin._sub && !Iin._decl && Iin.cause === 'buy' && !Iin.related && Iin.fam && Iin.famProof && +Iin.mv > +Iin.price && !(+Iin.part > 0) && (Iin.date || '9999') >= R.undueFrom) Iin = Object.assign({}, Iin, { related: true, _famRel: 1 });
+    if (Iin && !Iin._sub && !Iin._decl && Iin.cause === 'buy' && Iin.related && !(+Iin.part > 0) && !(Iin.fam && !Iin.famProof) && (Iin.date || '9999') >= R.undueFrom) {   
       var mv0 = Math.round(+Iin.mv || 0), pr0 = Math.round(+Iin.price || 0), gp0 = mv0 - pr0;
       if (pr0 > 0 && gp0 > 0 && (gp0 >= R.undueAmt || gp0 * 100 >= mv0 * R.undueRate)) {
         var d = calc0(Object.assign({}, Iin, { _decl: 1 }));
@@ -5102,11 +5129,11 @@ var ACQ = (function () {
   function calc0(Iin) {
     var I = JSON.parse(JSON.stringify(Iin));
     ['price', 'std', 'mv'].forEach(function (k) { I[k] = Math.round(+I[k] || 0); });
-    I.share = +I.share || 100; I.area = +I.area || 0;
+    I.share = (I.share === '' || I.share == null) ? 100 : +I.share; I.area = +I.area || 0;   
     var err = [];
     if (!(I.price > 0)) err.push('가액을 넣어 주세요');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(I.date || '')) err.push('취득일을 넣어 주세요');
-    if (I.share <= 0 || I.share > 100) err.push('지분은 0 초과 100 이하');
+    if (!(I.share > 0 && I.share <= 100)) err.push('지분은 0 초과 100 이하');
     if (err.length) return { err: err };
 
     
@@ -5252,8 +5279,15 @@ var ACQ = (function () {
         
         if (I.date < R.firstFrom) { ok = false; rw.push('2020.7.10. 전 취득 — 생애최초 감면(지특법 §36의3)은 2020.7.10. 이후 취득분부터(부칙 2020.8.12. 제17474호 §4)'); }
         else if (I.date < R.firstNowFrom) { ok = false; rw.push('2022.6.21. 전 취득 — 지금 감면(12억원 이하, 200만원 공제)은 2022.6.21. 이후 취득분부터(부칙 2023.3.14. 제19232호 §5) · 그때 법(부부 합산소득 7천만원 이하, 3억원(수도권 4억원) 이하, 1.5억원 이하 면제 · 초과 50% 경감)은 이 계산기에 없음 [확인 필요]'); }
-        var smallOld = I.small && I.date < R.firstSmallFrom;   
-        var cut0 = I.small && !smallOld ? R.firstSmall : R.firstCut, cut = cut0, jn = '';
+        
+        var smallIn = !!(I.small || I.smallPop);
+        if (I.small && !I.smallPop) { var smCap = I.cap ? R.firstSmallCap : R.firstSmallNon, smW = [];
+          if (!(+I.area > 0 && +I.area <= R.firstSmallArea)) smW.push('전용면적 ' + (+I.area > 0 ? I.area + '㎡' : '모름') + ' — 60㎡ 이하여야 함');
+          if (I.price > smCap) smW.push('취득당시가액 ' + won0(I.price) + ' — ' + (I.cap ? '수도권 6억원' : '수도권 밖 3억원') + ' 이하여야 함');
+          if (smW.length) { smallIn = false; bx.notes.push('소형주택 감면 한도 300만원(지특법 §36의3①1호 가~다목) 요건 안 맞음 : ' + smW.join(', ') + ' → 200만원(2호)'); }
+          else bx.notes.push('소형주택 300만원 한도(§36의3①1호) — 전용 60㎡ 이하, ' + (I.cap ? '수도권 6억원' : '수도권 밖 3억원') + ' 이하 확인 · 아파트는 제외(공동주택 중 다세대·연립, 도시형 생활주택, 다가구 호수만)'); }
+        var smallOld = smallIn && I.date < R.firstSmallFrom;   
+        var cut0 = smallIn && !smallOld ? R.firstSmall : R.firstCut, cut = cut0, jn = '';
         if (smallOld) bx.notes.push('소형주택 300만원 한도(지특법 §36의3①1호)는 2025.1.1. 이후 납세의무 성립분부터(부칙 2024.12.31. 제20632호 §2) → 그 전 취득은 200만원');
         
         
@@ -5265,7 +5299,7 @@ var ACQ = (function () {
             if (I.coFirst !== 'y') bx.defaults.push('공동 취득 — 다른 공동 취득자도 생애최초 감면을 받는지 칸 비움 → 받는 것으로 보고 총 한도 ' + won0(cut0) + '(지특법 §36의3②)를 지분 비율로 나눔 = ' + won0(cut));
           }
         }
-        red = { n: '생애최초 주택 구입 감면(지특법 §36의3①' + (I.small && !smallOld ? '1호' : '2호') + (jn ? ', ②' : '') + ')', cut: cut };
+        red = { n: '생애최초 주택 구입 감면(지특법 §36의3①' + (smallIn && !smallOld ? '1호' : '2호') + (jn ? ', ②' : '') + ')', cut: cut };
         if (jn) { red.cut0 = cut0; red.joint = jn; }
         if (firstOwn) red.firstOwn = true;   
       } else {
@@ -5332,14 +5366,14 @@ var ACQ = (function () {
       if (red && red.firstOwn) { var f1 = sub({ firstOther: true }); if (!f1.err && f1.red && f1.red.ok) out.dual.push('생애최초 감면 : 기존 주택이 있어 감면·중과 배제 없음 ' + won0(total) + ' / 기존 주택이 본인·배우자 아닌 세대원(부모 등) 것이라 본인·배우자는 주택 소유 사실이 없으면(지특법 §36의3①) ' + won0(f1.total) + ' · 일시적 2주택이면 「일시적 2주택」 칸으로 표준세율'); }
       if (t2) { var h2 = sub({ temp2: false }); if (!h2.err) { t2.heavyRate = h2.rate; t2.extra = h2.total - total; t2.extraAcq = h2.acq - acq; } }
       
-      if (c === 'buy' && I.related && !Iin._decl && I.mv > I.price && !(+I.part > 0)) {
+      if (c === 'buy' && I.related && !Iin._decl && I.mv > I.price && !(+I.part > 0) && (I.date || '9999') >= R.undueFrom) {
         var gap = I.mv - I.price, hit = gap >= R.undueAmt || gap * 100 >= I.mv * R.undueRate;
         if (hit) { var u = sub({ price: I.mv, related: false }); out.undue = { gap: gap, total: u.total, base: u.base, rate: u.rate, add: u.total - total };
           out.dual.push('특수관계인 저가 취득 — 차액 ' + won0(gap) + (gap >= R.undueAmt ? '(3억원 이상)' : '(시가인정액의 5% 이상)') + ' : 신고가액(사실상취득가격) 기준 ' + won0(total) + ' / 지방자치단체가 부당행위로 시가인정액 ' + won0(I.mv) + ' 기준 결정 시 ' + won0(u.total) + '(+' + won0(u.total - total) + ') — §10의3②, 영 §18의2 「결정할 수 있다」'); }
         else bx.notes.push('특수관계인 거래지만 차액 ' + won0(gap) + ' < 3억원이고 시가인정액의 5% 미만 → 부당행위 아님(영 §18의2)');
       }
       
-      if (c === 'buy' && I.fam && I.famProof && I.mv > I.price && !(+I.part > 0)) {
+      if (c === 'buy' && I.fam && I.famProof && I.mv > I.price && !(+I.part > 0) && !Iin._decl && false) {   
         var g2 = I.mv - I.price;
         if (g2 >= R.famAmt || g2 * 100 >= I.mv * R.famRate) { var fg = sub({ fam: true, famProof: false });
           out.famLow = { gap: g2, total: fg.total, rate: fg.rate };
@@ -5485,6 +5519,8 @@ var ACQ = (function () {
       if (I.date > R.exDateEnd) f.push((I.ex === 'unsold' ? '지방 준공 후 미분양 아파트(영 §28의2 17호)' : '인구감소지역 임대 등록 주택(영 §28의2 18호)') + ' 중과 제외는 2026.1.1.~2026.12.31. 취득분만 — 2026.12.3. 시행 판까지 연장 개정 없음 → 2027년 이후 취득은 중과로 계산 · 연장 개정이 나오면 기한 상수(exDateEnd)만 바꿈 [확인 필요]');
       else if (I.date >= '2026-10-01') f.push('중과 제외 기한 2026.12.31.(영 §28의2 17·18호) — 잔금일(취득일)이 2027년으로 넘어가면 중과 · 연장 개정 여부 확인 [확인 필요]');
     }
+    
+    if (I.date > '2026-12-31') f.push('2027년 이후 취득 — 2026.12.31. 일몰 규정(지특법 §6① 자경농민 농지 감면, 영 §28의2 17·18호 지방 미분양·인구감소지역 임대 중과 제외 등)은 법제처 현행 판(2026.12.14. 조회) 기준 연장 개정 공포 없음 → 현행 원문대로 감면·제외 없이 계산 · 연장 개정이 국회 통과·공포되면 결과가 달라짐 [확인 필요 — 공포 여부]');
     if (!house && I.selfFarmBuy) f.push('자경농민 농지 감면(지특법 §6①) : 농업을 주업으로 2년 이상 영농(또는 후계·청년창업형 후계농업경영인), 거주지·면적 기준(시행령) 확인 · 2년 안 직접 경작 안 하거나 2년 미만 경작 뒤 매각·증여·다른 용도면 추징 · 2026.12.31. 일몰 — 연장 확인');
     if (!house) f.push('이 계산기에 없는 분기 : 골프장(§13⑤2호), 고급오락장(4호), 고급선박(5호) 사치성 재산 중과 + 8%, 과밀억제권역 공장 신·증설(§13①)과 그 공장용 부동산, 자경농민 농지조성용 임야 감면(지특법 §6①) — 해당하면 따로 계산 [확인 필요]');
     if (o.exr && !o.exr.ok) f.push('중과 제외 주택으로 골랐지만 요건 미달 — ' + o.exr.why + ' → 중과 판정에서 빼지 않음');
@@ -5830,7 +5866,13 @@ var JBS = (function () {
 
     
     var tbl, flat = null, tblName;
-    if (corp) {
+    
+    var pubOne = !corp && +inp.pubCorp === 1;
+    if (pubOne) {
+      if (year === 2026) { tbl = RATE.cur2; tblName = '공익법인 등 §9②1호 = 2주택 이하 세율'; }
+      else if (year === 2027) { tbl = RATE.y27_2; tblName = '공익법인 등 §9②1호 = 2027 1·2주택 세율'; }
+      else { tbl = RATE.y28; tblName = '공익법인 등 §9②1호 = 2028 가액 기준 일원화'; }
+    } else if (corp) {
       flat = year === 2026 ? (n >= 3 ? .05 : .027) : year === 2027 ? (n >= 3 ? .05 : .035) : .05;
       tblName = '법인 단일 ' + (flat * 100).toFixed(1) + '%';
     } else if (year === 2026) { tbl = n >= 3 ? RATE.cur3 : RATE.cur2; tblName = n >= 3 ? '3주택 이상' : '2주택 이하'; }
@@ -6135,10 +6177,10 @@ var JBS = (function () {
     }
     
     
-    var notOne = !!base.notOne;
+    var notOne = !!base.notOne || +base.pubCorp > 0;   
     
-    var hhOther0 = Math.max(0, Math.round(+base.hhOther || 0)), notOneHh = hhOther0 > 0 && !notOne;
-    if (hhOther0 > 0) notOne = true;
+    var hhOther0 = Math.max(0, Math.round(+base.hhOther || 0)), notOneHh = hhOther0 > 0 && !notOne && base.hhOtherJ !== false;
+    if (hhOther0 > 0 && base.hhOtherJ !== false) notOne = true;   
     if (notOne && deem) { deem = false; jointDeem = false; payer = null; exWhy = '배우자 아닌 세대원(자녀 등)도 세대 주택 지분 소유 — 영 §2의3① 「세대원 중 1명만」(조심2026소2049)'; }
     
     
@@ -6185,7 +6227,7 @@ var JBS = (function () {
       var q = P[k];
       if (!q.houses.length && !q.comb && !q.sep && !q.bldg) return;
       var who = k === 'me' ? base : Object.assign({}, base, { owner: '개인', age: sp.age, hold: sp.hold, resid: sp.resid, prev: null, nonres: !!sp.nonres });
-      people.push({ key: k, label: k === 'me' ? '본인' : '배우자', inp: Object.assign({}, who, q, { one: one && !jointNo && q.houses.length > 0, ptOne: (ptBy ? q.houses.some(function (h) { return h.ptOne; }) : FIX.e5 ? nhAll === 1 : nhAll === 1) && (FIX.e5 ? who.owner !== '법인' && !(who.nonres && base.nonresPtOne === false) : true), jointNoElect: jointNo }) });   
+      people.push({ key: k, label: k === 'me' ? '본인' : '배우자', inp: Object.assign({}, who, q, { one: one && !jointNo && q.houses.length > 0, ptOne: (ptBy ? q.houses.some(function (h) { return h.ptOne; }) : FIX.e5 ? nhAll === 1 : nhAll === 1) && (FIX.e5 ? who.owner !== '법인' && !(+base.pubCorp > 0) && !(who.nonres && base.nonresPtOne === false) : true), jointNoElect: jointNo }) });   
     });
     return { people: people, nHouse: nh, nOt: hObjs.filter(function (o) { return o.type === 'otRes'; }).length, one: one, notOne: notOne || undefined, notOneHh: notOneHh || undefined, marryOne: marryOne || undefined, marry: marryOne ? base.marry : undefined, ptBy: ptBy || undefined, hhOther: hhO || undefined, jointOne: jointOne, jointPayer: jointOne ? (base.jointPayer === 'sp' ? 'sp' : 'me') : null, jointNo: jointNo, deem: deem, exList: exList, xrOnly: xrOnly, exWhy: exWhy, jointDeem: jointDeem, jointDeemNo: jointDeemNo, payer: payer, rentList: rentList, rentOut: rentOut };
   }
@@ -6332,10 +6374,11 @@ var JBS = (function () {
     var n = HH.nHouse, ex = HH.exList || [], xo = HH.xrOnly || [], corp = base.owner === '법인', corpT = corp ? ' · 본인 = 법인(기본공제 0, 세액공제 없음)' : '';
     
     if (n >= 1 && corp) return '법인 — 1세대 1주택 아님(세대 주택 ' + n + '채 · 기본공제 0, 세액공제 없음 · §8①, §9②)';
+    if (n >= 1 && +base.pubCorp > 0) return '공익법인 등 — 1세대 1주택 아님(법인 · 주택 ' + n + '채 · 기본공제 9억(§8①3호), ' + (+base.pubCorp === 1 ? '직접 공익목적 주택만·공공주택사업자 등 = 2주택 이하 세율(§9②1호)' : '개인 세율표(§9②2호)') + ' · 세액공제 없음)';   
     if (n >= 1 && base.nonres) return '비거주자 — 1세대 1주택 아님(세대 주택 ' + n + '채 · 1세대 1주택자 = 거주자만, 영 §2의3① · 9억 공제, 세액공제 없음)';
     var otT = HH.nOt ? ' · 주거용 오피스텔 ' + HH.nOt + '채 포함' : '';
     var xoT = xo.length ? ' · 소형 신축주택 ' + xo.length + '채 = 세율 주택 수에서만 뺌(영 §4의3③3호바목1)' : '';
-    if (HH.notOneHh && n >= 1) return '1세대 1주택 아님(같은 세대 다른 가족 단독 명의 집 ' + HH.hhOther + '채 — 영 §2의3① 「세대원 중 1명만이 … 1주택만을 소유」 · 목록 주택 ' + n + '채 · 다른 가족 집 세금은 계산에 안 넣음)' + xoT + corpT;   
+    if (HH.notOneHh && n >= 1) return '1세대 1주택 아님 — 같은 세대의 다른 가족이 집을 따로 가지고 있어요(그 가족 단독 명의 집 ' + HH.hhOther + '채 · 영 §2의3① 「세대원 중 1명만이 … 1주택만을 소유」 · 목록 주택 ' + n + '채 · 다른 가족 집 세금은 계산에 안 넣음)' + xoT + corpT;      
     if (ex.length) {
       var ew = ex.map(function (o) { return EXN[o.ex] || ''; }).join(', ');
       var tk = ex.some(function (o) { return ['pop', 'popw', 'unsold'].indexOf(o.ex) >= 0; }) ? '조특법 §71의2②·§98의9②' : '§8④';
@@ -6426,7 +6469,7 @@ var JBS = (function () {
       '공동명의 사람별 재산세, 도시지역분, 지방교육세 = 세대 세액 × 지분(지방세법 §107①1호), 원 미만 그대로 · 사람별 원 미만 처리 규정 못 찾음 [확인 필요] · 고지 예상 = 10원 미만 버림(국고금 관리법 §47①③)',
       '2027년 세액공제 = 연령 + max(보유 × 1/2, 거주), 2028년 = 연령 + 거주, 합계 80% · 한도 800만원/600만원',
       '2028년 공정시장가액비율 80% = 3주택 이상 또는 조정대상지역 주택 보유(1세대 1주택 제외), 그 외 70%',
-      '법인 = §9②3호 일반 법인 세율(공익법인 등 예외 미반영)',
+      '법인 = §9②3호 일반 법인 세율 · 공익법인 등(§9②1·2호) = 질문형 「법인 종류」 또는 base.pubCorp(1 = 직접 공익목적 주택만, 공공주택사업자 등 → 2주택 이하 세율 / 2 = 그 밖 → 개인 세율표 · 기본공제 9억, 1세대 1주택 아님)',
       '연도별 표 기본값 : 2026~2029 4년 고정, 공시가격·공시지가 해마다 변동 0%(지금 공시가격 그대로 · 2026-12-03 종전 3%), 건축물 시가표준액 0%, ' + (lawOn() ? '2027년분부터 개정법(현행 법 그대로는 비교용 선택)' : '세제 = 현행법(통과안 공포 전 · 개정법은 비교용 선택)') + ', 종부세 주택분 비율 + 0%p, 재산세 1주택 특례 2027년부터 본칙',
       '개정법 반영 항목(2027~ · 2026.12.2. 국회 통과, 공포 전) : 1세대 1주택 거주 14억, 비거주 12억 / 그 외 4억 + 5억 × 거주주택 공시가 비중 / 부부 공동 미신청 거주 9억, 비거주 6억 / 공정시장가액비율 70%(2028~ 3주택 이상, 조정지역 80%), 지정 하한 70% / 세율 6~12억 1.3%, 2028~ 가액 기준 일원화 / 법인 3.5%, 5.0% / 세액공제 연령 + 거주(2027 = max(보유 ÷ 2, 거주)), 한도 800만, 600만 / 인구감소지역, 준공 후 미분양 주택분 세액공제 제외 / 종합합산 토지 45억 초과 4%(2028~) / 세부담 상한 150%(개정 없음) / 부부 공동 1주택 신청 = 적은 세액(§10의2②) / 세액공제 거주기간 인정 4년 이내(§9⑩)',
       '연도별 표 나이, 보유기간, 거주기간 = ② 사람 칸 값 + 경과 연수(같은 주택 계속 보유, 실거주 계속으로 봄)',
@@ -6467,6 +6510,19 @@ var JBS = (function () {
       var FA = sumRows(altPeople.map(function (p) { return p.reform; }));
       F.rows = F.rows.map(function (r, i) { var a = FA[i]; if (a && r.year >= (YO.reformStart || 2027) && a.jbsPay < r.jbsPay) { lowPick.push(r.year); return Object.assign({}, a, { lowPick: 'each' }); } return r; });
       F.total = F.rows.reduce(function (a, r) { return a + r.total; }, 0);
+    }
+    
+    var tempEnd = [];
+    var tmpO = objs.filter(function (o) { return o.ex === 'temp' && /^\d{4}-\d{2}-\d{2}$/.test(o.exUntil || ''); });
+    if (tmpO.length) {
+      var HHt = household(base, objs.map(function (o) { return tmpO.indexOf(o) >= 0 ? Object.assign({}, o, { ex: '' }) : o; }), sp);
+      if (HHt.people.length) {
+        var lastU = tmpO.map(function (o) { return o.exUntil; }).sort()[0];
+        var TC = sumRows(HHt.people.map(function (p) { return yearly(p.inp, Object.assign({}, YO, { mode: 'cur' })); }));
+        var TF = sumRows(HHt.people.map(function (p) { return yearly(p.inp, Object.assign({}, YO, { mode: 'reform' })); }));
+        var swap = function (P, T) { P.rows = P.rows.map(function (r, i) { if (T[i] && lastU < r.year + '-06-01') { if (tempEnd.indexOf(r.year) < 0) tempEnd.push(r.year); return Object.assign({}, T[i], { tempEnd: lastU }); } return r; }); P.total = P.rows.reduce(function (a, r) { return a + r.total; }, 0); };
+        swap(C, TC); swap(F, TF);
+      }
     }
     var now = { year: C.rows[0].year, jbsPay: C.rows[0].jbsPay, prop: C.rows[0].prop, local: C.rows[0].local, total: C.rows[0].total, houseSum: C.rows[0].houseSum };
     var altT = null;
@@ -6522,7 +6578,8 @@ var JBS = (function () {
     var rc = runCases(), rok = rc.filter(function (r) { return r.ok; }).length;
     var basis = refMain ? '기준 : 2027년분부터 ' + TG + ' 종부세법' + (LON ? '' : '(선택 · 시행령 미정)') + ' · 2026년분 = 현행 법 · 현행법 그대로 값은 [⚠ 두 값]' + (LON ? '(비교용)' : '') : (LON ? '가정 : 2027년분 이후도 현행법 그대로(비교용 선택) · ' + TG + ' 값은 [⚠ 두 값]' : '기준 : 현행법(기본 · 통과안 공포 전) · 2027년분 이후도 현행 법 그대로 · ' + TG + ' 값은 [⚠ 두 값] 나란히 · 공포되면 통과안이 기본');
     var notes = [basis].concat(assumeLines(YO, objs)).concat(['2026년분 = 현행 법(과세기준일 2026.6.1. · §3) · 2027~2029년분 = 그해 법(2027 = 개정법 2027년분, 2028·2029 = 개정법 2028년분~ · 주택 재산세 종전 §122 상한 2028년분까지) · 공시가격 해마다 ' + (YO.g * 100).toFixed(1) + '% 가정 추정', '정부 사례 검산(재정경제부 2026.8.3 문답자료 별첨) ' + rok + ' / ' + rc.length + '건 일치(±0.1만원)']);
-    return { inputErr: inputErr || undefined, HH: HH, judge: judge(HH, base), base: base, sp: sp, yo: YO, people: people, altPeople: altPeople, lowPick: lowPick, cur: C, reform: F, main: refMain ? F : C, mainMode: refMain ? 'reform' : 'cur', basis: basis, now: now, alt: alt, altT: altT, jOn: jOn, steps: steps, dual: dual, flags: N.flags, defaults: N.defaults, notes: notes, assume: assumeLines(YO, objs), anySpecial: anySpecial };
+    if (tempEnd.length) dual.push('일시적 2주택 기한 — 새 집 산 날부터 기한(' + tmpO.map(function (o) { return o.exUntil.replace(/-/g, '.') + '.'; }).sort()[0] + ')이 지난 ' + tempEnd.join(', ') + '년분은 그 집을 주택 수에 넣어(원래 집을 안 팔았다고 봄) 계산 · 그 전에 원래 집을 팔면 다시 1주택(영 §4의2① 「과세기준일 현재 … 기간이 경과하지 않은 경우」)');   
+    return { tempEnd: tempEnd.length ? tempEnd : undefined, inputErr: inputErr || undefined, HH: HH, judge: judge(HH, base), base: base, sp: sp, yo: YO, people: people, altPeople: altPeople, lowPick: lowPick, cur: C, reform: F, main: refMain ? F : C, mainMode: refMain ? 'reform' : 'cur', basis: basis, now: now, alt: alt, altT: altT, jOn: jOn, steps: steps, dual: dual, flags: N.flags, defaults: N.defaults, notes: notes, assume: assumeLines(YO, objs), anySpecial: anySpecial };
   }
 
   return { lawOn: lawOn, lawTag: lawTag, setFix: setFix, limRate: limRate, priorPT: priorPT, calc: calc, calc0: calc0, report: report, judge: judge, notesOf: notesOf, hSteps: hSteps, lSteps: lSteps, rowSteps: rowSteps, mergeSteps: mergeSteps, EXN: EXN, EXQ: EXQ, CASES: CASES, installment: installment, land: land, person: person, scenarios: scenarios, runCases: runCases, yearly: yearly, assumeLines: assumeLines, officetel: officetel, applied: applied, household: household, propTax: propTax, EOK: EOK, MAN: MAN };
@@ -7885,7 +7942,7 @@ var REB = (function () {
   var GB = (typeof GBR !== 'undefined' && GBR) || (REQ ? require(ED + '건강보험료_엔진.js') : null);
   
   var S2x = (typeof S2 !== 'undefined' && S2) || (REQ ? require(ED + '2차상속_엔진.js').S2 : null);
-  if (!A || !J || !CG || !C || !DV || !T || !TE || !GB) throw new Error('REB : ACQ · JBS · CGT · CIT · DIVT · IGTC · TaxEngine · GBR 엔진이 먼저 있어야 함');
+  if (!A || !J || !CG || !C || !DV || !T || !TE || !GB) throw new Error('REB : ACQ · JBS · CGT · CIT · DIVT · IGTC · TaxEngine · GBR 계산 부품이 먼저 있어야 함');
 
   
   var R = {
@@ -8005,7 +8062,7 @@ var REB = (function () {
     
     if (S.buyers.indexOf('me') < 0) S.co.on = false;
     if (S.co.on && !S.spouse) { S.spouse = true; D = D.filter(function (x) { return x !== '상속 때 배우자 = 없음(자녀만 상속)'; }); D.push('상속 때 배우자 = 있음(부부 공동명의)'); }
-    if (S.co.on) D.push('개인 명의 = 부부 공동명의(부모 지분 토지 ' + S.co.land + '%, 건물 ' + S.co.bldg + '% · 배우자 나머지) → 취득세 빼고 임대소득세(손익분배 = 지분 소득세법 §43②), 보유세, 양도세, 상속세를 지분마다 엔진 따로 · 매입가, 임대료, 대출, 보증금 = 기준시가 비율로 지분 안분 · 배우자 몫 = 배우자 자기 돈으로 삼(같은 돈을 현금으로 둔 값과의 차이만 가족 손에 더함) · 상속 = 부모 지분만(배우자 지분 = 배우자 손 → 배우자 사망 때 2차 상속세) · 배우자 다른 종합소득 ' + won(S.co.spOther) + ' · 건강보험료 = 사람마다 따로(세대 합산 아님 · 근사)');
+    if (S.co.on) D.push('개인 명의 = 부부 공동명의(부모 지분 토지 ' + S.co.land + '%, 건물 ' + S.co.bldg + '% · 배우자 나머지) → 취득세 빼고 임대소득세(손익분배 = 지분 소득세법 §43②), 보유세, 양도세, 상속세를 지분마다 따로 계산 · 매입가, 임대료, 대출, 보증금 = 기준시가 비율로 지분 안분 · 배우자 몫 = 배우자 자기 돈으로 삼(같은 돈을 현금으로 둔 값과의 차이만 가족 손에 더함) · 상속 = 부모 지분만(배우자 지분 = 배우자 손 → 배우자 사망 때 2차 상속세) · 배우자 다른 종합소득 ' + won(S.co.spOther) + ' · 건강보험료 = 사람마다 따로(세대 합산 아님 · 근사)');
     else if (S.buyers.indexOf('me') >= 0 && !S._sub) D.push('개인 명의 = 부모 한 사람 단독 명의');
     D.push(S.deposit > 0 ? '임대보증금 ' + won(S.deposit) + ' 승계(매입 대금에서 뺌 · 팔 때 사는 사람에게 넘김 · 상속 = 채무) · 임대료 = 월세만(보증금 이자 뺀 값) · 간주임대료 없음(장부 기장 · 건설비 상당액 ≥ 보증금 가정 · 법인 = 조특법 §138 해당 없음 가정)' : '임대보증금 승계 = 없음(월세에 보증금 이자를 더해 넣음) · 간주임대료 없음');
     D.push(S.priorKid > 0 ? '자녀 1인당 10년 안 부모에게 받은 다른 증여 = ' + won(S.priorKid) + '(매입 직전 가정 · 자녀 ' + S.K + '명 모두) → 상속 ' + (S.N + 1 <= 10 ? '10년 안 = 모든 길 상속재산에 더하고 그 증여세 뺌(상증법 §13①1호, §28)' : '10년 넘음 = 상속 합산 없음') + (S.buyers.some(function (b) { return b === 'kid' || b === 'kidOver'; }) ? ' · 1~10년차 자녀 법인 §45의5 증여세에도 합산(§47②)' : '') : '자녀가 10년 안 부모에게 받은 다른 증여 = 0원');   
@@ -8024,6 +8081,7 @@ var REB = (function () {
       if (S.spAgeDef) D.push('배우자 나이 = 첫째 자녀 나이 + 30 = ' + S.spAge + '세(가정)');
       D.push('배우자 고유 재산 = ' + (S.spOwn ? won(S.spOwn) : '0원(가정)') + ' · 그사이 쓴 돈 = ' + (S.spSpend ? won(S.spSpend) : '0원') + ' · 2차 시점 = ' + (S.y2 != null ? '1차 뒤 ' + S.y2 + '년' : '배우자 기대여명(통계청 생명표)'));
       D.push('2차 상속세 = 1차 상속 때 금액으로 계산(물가로 불리지 않음 · 가족 손과 같은 시점)');
+      D.push('가족 순재산(총자산 기준) = 배우자 고유 재산(상속 때 물가 반영 가액) 포함 · 배우자 고유 재산분 2차 상속세 = 다른 재산분 상속세에 포함');   
     }
     S.D = D;
     return S;
@@ -8224,15 +8282,18 @@ var REB = (function () {
   }
   
   function inhMarg(S, add, debts, fin, pr, ownW) {
-    if (S.noInh) return { tax: 0, tax1: 0, tax2: 0, save: 0, d: 0, withTax: 0, otherTax: 0, base: 0, rate: 0, w: null };   
+    if (S.noInh) return { tax: 0, tax1: 0, tax2: 0, save: 0, d: 0, withTax: 0, otherTax: 0, withAll: 0, otherAll: 0, base: 0, rate: 0, w: null };   
     var w = inhTax(S, S.estate + add, debts, fin, pr), o = inhTax(S, S.estate, 0, 0), d = w.tax - o.tax, x = null;
     if (S.spouse && S2x) {
       var a = s2Of(S, w.inp, ownW == null ? S.spBase : ownW), b = s2Of(S, o.inp, S.spBase);
       if (a.on && b.on) { x = { w: a, o: b, d1: a.tax1 - b.tax1, d2: a.tax2 - b.tax2 }; d = x.d1 + x.d2; }
     }
     
-    var tax = Math.max(0, d), t2 = x ? Math.min(tax, Math.max(0, x.d2)) : 0;
-    return { tax: tax, tax1: tax - t2, tax2: t2, s2: x, save: Math.max(0, -d), d: d, withTax: w.tax, otherTax: o.tax, base: w.base, rate: w.rate, w: w };
+    
+    var tax = d, t2 = x ? (d >= 0 ? Math.min(d, Math.max(0, x.d2)) : Math.max(d, Math.min(0, x.d2))) : 0;
+    
+    var withAll = x ? x.w.tax1 + x.w.tax2 : w.tax, otherAll = x ? x.o.tax1 + x.o.tax2 : o.tax;
+    return { tax: tax, tax1: tax - t2, tax2: t2, s2: x, save: Math.max(0, -d), d: d, withTax: w.tax, otherTax: o.tax, withAll: withAll, otherAll: otherAll, base: w.base, rate: w.rate, w: w };
   }
 
   
@@ -8298,7 +8359,7 @@ var REB = (function () {
     var sa = wS > 0 ? stockVal(S, sm, VN, E.ccash, E.bank + E.gasu + DP, corpAge) : null, ss = wS > 0 ? stockVal(S, sm, stdN, E.ccash, E.bank + E.gasu + DP, corpAge) : null;
     var ia2 = inhMarg(S, (sa ? mulS(sa.value) : 0) + E.gasu + E.bal, 0, pos(E.bal), pr, spW()), is2 = sa ? inhMarg(S, mulS(ss.value) + E.gasu + E.bal, 0, pos(E.bal), pr, spW()) : null;
     var oI = { corpIn: pos(mulS(corpNet) + mulF(corpNet) + mulP(corpNet)), inh: ia2, parent: 0, kids: mulS(corpNet) + mulF(corpNet) + E.gasu + E.bal - ia2.d - gKid, spouse: wP > 0 ? mulP(corpNet) - gSp : undefined, latent: sellTax, prior: pr,
-      note: (wS > 0 ? '법인 주식' + (wS < 1 ? '(부모 지분 ' + pct(wS) + ')' : '') + ' + 가수금 채권 상속(주식 = 비상장평가 엔진)' : '자녀가 법인 주식을 그대로 가짐(상속 안 거침) · 부모 가수금 잔액 = 상속재산 채권') + (pr.prior ? ' · 10년 안 증여의제 합산' : '') };
+      note: (wS > 0 ? '법인 주식' + (wS < 1 ? '(부모 지분 ' + pct(wS) + ')' : '') + ' + 가수금 채권 상속(주식 = 상증법 보충적 평가)' : '자녀가 법인 주식을 그대로 가짐(상속 안 거침) · 부모 가수금 잔액 = 상속재산 채권') + (pr.prior ? ' · 10년 안 증여의제 합산' : '') };
     
     var ppl = function (net) { return SHL.def && SHL.length === 1 && SHL[0].rel === 'self' ? null : SHL.map(function (h, i) { var heir = h.rel === 'child' || h.rel === 'spouse', lim = heir ? 10 : 5, L = gp[i] || [];
       var ad = L.filter(function (g) { return N + 1 - g[0] <= lim; }).reduce(function (a, g) { return a + g[1]; }, 0);
@@ -8376,20 +8437,27 @@ var REB = (function () {
       CO = { w: cw.w, wL: cw.wL, wB: cw.wB, land: S.co.land, bldg: S.co.bldg, alt: alt, spNeed: xs.sim.need, spIn: cs.C0 };
     }
     
-    var bal = C0, pTax = 0, nTot = 0, xTot = 0, pf = 0;
+    var bal = C0, pTax = 0, nTot = 0, xTot = 0, pf = 0, nIt = 0, nRows = [];
     for (var k = 1; k <= N; k++) { var it = bal > 0 ? fl(bal * S.r0 / 100) : 0, tx = fl(it * DV.R.wh) + fl(fl(it * DV.R.wh) * DV.R.local), nh = nhisAdd(S, 0, pf, 0), fx = finAdd(S, S.other, it);   
-      bal += it - tx - nh - fx; pTax += tx + fx; nTot += nh; xTot += fx; pf = it; }
+      bal += it - tx - nh - fx; pTax += tx + fx; nTot += nh; xTot += fx; pf = it; nIt += it; nRows.push({ k: k, int: it, pIntTax: tx + fx, nhis: nh, bal: bal }); }   
     var ib = inhMarg(S, bal, 0, bal, null);
-    var none = { taxInh: pTax + ib.tax, inh1: ib.tax1, inh2: ib.tax2, s2: s2Sum(ib), bal: bal, pIntTax: pTax, nhis: nTot, finX: xTot, inh: ib, kids: bal - ib.tax, pvSell: fl(bal / Math.pow(1 + S.infl / 100, N)), pvInh: fl((bal - ib.tax) / Math.pow(1 + S.infl / 100, N)) };
+    var none = { taxInh: pTax + ib.tax, inh1: ib.tax1, inh2: ib.tax2, s2: s2Sum(ib), bal: bal, pIntTax: pTax, nhis: nTot, finX: xTot, inh: ib, kids: bal - ib.tax, pvSell: fl(bal / Math.pow(1 + S.infl / 100, N)), pvInh: fl((bal - ib.tax) / Math.pow(1 + S.infl / 100, N)), rows: nRows, sum: { int: nIt, pIntTax: pTax, nhis: nTot } };
     
     var table = [];
     buyers.forEach(function (x) { ['sell', 'inh', 'sellInh'].forEach(function (k) { var p = x.paths[k]; table.push({ b: x.b, buyer: x.label, path: k, pathLabel: p.label, corpIn: p.corpIn || 0, parent: p.parent, kids: p.kids, spouse: p.spouse, family: p.family, pv: p.pv, taxTotal: p.taxTotal, inh: p.inh ? p.inh.tax : 0, inh1: p.inh ? p.inh.tax1 : 0, inh2: p.inh ? p.inh.tax2 : 0, s2: s2Sum(p.inh), ref: k === 'sell', exit: (p.exitTax || 0) + (p.divTax || 0), familyStd: p.familyStd, pvStd: p.pvStd, costs: p.costs, inst: instOf(S, p.inh ? p.inh.tax1 : 0), people: p.people || null }); }); });   
     
     table.forEach(function (t) { var s1 = t.path === 'sell'; t.refKey = s1 ? 'none1' : 'none2'; t.dFam = t.family - (s1 ? none.bal : none.kids); t.dTax = t.taxTotal - (s1 ? none.pIntTax : none.taxInh); });
     
+    var oAll = function (ih) { return ih && ih.otherAll != null ? ih.otherAll : 0; }, oN = oAll(ib);
+    table.forEach(function (t) { var B = buyers.filter(function (x) { return x.b === t.b; })[0], p = B && B.paths[t.path], oA = t.ref ? 0 : oAll(p && p.inh);
+       t.spOwnN = S.spouse && S2x ? S.spOwn1 : 0;
+      t.estate = S.estate; t.inhOther = oA; t.inhAll = oA + t.inh; t.taxTotalAll = t.taxTotal + oA; t.familyAll = t.family + S.estate + t.spOwnN - oA;
+      if (p) { p.inhOther = t.inhOther; p.inhAll = t.inhAll; p.taxTotalAll = t.taxTotalAll; p.familyAll = t.familyAll; p.spOwnN = t.spOwnN; } });
+    none.spOwnN = S.spouse && S2x ? S.spOwn1 : 0; none.estate = S.estate; none.inhOther = oN; none.inhAll = oN + ib.tax; none.taxTotalAll = none.taxInh + oN; none.familyAll = none.kids + S.estate + none.spOwnN - oN;    none.balAll = none.bal + S.estate;
+    
     if (buyers.some(function (x) { return x.paths.inh.inhStd; })) dual.push({ t: '상속 때 부동산 평가 — 감정가(시가 · 본값) / 기준시가', d: '국세청 감정평가 사업(꼬마빌딩 · 비주거용) = 기준시가로 신고해도 평가기간 밖 감정가액을 평가심의위원회를 거쳐 시가로 볼 수 있음(상증령 §49① 단서) → 본값 = 감정가(' + won(VN) + ') · 기준시가(' + won(stdN) + ') 값 함께 · 2026 개정 내용 [확인 필요]', rows: buyers.filter(function (x) { return x.paths.inh.inhStd; }).map(function (x) { var p = x.paths.inh; return { buyer: x.label, appr: p.inh.tax, std: p.inhStd.tax, kidsAppr: p.kids, kidsStd: p.kidsStd }; }) });
-    if (buyers.some(function (x) { return (x.b === 'kid' || x.b === 'kidOver') && x.sim.sum.gift > 0; })) dual.push({ t: '§45의5 무이자 이익 — 법인세 상당액 차감 0(본값) / 문언대로 차감', d: '상증령 §34의5④2호 = 산출세액 × (이익 ÷ 각 사업연도 소득금액) · 무이자 이익은 법인 익금이 아니라 차감 여부 [확인 필요] → 본값 = 차감 없음(세금 많은 쪽 · 상속세 절감 비교 엔진과 같음) · 차감하면 증여세가 줄어듦' });
-    notes.push('엔진에 없음 — 법무사 보수, 국민주택채권(BUYC 엔진은 주택용), ' + (S.spouse ? '' : '2차 상속(배우자 없음), ') + '법인 자본금(미미 가정), 감정평가 수수료, 자녀 건강보험료(청산 배당), 법인 직장가입자 보험료');
+    if (buyers.some(function (x) { return (x.b === 'kid' || x.b === 'kidOver') && x.sim.sum.gift > 0; })) dual.push({ t: '§45의5 무이자 이익 — 법인세 상당액 차감 0(본값) / 문언대로 차감', d: '상증령 §34의5④2호 = 산출세액 × (이익 ÷ 각 사업연도 소득금액) · 무이자 이익은 법인 익금이 아니라 차감 여부 [확인 필요] → 본값 = 차감 없음(세금 많은 쪽 · 상속세 절감 비교 탭과 같음) · 차감하면 증여세가 줄어듦' });
+    notes.push('계산 제외 — 법무사 보수, 국민주택채권(주택 전용 항목), ' + (S.spouse ? '' : '2차 상속(배우자 없음), ') + '법인 자본금(미미 가정), 감정평가 수수료, 자녀 건강보험료(청산 배당), 법인 직장가입자 보험료');
     
     var vt = vatOf(S);
     notes.push('넣은 비용 — 중개수수료 ' + S.brokPct + '%(살 때 ' + won(brokOf(S, P)) + ', 팔 때 양도 길) / 공실 ' + S.vacPct + '%, 관리비 ' + S.mgmtPct + '%(임대료 대비) / 건물분 부가가치세 ' + won(fl(vt.supply * R.vatRate)) + ' = ' + (S.vat === 'reg' ? '일반과세자 환급(비용 0)' : S.vat === 'pp' ? '포괄양수도(과세 안 됨)' : '환급 못 받음 → 취득원가') + ' / 부모 건강보험료 ' + (S.nhis ? '넣음(지역가입자)' : '뺌') + ' / 금융소득종합과세 ' + (S.finTax ? '넣음' : '뺌'));
@@ -8400,7 +8468,7 @@ var REB = (function () {
       if (!S.shK.def) notes.push('자녀 법인 주주 = ' + S.shInfo.kid.list + ' · ' + S.shInfo.kid.line + ' · 특수관계 없는 사람 몫 = 가족 손에서 뺌');
     }
     if (S.buyers.indexOf('corp') >= 0 && !S.shP.def) notes.push('부모 법인 주주 = ' + S.shInfo.corp.list + ' · ' + S.shInfo.corp.line + ' · 부모 가수금(무이자) 이익 × 지분 = 대상 주주 증여의제(§45의5 · 한도 없이 부모 돈 그대로) · 상속 = 부모 지분 주식만 · 특수관계 없는 사람 몫 = 가족 손에서 뺌');
-    notes.push('법인 주식 평가 = 비상장평가 엔진(상증령 §54 · 부동산 80% 이상 = MAX(순손익 2 : 순자산 3, 순자산 100%) · 설립 3년 미만 = 순자산 단독 · 중소기업 = 최대주주 할증 없음 가정)');
+    notes.push('법인 주식 평가 = 상증법 보충적 평가(상증령 §54 · 부동산 80% 이상 = MAX(순손익 2 : 순자산 3, 순자산 100%) · 설립 3년 미만 = 순자산 단독 · 중소기업 = 최대주주 할증 없음 가정)');
     
     var best = table.filter(function (t) { return !t.ref; }).sort(function (a, b) { return b.family - a.family; })[0];
     if (S.spouse) { var sx = none.s2 && none.s2.on ? none.s2 : null; table.some(function (t) { if (t.s2 && t.s2.on) { sx = t.s2; return true; } return false; });
@@ -8416,9 +8484,9 @@ var REB = (function () {
     var res = ys.map(function (n) { if (base && base.S && base.S.N === n) return base; var o = JSON.parse(JSON.stringify(S0 || {})); o.N = n; return calc0(o); });
     var SH = { me: '개인', corp: '부모 법인', kid: '자녀 법인', kidOver: '자녀 법인(한도 넘김)' };
     
-    var rows = []; res[0].table.forEach(function (t, i) { if (t.ref) return; rows.push({ b: t.b, path: t.path, label: SH[t.b] + ' ' + PATHS[t.path], full: t.buyer + ' ' + t.pathLabel, buyer: t.buyer, pathLabel: t.pathLabel, v: res.map(function (r) { return r.table[i].family; }), fam: res.map(function (r) { return r.table[i].family; }) }); });
+    var rows = []; res[0].table.forEach(function (t, i) { if (t.ref) return; rows.push({ b: t.b, path: t.path, label: SH[t.b] + ' ' + PATHS[t.path], full: t.buyer + ' ' + t.pathLabel, buyer: t.buyer, pathLabel: t.pathLabel, v: res.map(function (r) { return r.table[i].family; }), fam: res.map(function (r) { return r.table[i].family; }), famAll: res.map(function (r) { return r.table[i].familyAll; }) }); });   
     
-    var noneSell = res.map(function (r) { return r.none.bal; }), noneInh = res.map(function (r) { return r.none.kids; });
+    var noneSell = res.map(function (r) { return r.none.bal; }), noneInh = res.map(function (r) { return r.none.kids; }); var noneInhAll = res.map(function (r) { return r.none.familyAll; });   
     function baseOf(x, j) { return x.path === 'sell' ? noneSell[j] : noneInh[j]; }
     rows.forEach(function (x) { x.below = x.v.map(function (v, j) { return v < baseOf(x, j); }); });
     var best = ys.map(function (_, j) { var bi = 0; rows.forEach(function (x, i) { if (x.v[j] > rows[bi].v[j]) bi = i; }); return bi; });
@@ -8433,7 +8501,7 @@ var REB = (function () {
     var seg = []; best.forEach(function (bi, j) { if (seg.length && seg[seg.length - 1].bi === bi) seg[seg.length - 1].to = ys[j]; else seg.push({ bi: bi, from: ys[j], to: ys[j] }); });
     if (seg.length === 1) lines.push('보유 기간 상관없이 → ' + rows[best[0]].label + ' 1등');
     else seg.slice(0, 2).forEach(function (s) { lines.push('보유 ' + (s.from === s.to ? s.from : s.from + '~' + s.to) + '년 → ' + rows[s.bi].label + ' 1등'); });
-    return { years: ys, N: n0, rows: rows, noneSell: noneSell, noneInh: noneInh, best: best, ahead: ahead, breakEven: be < 0 ? null : ys[be], lines: lines, C0: res.map(function (r) { return r.C0; }) };
+    return { years: ys, N: n0, rows: rows, noneSell: noneSell, noneInh: noneInh, best: best, ahead: ahead, breakEven: be < 0 ? null : ys[be], lines: lines, C0: res.map(function (r) { return r.C0; }), noneInhAll: noneInhAll };
   }
 
   
@@ -8477,10 +8545,12 @@ var REB = (function () {
   
   function famTop(r) { var L = r.table.filter(function (t) { return !t.ref; }).map(function (t) { return { key: t.b + '/' + t.path, label: t.buyer + ' ' + t.pathLabel, fam: t.family }; }); L.push({ key: 'none', label: '사지 않음(현금 상속)', fam: r.none.kids });
     return L.sort(function (a, b) { return b.fam - a.fam; })[0]; }
+  
+  function famRows(r) { var L = r.table.filter(function (t) { return !t.ref; }).map(function (t) { return { key: t.b + '/' + t.path, label: t.buyer + ' ' + t.pathLabel, fam: t.family, famAll: t.familyAll }; }); L.push({ key: 'none', label: '사지 않음(현금 상속)', fam: r.none.kids, famAll: r.none.familyAll }); return L; }
   function sens(o, r) { r = r || calc(o); var t0 = famTop(r), g = r.S['gM'], out = [];
     [[0, '시세 상승률' + ' 0%'], [g + 3, '시세 상승률' + ' 연 ' + (Math.round((g + 3) * 10) / 10) + '%']].forEach(function (a) { if (Math.abs(a[0] - g) < 1e-9) return; var o2 = Object.assign({}, o); o2['gM'] = a[0];
-      try { var t = famTop(calc(o2)); out.push({ label: a[1], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key }); } catch (e) {} });
-    return { base: '시세 상승률' + ' 연 ' + g + '%', top: t0, alts: out };
+      try { var r2 = calc(o2), t = famTop(r2); out.push({ label: a[1], g: a[0], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key, rows: famRows(r2) }); } catch (e) {} });
+    return { base: '시세 상승률' + ' 연 ' + g + '%', g: g, top: t0, alts: out, rows: famRows(r) };
   }
   function calc(S0) {
     var r = calc0(S0); r.others = [];
@@ -8493,7 +8563,7 @@ var REB = (function () {
   
   function warnOf(I, S) {
     var W = [], ew = function (v) { return Math.abs(v) >= 1e8 ? eok(v) : won(v); };
-    var cmp = function (k, lab, f) { if (!has(I[k])) return; var a = num(I[k]), b = S[k]; if (typeof b === 'number' && Math.abs(a - b) > (f === '%' || f === 'n' ? 1e-9 : 0.5)) W.push(lab + ' ' + (f === '%' ? a + '%' : f === 'n' ? a : ew(a)) + ' → ' + (f === '%' ? b + '%' : f === 'n' ? b : ew(b)) + '(엔진 범위로 바꿔 계산)'); };
+    var cmp = function (k, lab, f) { if (!has(I[k])) return; var a = num(I[k]), b = S[k]; if (typeof b === 'number' && Math.abs(a - b) > (f === '%' || f === 'n' ? 1e-9 : 0.5)) W.push(lab + ' ' + (f === '%' ? a + '%' : f === 'n' ? a : ew(a)) + ' → ' + (f === '%' ? b + '%' : f === 'n' ? b : ew(b)) + '(계산 범위로 바꿔 계산)'); };
     cmp('price', '매입가', ''); cmp('loan', '대출', ''); cmp('deposit', '보증금', ''); cmp('N', '보유 기간(년)', 'n'); cmp('infl', '물가상승률', '%'); cmp('gM', '시세 상승률', '%'); cmp('gStd', '공시가격 상승률', '%');
     cmp('yieldPct', '임대 수익률', '%'); cmp('loanRate', '대출 금리', '%'); cmp('r0', '현금 운용 수익률', '%');
     if (has(I.kidN) && !(Array.isArray(I.kids) && I.kids.length) && S.kids && num(I.kidN) !== S.kids.length) W.push('자녀 수 ' + num(I.kidN) + ' → ' + S.kids.length + '명');
@@ -8512,7 +8582,7 @@ var REB = (function () {
   
   function legacy() { var f = function (I) { return Object.assign({ _legacy261207: true }, I || {}); }, o = {}; Object.keys(API).forEach(function (k) { o[k] = API[k]; });
     o.calc = function (I) { return calc(f(I)); }; o.byYears = function (I, b) { return byYears(f(I), b); }; o.breakEven = function (I, b) { return breakEven(f(I), b); }; return o; }
-  var API = { R: R, PATHS: PATHS, BUY: BUY, calc: calc, sens: sens, famTop: famTop, byYears: byYears, breakEven: breakEven, nhisAdd: nhisAdd, finAdd: finAdd, vatOf: vatOf, brokOf: brokOf, norm: norm, shParse: shParse, shInfo: shInfo, SHREL: SHREL, acqTax: acqTax, holdRows: holdRows, kidLimit: kidLimit, heavyJudge: heavyJudge, inhTax: inhTax, inhAcqOf: inhAcqOf, instOf: instOf, coSplit: coSplit, eok: eok, won: won, pct: pct, fl: fl };
+  var API = { R: R, PATHS: PATHS, BUY: BUY, calc: calc, sens: sens, famTop: famTop, famRows: famRows, byYears: byYears, breakEven: breakEven, nhisAdd: nhisAdd, finAdd: finAdd, vatOf: vatOf, brokOf: brokOf, norm: norm, shParse: shParse, shInfo: shInfo, SHREL: SHREL, acqTax: acqTax, holdRows: holdRows, kidLimit: kidLimit, heavyJudge: heavyJudge, inhTax: inhTax, inhAcqOf: inhAcqOf, instOf: instOf, coSplit: coSplit, eok: eok, won: won, pct: pct, fl: fl };
   API.legacy = legacy; return API;
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = { REB: REB };
@@ -8737,7 +8807,7 @@ var MHS = (function () {
   var DV = (typeof DIVT !== 'undefined' && DIVT) || null;
   if (!DV && REQ) { try { DV = require(EDIR + '의제배당_엔진.js').DIVT; } catch (e) { DV = null; } }
   if (A && A.ACQ) A = A.ACQ;
-  if (!J || !H || !A || !T) throw new Error('MHS : JBS · HTX · ACQ · IGTC 엔진이 먼저 있어야 함');
+  if (!J || !H || !A || !T) throw new Error('MHS : JBS · HTX · ACQ · IGTC 계산 부품이 먼저 있어야 함');
   var YEARS = [2027, 2028, 2029, 2030];
   var ACT = { spouse: '배우자 공동명의(지분 증여)', gift: '자녀 일반증여', burden: '자녀 부담부증여', sell: '매도' };
   var MINOR = 19;
@@ -8944,7 +9014,7 @@ var MHS = (function () {
     else if (leaseN > 0) { I.hx2 = { nEx: leaseN }; if (h.resid && Math.max(1, count) - leaseN === 1) I.sp = { type: 'rent', res2: h.resY >= 2, reg: true, rent5: true, nRent: leaseN }; }
     if (alt) I.reform26 = !(H.lawOn && H.lawOn());   
     var o = H.calc(I);
-    if (o.err) throw new Error('주택양도세 엔진 : ' + o.err.join(', '));
+    if (o.err) throw new Error('주택 양도세 계산 : ' + o.err.join(', '));
     var r = o.res;
     return { I: I, total: r.total, nat: r.nat, loc: r.loc, gain: r.gain, base: r.base || 0, holdY: r.holdY, heavy: r.heavy || {}, rate: r.rate ? r.rate.pct : 0, lt: r.lt ? r.lt.pct || 0 : 0, exempt: !!r.exempt,
       flags: (o.flags || []).filter(function (f) { return !/^끝수|분할납부|기본공제 250만원/.test(f); }) };
@@ -8955,7 +9025,7 @@ var MHS = (function () {
       donorOne: !!donorOne, nH: nH || 0 };
     if (part && cause !== 'buy') I.part = Math.round(part);
     var o = A.calc(I);
-    if (o.err) throw new Error('취득세 엔진 : ' + o.err.join(', '));
+    if (o.err) throw new Error('취득세 계산 : ' + o.err.join(', '));
     return { I: I, total: o.total10, rate: o.sumRate / A.P / 100, why: o.why || [] };
   }
 
@@ -9151,7 +9221,7 @@ var MHS = (function () {
         intInfo.rows.push({ who: w, name: w === 'me' ? S.me.name : S.sp.name, c0: cash[w], cN: a.v, int: a.int, tax: a.tax, y1: a.y1, alt: { cN: b.v, int: b.int, tax: b.tax, y1: b.y1 } }); });
       var tA = intInfo.rows.reduce(function (s, r) { return s + r.tax; }, 0), tB = intInfo.rows.reduce(function (s, r) { return s + r.alt.tax; }, 0);
       if (tA !== tB) dual.push(S.rTax === 'sep' ? { t: '판 돈 이자 세금 ' + N + '년 — 분리과세 14%(선택) ' + won(tA) + ' / 종합과세(2천만원 넘는 해) ' + won(tB), law: '소득세법 §14③6호 · §62 · §129①1호', pick: '분리과세' }
-        : { t: '판 돈 이자 세금 ' + N + '년 — 종합과세(기본 · 이자 2천만원 넘는 해) ' + won(tA) + ' / 분리과세 14%였다면 ' + won(tB) + (DV ? '' : ' · 종합과세 엔진 없음 → 분리 값'), law: '소득세법 §14③6호 · §62 · §129①1호', pick: '종합과세' });
+        : { t: '판 돈 이자 세금 ' + N + '년 — 종합과세(기본 · 이자 2천만원 넘는 해) ' + won(tA) + ' / 분리과세 14%였다면 ' + won(tB) + (DV ? '' : ' · 종합과세 계산 제외 → 분리과세 가액'), law: '소득세법 §14③6호 · §62 · §129①1호', pick: '종합과세' });
     }
     var famNet = famParts.houses + famParts.cash - famParts.debt - famParts.taxLater + (famParts.dep || 0) - (famParts.rent || 0);
     var R0 = { key: plan.key, label: plan.label, acts: plan.acts || [], famNet: famNet, famParts: famParts, intInfo: intInfo, lines: L, hold: hold, holdD: HD, once: once, inh: IN, inhE: IE, total: total, early: early, risks: risks, notes: notes, dual: dual, kidNeed: kidNeed, cash: cash, st: st,
@@ -9175,7 +9245,7 @@ var MHS = (function () {
     if (!okDate(S.exec)) W.push('실행일 「' + S.exec + '」 = 없는 날짜 — 확인');
     else if (S.exec < S.today) W.push('실행일 ' + S.exec + ' = 오늘(' + S.today + ')보다 앞 — 확인');
     else if (+S.exec.slice(0, 4) > y0 + 10) W.push('실행일 ' + S.exec + ' = 10년 넘게 뒤 — 확인');
-    if (has(I.N) && Math.round(num(I.N)) !== S.N) W.push('상속 시점 ' + I.N + '년 → ' + S.N + '년(엔진 범위로 바꿔 계산)');
+    if (has(I.N) && Math.round(num(I.N)) !== S.N) W.push('상속 시점 ' + I.N + '년 → ' + S.N + '년(계산 범위로 바꿔 계산)');
     if (S.gS > 15 || S.gS < -10) W.push('시가 상승률 연 ' + S.gS + '% — 확인');
     if (S.g > 15 || S.g < -10) W.push('공시가격 상승률 연 ' + S.g + '% — 확인');
     var ages = [['본인', num(S.me.age)]].concat(S.sp ? [[S.sp.name, num(S.sp.age)]] : []).concat(S.kids.map(function (k) { return [k.name, k.age]; }));
@@ -9193,10 +9263,12 @@ var MHS = (function () {
   
   function famTop(r) { var L = r.plans.map(function (p) { return { key: p.key, label: p.label || p.name || p.key, fam: p.famNet }; });
     return L.sort(function (a, b) { return b.fam - a.fam; })[0]; }
+  
+  function famRows(r) { return r.plans.map(function (p) { return { key: p.key, label: p.label || p.name || p.key, fam: p.famNet }; }); }
   function sens(o, r) { r = r || calc(o); var t0 = famTop(r), g = r.S['gS'], out = [];
     [[0, '집값 상승률' + ' 0%'], [g + 3, '집값 상승률' + ' 연 ' + (Math.round((g + 3) * 10) / 10) + '%']].forEach(function (a) { if (Math.abs(a[0] - g) < 1e-9) return; var o2 = Object.assign({}, o); o2['gS'] = a[0];
-      try { var t = famTop(calc(o2)); out.push({ label: a[1], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key }); } catch (e) {} });
-    return { base: '집값 상승률' + ' 연 ' + g + '%', top: t0, alts: out };
+      try { var r2 = calc(o2), t = famTop(r2); out.push({ label: a[1], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key, g: a[0], rows: famRows(r2) }); } catch (e) {} });
+    return { base: '집값 상승률' + ' 연 ' + g + '%', top: t0, alts: out, g: g, rows: famRows(r) };
   }
   
   function need(S0, hid) {
@@ -9256,7 +9328,7 @@ var MHS = (function () {
       p.kidNeedSum = (p.kidNeed || []).reduce(function (a, x) { return a + x; }, 0); });
     var conclusion = best ? (best.save > 0 ? best.label + ' → 세금 ' + eok(best.save) + ' 덜 냄' : '지금대로 보유가 세금이 가장 적음') : '비교할 안이 없음 — 안을 골라 주세요';   
     var notes = [];
-    notes.push('엔진에 없음 — 부가가치세 환급분 반납(업무용 오피스텔 용도 변경, 양도) · 중개수수료, 등기비용 · 2031년 이후 보유세');
+    notes.push('계산 제외 — 부가가치세 환급분 반납(업무용 오피스텔 용도 변경, 양도) · 중개수수료, 등기비용 · 2031년 이후 보유세');
     if (S.sp && plans[0].inh.s2 && plans[0].inh.s2.on) notes.push('2차 상속 = 1차 ' + S.N + '년 뒤 + ' + plans[0].inh.s2.years + '년(' + plans[0].inh.s2.yrSrc + ') · 배우자 몫 = ' + plans[0].inh.s2.modeLabel + ' · 배우자 집, 받은 돈의 오른 몫은 세금 계산에만 씀');
     var dual = [].concat.apply([], plans.map(function (p) { return p.dual.map(function (d) { return Object.assign({ plan: p.label }, d); }); }));
     return { S: S, N: S.N, Ne: S.Ne, plans: plans, base: base, best: best ? best.key : null, bestFam: bestFam ? bestFam.key : null, rank: rank.map(function (p) { return p.key; }), check: check, conclusion: conclusion, assume: n.AS, defaults: n.D, notes: notes, dual: dual, taxes: TAXES, warn: warnOf(S0 || {}, S) };
@@ -9321,7 +9393,7 @@ var MHS = (function () {
   }
   var NEED = /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/;
 
-  return { regionOf: regionOf, calc: calc, need: need, cashGrow: cashGrow, intTax: intTax, sens: sens, famTop: famTop, norm: norm, evalPlan: evalPlan, fromForm: fromForm, zipList: zipList, NEED: NEED, cells: cells, sheetPath: sheetPath, YEARS: YEARS, ACT: ACT, TAXES: TAXES, eok: eok, won: won, hn: hn };
+  return { regionOf: regionOf, calc: calc, need: need, cashGrow: cashGrow, intTax: intTax, sens: sens, famTop: famTop, famRows: famRows, norm: norm, evalPlan: evalPlan, fromForm: fromForm, zipList: zipList, NEED: NEED, cells: cells, sheetPath: sheetPath, YEARS: YEARS, ACT: ACT, TAXES: TAXES, eok: eok, won: won, hn: hn };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports.MHS = MHS;
 
@@ -9500,9 +9572,9 @@ var BLD = (function () {
     
     if (S.marry && S.kids.some(function (c) { return c.age < 18; })) D.push('혼인·출산 공제 = 18세 이상 자녀만(18세 미만 ' + S.kids.filter(function (c) { return c.age < 18; }).length + '명 빼고 · 민법 §807 혼인 적령 · 미성년 출산이면 다시 계산)');
     if (S.marry && (S.paths.indexOf('gift') >= 0 || S.paths.indexOf('burden') >= 0)) D.push('자녀마다 혼인·출산 증여재산공제 1억원 씀(혼인신고 전후 2년, 출생 2년 안 · 상증법 §53의2 · 전에 쓴 공제 0 가정)');
-    if (S.paths.indexOf('gift') >= 0 || S.paths.indexOf('burden') >= 0) D.push(S.priorKid ? '자녀 1인이 10년 안 부모에게 받은 다른 증여 = ' + won(S.priorKid) + ' → 이번 증여세에 합산(상증법 §47② · 그때 세액 = 엔진 계산으로 뺌) · 상속세 합산 = 이번 증여분만(앞 증여는 상속 때 10년 지남 가정)' : '자녀가 10년 안 부모에게 받은 다른 증여 = 0원(있으면 증여세 세율이 올라감)');
+    if (S.paths.indexOf('gift') >= 0 || S.paths.indexOf('burden') >= 0) D.push(S.priorKid ? '자녀 1인이 10년 안 부모에게 받은 다른 증여 = ' + won(S.priorKid) + ' → 이번 증여세에 합산(상증법 §47② · 그때 세액 = 계산으로 뺌) · 상속세 합산 = 이번 증여분만(앞 증여는 상속 때 10년 지남 가정)' : '자녀가 10년 안 부모에게 받은 다른 증여 = 0원(있으면 증여세 세율이 올라감)');
     if (S.paths.indexOf('gift') >= 0 || S.paths.indexOf('burden') >= 0) { if (!has(S0 && S0.famProof)) D.push('④ 부담부증여 = 자녀가 채무(보증금, 대출) 인수 대가를 증명할 수 있음(소득, 재산 · 취득세 유상분 · 지방세법 §7⑫)'); }
-    D.push((S.co.on ? '건물 = 부부 공동명의(부모 지분 토지 ' + cL + '%, 건물 ' + cB + '% · 시세, 취득가액, 임대료, 보증금, 대출 = 기준시가 비율 안분 부모 ' + Math.round(S.co.w * 1000) / 10 + '%) → 임대소득세(손익분배 = 지분 소득세법 §43②), 보유세, 양도세, 부담부 채무분 양도세, 이월과세액 = 지분마다 엔진 따로 · 증여세 = 부부 증여 합산(상증법 §47② 직계존속의 배우자 포함) · 상속 = 부모 지분만(배우자 지분 = 배우자 손 → 배우자 사망 때 2차 상속세) · 배우자 다른 종합소득 ' + won(S.co.spOther) + ' · 건강보험료 = 사람마다 따로(근사)' : '건물 = 부모 한 사람 단독 명의') + ' · 주택 부분 없음(전부 상가) · 간주임대료 없음(장부 기장 · 건설비 상당액 ≥ 보증금 가정)');
+    D.push((S.co.on ? '건물 = 부부 공동명의(부모 지분 토지 ' + cL + '%, 건물 ' + cB + '% · 시세, 취득가액, 임대료, 보증금, 대출 = 기준시가 비율 안분 부모 ' + Math.round(S.co.w * 1000) / 10 + '%) → 임대소득세(손익분배 = 지분 소득세법 §43②), 보유세, 양도세, 부담부 채무분 양도세, 이월과세액 = 지분마다 따로 계산 · 증여세 = 부부 증여 합산(상증법 §47② 직계존속의 배우자 포함) · 상속 = 부모 지분만(배우자 지분 = 배우자 손 → 배우자 사망 때 2차 상속세) · 배우자 다른 종합소득 ' + won(S.co.spOther) + ' · 건강보험료 = 사람마다 따로(근사)' : '건물 = 부모 한 사람 단독 명의') + ' · 주택 부분 없음(전부 상가) · 간주임대료 없음(장부 기장 · 건설비 상당액 ≥ 보증금 가정)');
     
     S.spMode = ['best', 'legal', 'none'].indexOf(S.spMode) >= 0 ? S.spMode : 'best';
     var k0 = S.kids[0] ? S.kids[0].age : 35;
@@ -9516,6 +9588,7 @@ var BLD = (function () {
       if (S.spAgeDef) D.push('배우자 나이 = 첫째 자녀 나이 + 30 = ' + S.spAge + '세(가정)');
       D.push('배우자 고유 재산 = ' + (S.spOwn ? won(S.spOwn) : '0원(가정)') + ' · 그사이 쓴 돈 = ' + (S.spSpend ? won(S.spSpend) : '0원') + ' · 2차 시점 = ' + (S.y2 != null ? '1차 뒤 ' + S.y2 + '년' : '배우자 기대여명(통계청 생명표)'));
       D.push('2차 상속세 = 1차 상속 때 금액으로 계산(물가로 불리지 않음 · 가족 손과 같은 시점)');
+      D.push('가족 순재산(총자산 기준) = 배우자 고유 재산(상속 때 물가 반영 가액) 포함 · 배우자 고유 재산분 2차 상속세 = 다른 재산분 상속세에 포함');   
     }
     S.D = D;
     return S;
@@ -9537,14 +9610,17 @@ var BLD = (function () {
       kidsAges1: S.kids.map(function (k) { return k.age + S.N; }), date: (+S.date.slice(0, 4) + S.N - 1) + '-12-31' });
   }
   function inhMarg(S, add, debts, fin, pr, ownW) {
-    if (S.noInh) return { tax: 0, tax1: 0, tax2: 0, save: 0, d: 0, withTax: 0, otherTax: 0, base: 0, rate: 0, w: null };   
+    if (S.noInh) return { tax: 0, tax1: 0, tax2: 0, save: 0, d: 0, withTax: 0, otherTax: 0, withAll: 0, otherAll: 0, base: 0, rate: 0, w: null };   
     var w = RB.inhTax(S, S.estate + add, debts, fin, pr), o = RB.inhTax(S, S.estate, 0, 0), d = w.tax - o.tax, x = null;
     if (S.spouse && S2x && w.inp) {
       var a = s2Of(S, w.inp, ownW == null ? S.spOwn1 : pos(ownW)), b = s2Of(S, o.inp, S.spOwn1);
       if (a.on && b.on) { x = { w: a, o: b, d1: a.tax1 - b.tax1, d2: a.tax2 - b.tax2 }; d = x.d1 + x.d2; }
     }
-    var tax = Math.max(0, d), t2 = x ? Math.min(tax, Math.max(0, x.d2)) : 0;
-    return { tax: tax, tax1: tax - t2, tax2: t2, s2: x, save: Math.max(0, -d), d: d, withTax: w.tax, otherTax: o.tax, base: w.base, rate: w.rate, w: w };
+    
+    var tax = d, t2 = x ? (d >= 0 ? Math.min(d, Math.max(0, x.d2)) : Math.max(d, Math.min(0, x.d2))) : 0;
+    
+    var withAll = x ? x.w.tax1 + x.w.tax2 : w.tax, otherAll = x ? x.o.tax1 + x.o.tax2 : o.tax;
+    return { tax: tax, tax1: tax - t2, tax2: t2, s2: x, save: Math.max(0, -d), d: d, withTax: w.tax, otherTax: o.tax, withAll: withAll, otherAll: otherAll, base: w.base, rate: w.rate, w: w };
   }
   function s2Sum(ih) {
     var a = ih && ih.s2 ? ih.s2.w : null; if (!a || !a.on) return null;
@@ -9714,7 +9790,7 @@ var BLD = (function () {
       var tr = way === 'transfer';
       pack(key, { corpNet: pos(VN + E5.ccash - E5.bank - S.deposit - E5.gasu), sim: k5, cv: cv, way: way, cTax: cTax, cFee: cFee, deferred: deferred, stock: sv, stockStd: svS, inh: i5, inhStd: i5s, kids: kids5, kidsStd: VN + E5.ccash - E5.bank - S.deposit + E5.bal - i5s.d, latent: latent, latentCT: ctN + fl(ctN * 0.1), depYc: depYc,
         taxes: TX(Object.assign({ hold: k5.sum.hold, inc: k5.sum.incTax, pInt: k5.sum.pIntTax, conv: cTax, cgt: nowCG }, IH(i5))), costs: CS({ vac: k5.sum.vac, mgmt: k5.sum.mgmt, nhis: k5.sum.nhis, fees: cFee }),
-        note: (tr ? '지금 새 법인을 현금(자본금 = 순자산가액 ' + eok(cv.netAsset) + ' 이상)으로 세우고 3개월 안에 임대사업 전부(보증금, 대출 포함) 양도 → 받은 대금으로 자본금 돈 회수(그 사이 자금 필요 · 이자 계산 밖)' : '지금 새 법인에 현물출자(보증금, 대출 법인 인수)') + ' → 양도세 ' + eok(deferred) + ' 이월과세(법인이 팔 때 냄) · 전환 비용 = 부모 가수금 → 임대 현금으로 먼저 돌려받음 · ' + N + '년차 끝 ' + (S.co.on ? '부모 주식 몫' : '법인 주식') + ' 상속(비상장평가 엔진) · 잠재 세금 ' + eok(latent) + '(이월과세액 + 처분이익 법인세 · 팔 때만)' });
+        note: (tr ? '지금 새 법인을 현금(자본금 = 순자산가액 ' + eok(cv.netAsset) + ' 이상)으로 세우고 3개월 안에 임대사업 전부(보증금, 대출 포함) 양도 → 받은 대금으로 자본금 돈 회수(그 사이 자금 필요 · 이자 계산 밖)' : '지금 새 법인에 현물출자(보증금, 대출 법인 인수)') + ' → 양도세 ' + eok(deferred) + ' 이월과세(법인이 팔 때 냄) · 전환 비용 = 부모 가수금 → 임대 현금으로 먼저 돌려받음 · ' + N + '년차 끝 ' + (S.co.on ? '부모 주식 몫' : '법인 주식') + ' 상속(상증법 보충적 평가) · 잠재 세금 ' + eok(latent) + '(이월과세액 + 처분이익 법인세 · 팔 때만)' });
     }
     if (S.paths.indexOf('corp') >= 0) convPath('corp', 'inkind');
     if (S.paths.indexOf('corpT') >= 0) convPath('corpT', 'transfer');
@@ -9786,7 +9862,7 @@ var BLD = (function () {
           o.sim = Object.assign({}, a.sim, { rows: a.sim.rows.map(function (r, i) { return sumO(r, z.sim.rows[i]); }), sum: sumO(a.sim.sum, z.sim.sum) });
           o.spouse = z.kids; o.kids = a.kids + z.kids; if (a.kidsStd != null) o.kidsStd = a.kidsStd + (z.kidsStd != null ? z.kidsStd : z.kids);
           o.taxes = sumO(a.taxes, z.taxes); o.costs = sumO(a.costs, z.costs); if (k === 'sell') { o.cgt = a.cgt + z.cgt; o.brokS = a.brokS + z.brokS; o.after = a.after + z.after; }
-          o.coParts = { parent: a, spouse: z }; o.note = a.note + ' · 부부 공동명의 = 부모 지분 + 배우자 지분(엔진 따로 · 배우자 손 ' + eok(z.kids) + ' = 배우자 사망 때 2차 상속)';
+          o.coParts = { parent: a, spouse: z }; o.note = a.note + ' · 부부 공동명의 = 부모 지분 + 배우자 지분(따로 계산 · 배우자 손 ' + eok(z.kids) + ' = 배우자 사망 때 2차 상속)';
           pack(k, o); });
       }
       CO = { w: cw.w, wL: cw.wL, wB: cw.wB, land: cw.land, bldg: cw.bldg, spOther: cw.spOther };
@@ -9795,6 +9871,11 @@ var BLD = (function () {
     if (S.inst) notes.push('연부연납 = 1차 상속세만(IGTC.installment · 신고기한 = 상속개시일이 속한 달 말일부터 6개월 · 가산금 연 ' + Math.round(T.R.inst.rate * 1000) / 10 + '% · 담보 필요) · 가족 손 = 한 번에 낼 때 값(가산금은 따로) · 증여세 연부연납 = 계산 밖');
     
     var table = S.paths.map(function (k) { var p = out[k]; return { path: k, pathLabel: p.label, corpIn: p.corpIn || 0, cashHand: p.cashHand != null ? p.cashHand : p.family, kids: p.kids, spouse: p.spouse, family: p.family, pv: p.pv, taxTotal: p.taxTotal, taxes: p.taxes, costs: p.costs, inh: p.inh ? p.inh.tax : 0, inh1: p.taxes.inh, inh2: p.taxes.inh2 || 0, s2: s2Sum(p.coParts ? p.coParts.parent.inh : p.inh), pvStd: p.pvStd, pvNet: p.pvNet, familyStd: p.familyStd, familyNet: p.familyNet, latent: p.latent, inst: instOf(S, p.taxes.inh) }; });
+    
+    table.forEach(function (t) { var p = out[t.path], ih = p.coParts ? p.coParts.parent.inh : p.inh, oA = ih && ih.otherAll != null ? ih.otherAll : 0;
+       t.spOwnN = S.spouse && S2x ? S.spOwn1 : 0;
+      t.inhOther = oA; t.inhAll = oA + t.taxes.inh + (t.taxes.inh2 || 0); t.taxTotalAll = t.taxTotal + oA; t.familyAll = t.family + S.estate + t.spOwnN - oA; t.estate = S.estate;
+      p.inhOther = t.inhOther; p.inhAll = t.inhAll; p.taxTotalAll = t.taxTotalAll; p.familyAll = t.familyAll; p.spOwnN = t.spOwnN; });
     
     (function () { var kT = table.filter(function (t) { return t.path === 'keep'; })[0]; table.forEach(function (t) { t.dFam = kT ? t.family - kT.family : null; t.dTax = kT ? t.taxTotal - kT.taxTotal : null; }); })();
     
@@ -9807,13 +9888,13 @@ var BLD = (function () {
     if (out.burden && D0 > 0) { var bAlt = A.burden({ kind: 'etc', owner: 'person', price: V, debt: D0, fam: true, famProof: !S.famProof, date: S.date }); dual.push({ t: '④ 부담부증여 취득세 — 채무분 유상(대가 증명 · 본값) / 전부 무상', d: '직계 간 부담부증여 = 채무 인수 대가(자녀 소득, 재산 처분 등) 증명 있으면 채무분 유상 4.6%, 없으면 전부 증여 취득 4.0%(지방세법 §7⑪⑫) → 본값 = 유상(세액 많은 쪽) ' + won(out.burden.aq.total) + ' / 전부 무상 ' + won(bAlt.total10 != null ? bAlt.total10 : bAlt.total) }); }
     ['corp', 'corpT'].forEach(function (k) { var c = out[k]; if (c) dual.push({ t: PATHS[k] + ' — 주식 그대로(본값) / 잠재 세금 뺀 값', d: '법인이 건물을 팔 때 이월과세액(양도세 상당 ' + won(c.deferred) + ') + 처분이익 법인세 ' + won(c.latentCT) + ' = 잠재 세금 ' + won(c.latent) + ' · 팔지 않으면 안 냄 · 주식 평가 때 이월과세액 부채 공제 미확정 → 부채로 안 봄(보수 · 기획팀 §11.27) · 잠재 세금 뺀 가족 손 ' + eok(c.familyNet) }); });
     if (out.kcorp) dual.push({ t: '⑦ 자녀 법인 부담부증여 — 주식 그대로(본값) / 잠재 세금 뺀 값', d: '법인이 건물을 팔 때 처분이익 법인세 ' + won(out.kcorp.latent) + ' · 팔지 않으면 안 냄 · 잠재 세금 뺀 가족 손 ' + eok(out.kcorp.familyNet) });
-    if (out.corp && out.corpT) notes.push('⑤ 현물출자, ⑥ 사업양수도 = 세금, 비용 같음(CONVC 엔진 · 이월과세, 취득세, 등록면허세, 국민주택채권, 인지세 같은 식) · 다른 점 = ⑤ 법원 검사인 조사 또는 감정인 감정, 현금 거의 필요 없음 / ⑥ 법원 절차 없음, 자본금(순자산가액 이상) 현금이 3개월 안 필요(조특령 §29②⑤)');
+    if (out.corp && out.corpT) notes.push('⑤ 현물출자, ⑥ 사업양수도 = 세금, 비용 같음(법인전환 비용 계산 · 이월과세, 취득세, 등록면허세, 국민주택채권, 인지세 같은 식) · 다른 점 = ⑤ 법원 검사인 조사 또는 감정인 감정, 현금 거의 필요 없음 / ⑥ 법원 절차 없음, 자본금(순자산가액 이상) 현금이 3개월 안 필요(조특령 §29②⑤)');
     if (out.kcorp && !S.shK.def) notes.push('⑦ 자녀 법인 주주 = ' + S.shInfo.list + ' · ' + S.shInfo.line + ' · 주주별 이익 = 법인 이익 × 지분, 1억원 = 주주별 · 상속 가산 = 배우자, 자녀 10년 / 손자녀, 며느리 등 5년 · 부모 본인 몫 = 상속재산, 특수관계 없는 사람 몫' + (out.kcorp.sh && out.kcorp.sh.other ? ' ' + eok(out.kcorp.sh.other) : '') + ' = 가족 손에서 뺌');   
     if (out.corp || out.corpT) notes.push('⑤⑥ 법인전환 = 부모 100% 주주로 법인 설립(설립 때 자녀, 손자녀 주주 참여는 계산 안 함 · 자녀 쪽 주주는 ⑦ 자녀 법인 길)');   
     if (out.kcorp) notes.push('⑦ 자녀 법인 = 부동산 임대업 주업 법인 → 자산수증이익 법인세 그해 결손금 없음 가정 · §45의5 법인세 상당액 = 자산수증이익 법인세 국세분(상증령 §34의5④2호) · 채무 인수 = 법인이라 상증법 §47③ 추정 해당 없음 · 법인 취득세 = 무상분(증여 3.5%) + 유상분(4%)' + (out.kcorp.aq.heavy ? ' 대도시 중과(설립 5년 안)' : ''));
     if ((out.gift || out.burden) && N === 10) notes.push('증여 뒤 상속까지 = 10년(증여일 + 10년 − 하루) → 10년 안으로 보고 합산(상증법 §13①1호 · 상속개시일 전 10년 이내) · 하루라도 넘기면 합산 안 됨');
-    notes.push('엔진에 없음 — 자녀 건강보험료(증여받은 임대소득), 증여 등기 법무사 보수, 증여 국민주택채권, ' + (S.spouse ? '' : '2차 상속(배우자 없음), ') + '감정평가 수수료(① ③ ④), 자녀가 받은 건물 10년 안 양도 이월과세(소득세법 §97의2 · 팔지 않음 가정)');
-    notes.push('넣은 비용 — 중개수수료 ' + S.brokPct + '%(② 양도) / 공실 ' + S.vacPct + '%, 관리비 ' + S.mgmtPct + '%(임대료 대비) / 부모 건강보험료 ' + (S.nhis ? '넣음(지역가입자)' : '뺌') + ' / 금융소득종합과세 ' + (S.finTax ? '넣음' : '뺌') + (out.corp || out.corpT ? ' / 법인전환 = 국민주택채권 할인, 인지세, 법무사·세무사 ' + won((out.corp || out.corpT).cv.advisorFee) + ', 감정평가 수수료(CONVC 엔진)' : ''));
+    notes.push('계산 제외 — 자녀 건강보험료(증여받은 임대소득), 증여 등기 법무사 보수, 증여 국민주택채권, ' + (S.spouse ? '' : '2차 상속(배우자 없음), ') + '감정평가 수수료(① ③ ④), 자녀가 받은 건물 10년 안 양도 이월과세(소득세법 §97의2 · 팔지 않음 가정)');
+    notes.push('넣은 비용 — 중개수수료 ' + S.brokPct + '%(② 양도) / 공실 ' + S.vacPct + '%, 관리비 ' + S.mgmtPct + '%(임대료 대비) / 부모 건강보험료 ' + (S.nhis ? '넣음(지역가입자)' : '뺌') + ' / 금융소득종합과세 ' + (S.finTax ? '넣음' : '뺌') + (out.corp || out.corpT ? ' / 법인전환 = 국민주택채권 할인, 인지세, 법무사·세무사 ' + won((out.corp || out.corpT).cv.advisorFee) + ', 감정평가 수수료(법인전환 비용 계산)' : ''));
     notes.push('부가가치세 = 양도, 증여, 현물출자 모두 사업 포괄 승계(부가가치세법 §10⑨2호 · 과세 안 됨) 가정');
     if (out.corp || out.corpT) notes.push('⑤ ⑥ 법인전환 취득세 = 부동산 임대업은 감면 없음(지방세특례제한법 §57의2④ 단서) · ' + ((out.corp || out.corpT).cv.heavyAcq ? '대도시 새 법인 = 취득세, 등록면허세 중과' : '대도시 밖 = 표준세율') + ' · 상속 = 조특법 §32⑤ 처분 아님(주식 상속 · 이월과세 유지)');
     
@@ -9828,10 +9909,12 @@ var BLD = (function () {
   
   function famTop(r) { var L = r.table.map(function (t) { return { key: t.path, label: t.pathLabel, fam: t.family }; }); if (r.base && r.base.auto) L.push({ key: 'keep', label: r.base.pathLabel, fam: r.base.family });
     return L.sort(function (a, b) { return b.fam - a.fam; })[0]; }
+  
+  function famRows(r) { var L = r.table.map(function (t) { return { key: t.path, label: t.pathLabel, fam: t.family, famAll: t.familyAll }; }); if (r.base && r.base.auto) L.unshift({ key: 'keep', label: r.base.pathLabel, fam: r.base.family, famAll: r.base.familyAll, auto: 1 }); return L; }
   function sens(o, r) { r = r || calc(o); var t0 = famTop(r), g = r.S['gM'], out = [];
     [[0, '시세 상승률' + ' 0%'], [g + 3, '시세 상승률' + ' 연 ' + (Math.round((g + 3) * 10) / 10) + '%']].forEach(function (a) { if (Math.abs(a[0] - g) < 1e-9) return; var o2 = Object.assign({}, o); o2['gM'] = a[0];
-      try { var t = famTop(calc(o2)); out.push({ label: a[1], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key }); } catch (e) {} });
-    return { base: '시세 상승률' + ' 연 ' + g + '%', top: t0, alts: out };
+      try { var r2 = calc(o2), t = famTop(r2); out.push({ label: a[1], g: a[0], key: t.key, name: t.label, fam: t.fam, same: t.key === t0.key, rows: famRows(r2) }); } catch (e) {} });
+    return { base: '시세 상승률' + ' 연 ' + g + '%', g: g, top: t0, alts: out, rows: famRows(r) };
   }
   function calc(S0) {
     var r = calc0(S0), chosen = r.S.paths, cp = function (paths) { var o = JSON.parse(JSON.stringify(S0 || {})); o.paths = paths; return o; };
@@ -9848,7 +9931,7 @@ var BLD = (function () {
   
   function warnOf(I, S) {
     var W = [], ew = function (v) { return Math.abs(v) >= 1e8 ? eok(v) : won(v); };
-    var cmp = function (k, lab, f) { if (!has(I[k])) return; var a = num(I[k]), b = S[k]; if (typeof b === 'number' && Math.abs(a - b) > (f === '%' || f === 'n' ? 1e-9 : 0.5)) W.push(lab + ' ' + (f === '%' ? a + '%' : f === 'n' ? a : ew(a)) + ' → ' + (f === '%' ? b + '%' : f === 'n' ? b : ew(b)) + '(엔진 범위로 바꿔 계산)'); };
+    var cmp = function (k, lab, f) { if (!has(I[k])) return; var a = num(I[k]), b = S[k]; if (typeof b === 'number' && Math.abs(a - b) > (f === '%' || f === 'n' ? 1e-9 : 0.5)) W.push(lab + ' ' + (f === '%' ? a + '%' : f === 'n' ? a : ew(a)) + ' → ' + (f === '%' ? b + '%' : f === 'n' ? b : ew(b)) + '(계산 범위로 바꿔 계산)'); };
     cmp('value', '시세', ''); cmp('deposit', '보증금', ''); cmp('loan', '대출', ''); cmp('N', '상속까지 기간(년)', 'n'); cmp('infl', '물가상승률', '%'); cmp('gM', '시세 상승률', '%'); cmp('gStd', '공시가격 상승률', '%');
     cmp('yieldPct', '임대 수익률', '%'); cmp('loanRate', '대출 금리', '%'); cmp('r0', '현금 운용 수익률', '%'); cmp('brokPct', '중개수수료율', '%'); cmp('vacPct', '공실률', '%'); cmp('mgmtPct', '관리비율', '%');
     if (has(I.kidN) && !(Array.isArray(I.kids) && I.kids.length) && num(I.kidN) !== S.K) W.push('자녀 수 ' + num(I.kidN) + ' → ' + S.K + '명');
@@ -9876,7 +9959,7 @@ var BLD = (function () {
   function byYears(S0, base) {
     var n0 = norm(S0).N, ys = [5, 10, 15, 20]; if (ys.indexOf(n0) < 0) ys.push(n0); ys.sort(function (a, b) { return a - b; });
     var res = ys.map(function (n) { if (base && base.S && base.S.N === n) return base; var o = JSON.parse(JSON.stringify(S0 || {})); o.N = n; return calc0(o); });
-    var rows = res[0].table.map(function (t, i) { return { path: t.path, label: PATHS[t.path], v: res.map(function (r) { return r.table[i].family; }), fam: res.map(function (r) { return r.table[i].family; }) }; });   
+    var rows = res[0].table.map(function (t, i) { return { path: t.path, label: PATHS[t.path], v: res.map(function (r) { return r.table[i].family; }), fam: res.map(function (r) { return r.table[i].family; }), famAll: res.map(function (r) { return r.table[i].familyAll; }) }; });   
     var best = ys.map(function (_, j) { var bi = 0; rows.forEach(function (x, i) { if (x.v[j] > rows[bi].v[j]) bi = i; }); return bi; });
     var ki = rows.map(function (x) { return x.path; }).indexOf('keep');
     rows.forEach(function (x) { x.below = x.v.map(function (v, j) { return ki >= 0 && x.path !== 'keep' && v < rows[ki].v[j]; }); });
@@ -9910,7 +9993,7 @@ var BLD = (function () {
 if (typeof module !== 'undefined' && module.exports) module.exports = { BLD: BLD };
 
 
-var ORE_RULES_TXT = "{\"등급\":{\"설명\":\"기한마다 점수 = Σ(오를 + 무게, 반대 − 무게) ÷ 판정된 지표 무게 합 → 높음 / 중립 / 낮음, 기울기 표시\",\"높음_이상\":0.5,\"낮음_이하\":-0.5,\"기울기_이상\":0.1,\"3년에_1년지표도_셈\":true,\"문구\":{\"높음\":\"높음 = 65% 이상\",\"낮음\":\"낮음 = 35% 이하\",\"중립\":\"그 사이 = 중립\"},\"근거강도\":{\"강_지표수_이상\":10,\"중_지표수_이상\":6,\"설명\":\"그 기한에 판정된(자료 있는) 지표 수 · 10개 이상 강, 6~9개 중, 5개 이하 약\"},\"10년\":\"수치 의견 없음 — 시나리오만(견본 그대로)\"},\"아파트\":[{\"id\":\"수급\",\"이름\":\"매수우위(수급)\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"권역 주간 매매수급지수 최신\",\"오를_이상\":103,\"반대_이하\":97,\"뒤집을조건\":\"수급지수 100 위로 회복 → 위로\"},{\"id\":\"주간매매\",\"이름\":\"주간 매매\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 주간 매매지수 최근 4주 변동률(%)\",\"오를_이상\":0.05,\"반대_이하\":-0.05,\"뒤집을조건\":\"주간 매매 상승 전환 → 위로\"},{\"id\":\"월간고점\",\"이름\":\"월간 매매 고점 대비\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 월간 매매지수 최근 ÷ 24개월 최고 − 1(%)\",\"반대_이하\":-3,\"오를_이상\":0,\"뒤집을조건\":\"월간 매매지수 고점 회복 → 위로\"},{\"id\":\"거래량\",\"이름\":\"거래량\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 아파트 매매 거래량 최근 6개월 ÷ 그 앞 6개월 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"거래량 회복 → 위로\"},{\"id\":\"금리\",\"이름\":\"기준금리\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"한국은행 기준금리 최근 − 12개월 전(%p)\",\"오를_이하\":-0.25,\"반대_이상\":0.25,\"뒤집을조건\":\"금리 인하 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"전세\",\"이름\":\"전세\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"시군구 월간 전세지수 전년동월비(%)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"전세 하락 전환 → 아래로\"},{\"id\":\"청약\",\"이름\":\"청약\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 최근 공고 1순위 경쟁률 최고(배)\",\"오를_이상\":10,\"반대_이하\":1,\"뒤집을조건\":\"청약 미달 → 아래로\"},{\"id\":\"미분양\",\"이름\":\"공급(미분양)\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"시군구 미분양 최근 − 12개월 전(호) · 최근 0호면 오를\",\"오를_이하\":0,\"반대_이상\":1,\"뒤집을조건\":\"미분양 늘어남 → 아래로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"매입자\",\"이름\":\"매입자\",\"기한\":[\"3년\"],\"무게\":0.5,\"값\":\"시군구 밖 매입자 비율(%) · 최근 12개월\",\"오를_이상\":50,\"반대_이하\":30,\"뒤집을조건\":\"외지인 매수 줄어듦 → 아래로\"},{\"id\":\"인구\",\"이름\":\"인구, 세대\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"세대 10년 증감(%)과 인구 10년 증감(%) · 둘 다 + 오를, 둘 다 − 반대, 갈리면 엇갈림\",\"뒤집을조건\":\"세대 감소 전환 → 아래로\"},{\"id\":\"지역1년\",\"이름\":\"지역 1년\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"권역(서울) 또는 시도 아파트 실거래가격지수 1년 변동(%)\",\"오를_이상\":2,\"반대_이하\":-2,\"뒤집을조건\":\"지역 실거래지수 하락 전환 → 아래로\"},{\"id\":\"가격흐름\",\"이름\":\"가격 흐름\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"이 단지, 이 면적 최근 1년 가운데값 ÷ 5년 전 해 가운데값 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"단지 실거래 하락 → 아래로\"},{\"id\":\"상대위치\",\"이름\":\"상대 위치\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"이 단지 ㎡당 ÷ 시군구 아파트 ㎡당(올해) − 지난 해들 가운데(배)\",\"오를_이상\":0.05,\"반대_이하\":-0.05,\"뒤집을조건\":\"시군구 대비 프리미엄 축소 → 아래로\"},{\"id\":\"보유분포\",\"이름\":\"10년 보유\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"지역 실거래지수 10년 보유 연 상승률이 필요 상승률(높은 쪽)을 넘은 비율(%)\",\"오를_이상\":65,\"반대_이하\":35,\"뒤집을조건\":\"—\"}],\"상가\":[{\"id\":\"공실률\",\"이름\":\"공실률\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"가까운 상권 공실률 최근 − 1년 전 분기(%p)\",\"오를_이하\":-0.5,\"반대_이상\":0.5,\"뒤집을조건\":\"공실률 하락 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"임대료\",\"이름\":\"임대료\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"가까운 상권 ㎡당 임대료 최근 ÷ 1년 전 분기 − 1(%)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"임대료 상승 전환 → 위로\"},{\"id\":\"자본수익\",\"이름\":\"자본수익률\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"가까운 상권 최근 4개 분기 (투자수익률 − 소득수익률) 합(%) = 값 변동\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"자본수익률 플러스 전환 → 위로\"},{\"id\":\"소득대금리\",\"이름\":\"임대수익 대 국채\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"상권 소득수익률(연 환산) − 국고채 10년(%p)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"금리 하락 또는 임대료 상승 → 위로\"},{\"id\":\"금리\",\"이름\":\"기준금리\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"한국은행 기준금리 최근 − 12개월 전(%p)\",\"오를_이하\":-0.25,\"반대_이상\":0.25,\"뒤집을조건\":\"금리 인하 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"지가1년\",\"이름\":\"지가 1년\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"시군구 지가지수 1년 변동(%)\",\"오를_이상\":2,\"반대_이하\":0,\"뒤집을조건\":\"지가지수 하락 전환 → 아래로\"},{\"id\":\"상업거래량\",\"이름\":\"상업업무용 거래량\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 상업업무용 매매 최근 12개월 ÷ 그 앞 12개월 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"거래량 회복 → 위로\"},{\"id\":\"상업단가\",\"이름\":\"상업업무용 ㎡당\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"시군구 상업업무용 ㎡당 가운데값 올해 ÷ 3년 전 − 1(%) · 건물면적 기준, 표본 섞임\",\"오를_이상\":5,\"반대_이하\":-5,\"뒤집을조건\":\"거래 단가 하락 → 아래로\"},{\"id\":\"인구\",\"이름\":\"인구, 세대\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"세대 10년 증감(%)과 인구 10년 증감(%)\",\"뒤집을조건\":\"세대 감소 전환 → 아래로\"},{\"id\":\"보유분포\",\"이름\":\"10년 보유(지가)\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"시군구 지가지수 10년 보유 연 상승률이 필요 상승률을 넘은 비율(%)\",\"오를_이상\":65,\"반대_이하\":35,\"뒤집을조건\":\"—\"}],\"참고\":\"기준값(오를_이상, 반대_이하 등) = 견본 2, 3판 압구정현대 판정이 그대로 나오게 잡은 1판 값 · 그 사이 값 = 엇갈림(판정 0점, 지표 수에는 셈)\"}", ORE_MHS = MHS, ORE_BLD = BLD;
+var ORE_RULES_TXT = "{\"등급\":{\"설명\":\"기한마다 점수 = Σ(오를 + 무게, 반대 − 무게) ÷ 판정된 지표 무게 합 → 높음 / 중립 / 낮음, 기울기 표시\",\"높음_이상\":0.5,\"낮음_이하\":-0.5,\"기울기_이상\":0.1,\"3년에_1년지표도_셈\":false,\"3년에_1년지표도_셈_설명\":\"2026-12-14 재검토 W4 R12 — 타당성 검토 문서 0절, 4-2절 : 3년 등급은 3년 지표(구조 요인 포함)만 셈 · 1년 단기 지표(주간 매매, 수급, 청약 등)는 1년 등급에만\",\"최소_지표비율\":0.5,\"최소_지표비율_설명\":\"2026-12-14 재검토 W4 R01, R02 — 그 기한에 셀 지표 중 판정된 지표가 이 비율 미만이면 등급 = 자료 부족, 0개면 의견 없음(점수 0 = 중립으로 내지 않음)\",\"문구\":{\"높음\":\"높음 = 점수 0.5 이상(오를 근거 무게가 반대보다 판정 지표 무게의 절반 넘게 많음)\",\"낮음\":\"낮음 = 점수 −0.5 이하\",\"중립\":\"그 사이 = 중립\",\"뜻\":\"지표 방향을 센 것이고 확률이 아님 · 과거 적중률은 아직 재지 않음\"},\"근거강도\":{\"강_지표수_이상\":10,\"중_지표수_이상\":6,\"최대\":{\"1년\":\"중\",\"3년\":\"약\"},\"설명\":\"그 기한에 판정된(자료 있는) 지표 수 · 10개 이상 강, 6~9개 중, 5개 이하 약 · 2026-12-14 재검토 W4 R12 — 1년 방향은 근거 중까지, 3년은 약(설계 문서 0절) · R08 — 시도 값으로 대신한 지표가 있으면 한 단계 낮춤\"},\"10년\":\"수치 의견 없음 — 시나리오만(견본 그대로)\"},\"아파트\":[{\"id\":\"수급\",\"이름\":\"매수우위(수급)\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"권역 주간 매매수급지수 최신\",\"오를_이상\":103,\"반대_이하\":97,\"뒤집을조건\":\"수급지수 100 위로 회복 → 위로\"},{\"id\":\"주간매매\",\"이름\":\"주간 매매\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 주간 매매지수 최근 4주 변동률(%)\",\"오를_이상\":0.05,\"반대_이하\":-0.05,\"뒤집을조건\":\"주간 매매 상승 전환 → 위로\"},{\"id\":\"월간고점\",\"이름\":\"월간 매매 고점 대비\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 월간 매매지수 최근 ÷ 24개월 최고 − 1(%)\",\"반대_이하\":-3,\"오를_이상\":0,\"뒤집을조건\":\"월간 매매지수 고점 회복 → 위로\"},{\"id\":\"거래량\",\"이름\":\"거래량\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 아파트 매매 거래량 최근 6개월 ÷ 그 앞 6개월 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"거래량 회복 → 위로\"},{\"id\":\"금리\",\"이름\":\"기준금리\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"한국은행 기준금리 최근 − 12개월 전(%p)\",\"오를_이하\":-0.25,\"반대_이상\":0.25,\"뒤집을조건\":\"금리 인하 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"전세\",\"이름\":\"전세\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"시군구 월간 전세지수 전년동월비(%)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"전세 하락 전환 → 아래로\"},{\"id\":\"청약\",\"이름\":\"청약\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 최근 공고 1순위 경쟁률 최고(배)\",\"오를_이상\":10,\"반대_이하\":1,\"뒤집을조건\":\"청약 미달 → 아래로\"},{\"id\":\"미분양\",\"이름\":\"공급(미분양)\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"시군구 미분양 최근 − 12개월 전(호) · 최근 0호면 오를\",\"오를_이하\":0,\"반대_이상\":1,\"보합\":\"0호가 아닌데 그대로면 엇갈림(2026-12-14 재검토 W4 R10)\",\"뒤집을조건\":\"미분양 늘어남 → 아래로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"매입자\",\"이름\":\"매입자\",\"기한\":[\"3년\"],\"무게\":0.5,\"값\":\"시군구 밖 매입자 비율(%) · 최근 12개월\",\"오를_이상\":50,\"반대_이하\":30,\"뒤집을조건\":\"외지인 매수 줄어듦 → 아래로\"},{\"id\":\"인구\",\"이름\":\"인구, 세대\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"세대 10년 증감(%)과 인구 10년 증감(%) · 둘 다 + 오를, 둘 다 − 반대, 갈리면 엇갈림\",\"뒤집을조건\":\"세대 감소 전환 → 아래로\"},{\"id\":\"지역1년\",\"이름\":\"지역 1년\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"권역(서울) 또는 시도 아파트 실거래가격지수 1년 변동(%)\",\"오를_이상\":2,\"반대_이하\":-2,\"뒤집을조건\":\"지역 실거래지수 하락 전환 → 아래로\"},{\"id\":\"가격흐름\",\"이름\":\"가격 흐름\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"이 단지, 이 면적 최근 1년 가운데값 ÷ 5년 전 해 가운데값 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"단지 실거래 하락 → 아래로\"},{\"id\":\"상대위치\",\"이름\":\"상대 위치\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"이 단지 ㎡당 ÷ 시군구 아파트 ㎡당(올해) − 지난 해들 가운데(배)\",\"오를_이상\":0.05,\"반대_이하\":-0.05,\"뒤집을조건\":\"시군구 대비 프리미엄 축소 → 아래로\"},{\"id\":\"보유분포\",\"이름\":\"10년 보유\",\"기한\":[\"3년\"],\"무게\":1,\"등급에_셈\":false,\"등급에_셈_설명\":\"2026-12-14 재검토 W4 R11 — 필요 상승률(세금 사정)에 따라 바뀌어 시장 의견에 안 셈 · 「들고 있을 만한가」 칸 참고만\",\"값\":\"지역 실거래지수 10년 보유 연 상승률이 필요 상승률(높은 쪽)을 넘은 비율(%)\",\"오를_이상\":65,\"반대_이하\":35,\"뒤집을조건\":\"—\"}],\"상가\":[{\"id\":\"공실률\",\"이름\":\"공실률\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"가까운 상권 공실률 최근 − 1년 전 분기(%p)\",\"오를_이하\":-0.5,\"반대_이상\":0.5,\"뒤집을조건\":\"공실률 하락 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"임대료\",\"이름\":\"임대료\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"가까운 상권 ㎡당 임대료 최근 ÷ 1년 전 분기 − 1(%)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"임대료 상승 전환 → 위로\"},{\"id\":\"자본수익\",\"이름\":\"자본수익률\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"가까운 상권 최근 4개 분기 (투자수익률 − 소득수익률) 합(%) = 값 변동\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"자본수익률 플러스 전환 → 위로\"},{\"id\":\"소득대금리\",\"이름\":\"임대수익 대 국채\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"상권 소득수익률(연 환산) − 국고채 10년(%p)\",\"오를_이상\":1,\"반대_이하\":-1,\"뒤집을조건\":\"금리 하락 또는 임대료 상승 → 위로\"},{\"id\":\"금리\",\"이름\":\"기준금리\",\"기한\":[\"1년\",\"3년\"],\"무게\":1,\"값\":\"한국은행 기준금리 최근 − 12개월 전(%p)\",\"오를_이하\":-0.25,\"반대_이상\":0.25,\"뒤집을조건\":\"금리 인하 전환 → 위로\",\"방향\":\"낮을수록 오를\"},{\"id\":\"지가1년\",\"이름\":\"지가 1년\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"시군구 지가지수 1년 변동(%)\",\"오를_이상\":2,\"반대_이하\":0,\"뒤집을조건\":\"지가지수 하락 전환 → 아래로\"},{\"id\":\"상업거래량\",\"이름\":\"상업업무용 거래량\",\"기한\":[\"1년\"],\"무게\":1,\"값\":\"시군구 상업업무용 매매 최근 12개월 ÷ 그 앞 12개월 − 1(%)\",\"오를_이상\":10,\"반대_이하\":-10,\"뒤집을조건\":\"거래량 회복 → 위로\"},{\"id\":\"상업단가\",\"이름\":\"상업업무용 ㎡당\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"시군구 상업업무용 ㎡당 가운데값 올해 ÷ 3년 전 − 1(%) · 건물면적 기준, 표본 섞임\",\"오를_이상\":5,\"반대_이하\":-5,\"뒤집을조건\":\"거래 단가 하락 → 아래로\"},{\"id\":\"인구\",\"이름\":\"인구, 세대\",\"기한\":[\"3년\"],\"무게\":1,\"값\":\"세대 10년 증감(%)과 인구 10년 증감(%)\",\"뒤집을조건\":\"세대 감소 전환 → 아래로\"},{\"id\":\"보유분포\",\"이름\":\"10년 보유(지가)\",\"기한\":[\"3년\"],\"무게\":1,\"등급에_셈\":false,\"값\":\"시군구 지가지수 10년 보유 연 상승률이 필요 상승률을 넘은 비율(%)\",\"오를_이상\":65,\"반대_이하\":35,\"뒤집을조건\":\"—\"}],\"참고\":\"기준값(오를_이상, 반대_이하 등) = 견본 2, 3판 압구정현대 판정이 그대로 나오게 잡은 1판 값 · 그 사이 값 = 엇갈림(판정 0점, 지표 수에는 셈) · 변화 0(보합) = 엇갈림 · ⚠ 여러 지역, 시기 자료로 다시 잡은 값 아님, 적중률 채점 기록 없음(2026-12-14 재검토 W4 R13 — 화면 등급 아래에 적음)\"}", ORE_MHS = MHS, ORE_BLD = BLD;
 
 var ORE_J = (function () { var module = { exports: {} }, exports = module.exports, __dirname = "";
   var require = function (n) { if (n === "fs") return { readFileSync: function () { return ORE_RULES_TXT; } }; if (n === "path") return { join: function () { return Array.prototype.slice.call(arguments).join("/"); } };
@@ -9925,8 +10008,13 @@ const ymTxt = (t) => (t && /^\d{6}$/.test(t) ? t.slice(0, 4) + '.' + (+t.slice(4
 const qTxt = (t) => (t && /^\d{6}$/.test(t) ? t.slice(0, 4) + '년 ' + (+t.slice(4)) + '분기' : t || '');
 const last = (a) => (a && a.length ? a[a.length - 1] : null);
 
-function judge(rule, v) {
-  if (v == null) return '자료 없음';
+
+const ok = (v) => typeof v === 'number' && isFinite(v);
+const allOk = (a) => a.every((x) => x && ok(x.값));
+
+function judge(rule, v, flat) {
+  if (v == null || (typeof v === 'number' && !isFinite(v))) return '자료 없음';
+  if (flat) return '엇갈림';   
   if (rule['방향'] === '낮을수록 오를') {
     if (rule['오를_이하'] != null && v <= rule['오를_이하']) return '오를';
     if (rule['반대_이상'] != null && v >= rule['반대_이상']) return '반대';
@@ -9945,7 +10033,7 @@ function dist(s, years) {
   const q = (p) => xs.length ? r1(xs[Math.floor(p * (xs.length - 1))], 1) : null;
   return { years, n: xs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), xs, 구간: ks.length ? ymTxt(ks[0]) + '~' + ymTxt(ks[ks.length - 1]) : '' };
 }
-const shareGE = (d, x) => (d && d.n ? (d.xs.filter((v) => v >= x).length / d.n) * 100 : null);
+const shareGE = (d, x) => (d && d.n && x != null && isFinite(x) ? (d.xs.filter((v) => v >= x).length / d.n) * 100 : null);   
 
 function people(P) {
   if (!P || !P.인구) return null;
@@ -9961,79 +10049,86 @@ const man = (v) => (v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 
 
 function aptValues(X, need) {
   const M = X.시장 || {}, U = X.단지 || {}, out = {}, rate = X.금리 || {};
-  const S = (id, v, txt, src, when) => { out[id] = { v, txt, src, when }; };
-  const ws = (((M.수급 || {}).매수급주 || {}).값) || [];
+  const S = (id, v, txt, src, when, ex) => { out[id] = Object.assign({ v, txt, src, when }, ex || {}); };
+  const mt = String(M.지역 || '').split(' ').filter(Boolean), want = mt.length >= 2 ? mt[mt.length - 1] : '';
+  const sub = (s) => { const r = String((s || {}).지역 || ''); return want && r && r.split(' ').indexOf(want) < 0 ? { 대체: want + ' 통계 없음 → ' + r + ' 전체 값' } : null; };
+  const pre = (e) => (e ? e.대체 + ' · ' : '');
+  const ws = ((((M.수급 || {}).매수급주 || {}).값) || []).filter((x) => x && ok(x.값));
   if (ws.length) { const L = last(ws), mx = ws.reduce((a, b) => (b.값 > a.값 ? b : a)); let k = 0; for (let i = ws.length - 1; i >= 0 && ws[i].값 < 100; i--) k++;
     S('수급', L.값, (M.수급.매수급주.지역 || '').split(' ').pop() + ' 매매수급지수 ' + r1(L.값, 1) + (L.값 < 100 ? '(100 미만 = 살 사람 < 팔 사람)' : '') + (k ? ', ' + k + '주째 100 미만' : '') + ', 26주 최고 ' + r1(mx.값, 1), '부동산원 주간', L.표시); }
   const pw = (((M.가격 || {}).매매주 || {}).값) || [];
-  if (pw.length >= 5) { const L = last(pw), c4 = pct(L.값, pw[pw.length - 5].값); let k = 0; for (let i = pw.length - 1; i >= 0 && (pw[i].전주비 || 0) < 0; i--) k++;
-    S('주간매매', c4, '주간 ' + sgn(L.전주비, 2) + '%, 최근 4주 ' + sgn(c4, 2) + '%' + (k ? ', ' + k + '주 연속 하락' : ''), '부동산원 주간', L.표시); }
-  const pm = (((M.가격 || {}).매매월 || {}).값) || [];
-  if (pm.length) { const L = last(pm), mx = pm.reduce((a, b) => (b.값 > a.값 ? b : a)), c = pct(L.값, mx.값);
-    S('월간고점', c, '월간 매매지수 ' + ymTxt(mx.때) + ' 고점 대비 ' + sgn(c, 1) + '%', '부동산원 월간', ymTxt(L.때)); }
+  if (pw.length >= 5 && allOk(pw.slice(-5))) { const L = last(pw), c4 = pct(L.값, pw[pw.length - 5].값), e = sub(M.가격.매매주); let k = 0; for (let i = pw.length - 1; i >= 0 && (pw[i].전주비 || 0) < 0; i--) k++;
+    S('주간매매', c4, pre(e) + '주간 ' + sgn(L.전주비, 2) + '%, 최근 4주 ' + sgn(c4, 2) + '%' + (k ? ', ' + k + '주 연속 하락' : ''), '부동산원 주간', L.표시, Object.assign({ flat: c4 === 0 }, e)); }
+  const pm = ((((M.가격 || {}).매매월 || {}).값) || []).filter((x) => x && ok(x.값));
+  if (pm.length) { const L = last(pm), mx = pm.reduce((a, b) => (b.값 > a.값 ? b : a)), c = pct(L.값, mx.값), e = sub(M.가격.매매월);
+    const up = pm.length >= 2 && L.값 > pm[pm.length - 2].값;   
+    S('월간고점', c, pre(e) + '월간 매매지수 ' + ymTxt(mx.때) + ' 고점 대비 ' + sgn(c, 1) + '%' + (c === 0 ? (up ? '(지금이 고점, 지난달보다 오름)' : '(보합)') : ''), '부동산원 월간', ymTxt(L.때), Object.assign({ flat: c === 0 && !up }, e)); }
   const tv = (((M.거래 || {}).거래량 || {}).값) || [];
-  if (tv.length >= 12) { const a = tv.slice(-6).reduce((s, x) => s + x.값, 0), b = tv.slice(-12, -6).reduce((s, x) => s + x.값, 0), c = pct(a, b);
-    S('거래량', c, '아파트 매매 최근 6개월 ' + a.toLocaleString() + '건, 앞 6개월 ' + b.toLocaleString() + '건(' + sgn(c, 0) + '%)', '부동산원', ymTxt(last(tv).때)); }
+  if (tv.length >= 12 && allOk(tv.slice(-12))) { const a = tv.slice(-6).reduce((s, x) => s + x.값, 0), b = tv.slice(-12, -6).reduce((s, x) => s + x.값, 0), c = pct(a, b), e = sub(M.거래.거래량);
+    S('거래량', c, pre(e) + '아파트 매매 최근 6개월 ' + a.toLocaleString() + '건, 앞 6개월 ' + b.toLocaleString() + '건(' + sgn(c, 0) + '%)', '부동산원', ymTxt(last(tv).때), Object.assign({ flat: c === 0 }, e)); }
   const br = (rate.기준금리 || {}).월별 || {}, bk = Object.keys(br).sort();
-  if (bk.length >= 13) { const a = br[bk[bk.length - 1]], b = br[bk[bk.length - 13]];
-    S('금리', a - b, '기준금리 ' + b + '% → ' + a + '%(' + ymTxt(bk[bk.length - 13]) + ' → ' + ymTxt(bk[bk.length - 1]) + ')', '한국은행', ymTxt(bk[bk.length - 1])); }
+  if (bk.length >= 13 && ok(br[bk[bk.length - 1]]) && ok(br[bk[bk.length - 13]])) { const a = br[bk[bk.length - 1]], b = br[bk[bk.length - 13]];
+    S('금리', a - b, '기준금리 ' + b + '% → ' + a + '%(' + ymTxt(bk[bk.length - 13]) + ' → ' + ymTxt(bk[bk.length - 1]) + ')', '한국은행', ymTxt(bk[bk.length - 1]), { flat: a === b }); }
   const jm = (M.가격 || {}).전세월;
-  if (jm && jm.전년동월비 != null) S('전세', jm.전년동월비, '전세 월간 1년 ' + sgn(jm.전년동월비, 2) + '%' + (((M.가격.전세주 || {}).값 || []).length ? ', 주간 ' + sgn(last(M.가격.전세주.값).전주비, 2) + '%' : ''), '부동산원', ymTxt((jm.최신 || {}).때));
+  if (jm && ok(jm.전년동월비)) { const e = sub(jm), jw = ((M.가격.전세주 || {}).값 || []);
+    S('전세', jm.전년동월비, pre(e) + '전세 월간 1년 ' + sgn(jm.전년동월비, 2) + '%' + (jw.length && ok(last(jw).전주비) ? ', 주간 ' + sgn(last(jw).전주비, 2) + '%' : ''), '부동산원', ymTxt((jm.최신 || {}).때), Object.assign({ flat: jm.전년동월비 === 0 }, e)); }
   const C = M.청약;
   if (C && (C.단지 || []).length) { const b = C.단지.reduce((a, x) => ((x.경쟁률_1순위 || 0) > (a.경쟁률_1순위 || 0) ? x : a));
-    S('청약', b.경쟁률_1순위, b.단지 + ' 1순위 ' + r1(b.경쟁률_1순위, 2) + ' : 1(' + C.단지.length + '곳 중 최고)' + ((C.입주예정 || []).length ? ', 입주 예정 ' + C.입주예정.reduce((a, x) => a + x.세대, 0).toLocaleString() + '세대(공고 기준)' : ''), '청약홈', b.공고일); }
+    S('청약', ok(b.경쟁률_1순위) ? b.경쟁률_1순위 : null, b.단지 + ' 1순위 ' + r1(b.경쟁률_1순위, 2) + ' : 1(' + C.단지.length + '곳 중 최고)' + ((C.입주예정 || []).length ? ', 입주 예정 ' + C.입주예정.reduce((a, x) => a + (x.세대 || 0), 0).toLocaleString() + '세대(공고 기준)' : ''), '청약홈', b.공고일); }
   else if (C) S('청약', null, '최근 공고 없음', '청약홈', C.기간);
   const ms = ((M.미분양 || {}).미분양 || {}).값 || [];
-  if (ms.length >= 13) { const a = last(ms).값, b = ms[ms.length - 13].값, f = (((M.미분양 || {}).준공후 || {}).값 || []);
-    S('미분양', a === 0 ? 0 : a - b, '미분양 ' + b.toLocaleString() + '호 → ' + a.toLocaleString() + '호' + (f.length ? ', 준공 후 미분양 ' + last(f).값.toLocaleString() + '호' : ''), '국토부(KOSIS)', ymTxt(last(ms).때)); }
+  if (ms.length >= 13 && ok(last(ms).값) && ok(ms[ms.length - 13].값)) { const a = last(ms).값, b = ms[ms.length - 13].값, f = (((M.미분양 || {}).준공후 || {}).값 || []);
+    
+    S('미분양', a === 0 ? 0 : a - b, '미분양 ' + b.toLocaleString() + '호 → ' + a.toLocaleString() + '호' + (f.length && ok(last(f).값) ? ', 준공 후 미분양 ' + last(f).값.toLocaleString() + '호' : ''), '국토부(KOSIS)', ymTxt(last(ms).때), { flat: a !== 0 && a === b }); }
   
-  const sum12 = (o) => { const m = ((o || {}).월별 || []).slice(-12); if (!m.length) return null; const t = {}; m.forEach((x) => Object.keys(x).forEach((k) => { if (k !== '때') t[k] = (t[k] || 0) + (x[k] || 0); })); t.첫 = m[0].때; t.끝 = m[m.length - 1].때; return t; };
-  const gj = sum12((M.거래 || {}).거주지), ag = sum12((M.거래 || {}).연령);
-  if (gj && gj.합계) { const out_ = (gj.합계 - gj.관할시군구내) / gj.합계 * 100;
-    S('매입자', out_, '시군구 밖 ' + r1(out_, 1) + '%' + (ag && ag.합계 ? ', 40대 ' + r1(ag['40대'] / ag.합계 * 100, 1) + '%, 30대 ' + r1(ag['30대'] / ag.합계 * 100, 1) + '%' : '') + '(' + gj.합계.toLocaleString() + '건)', '부동산원', ymTxt(gj.첫) + '~' + ymTxt(gj.끝)); }
+  const sum12 = (o, keys) => { const m = ((o || {}).월별 || []).slice(-12); if (m.length < 12 || !m.every((x) => keys.every((k) => ok(x[k])))) return null; const t = {}; m.forEach((x) => Object.keys(x).forEach((k) => { if (k !== '때') t[k] = (t[k] || 0) + (ok(x[k]) ? x[k] : 0); })); t.첫 = m[0].때; t.끝 = m[m.length - 1].때; return t; };
+  const gj = sum12((M.거래 || {}).거주지, ['합계', '관할시군구내']), ag = sum12((M.거래 || {}).연령, ['합계', '40대', '30대']);
+  if (gj && gj.합계) { const out_ = (gj.합계 - gj.관할시군구내) / gj.합계 * 100, e = sub(M.거래.거주지);
+    S('매입자', out_, pre(e) + '시군구 밖 ' + r1(out_, 1) + '%' + (ag && ag.합계 ? ', 40대 ' + r1(ag['40대'] / ag.합계 * 100, 1) + '%, 30대 ' + r1(ag['30대'] / ag.합계 * 100, 1) + '%' : '') + '(' + gj.합계.toLocaleString() + '건)', '부동산원', ymTxt(gj.첫) + '~' + ymTxt(gj.끝), e); }
   const pp = people(X.인구);
-  if (pp) S('인구', pp, '세대 ' + man(pp.h0) + ' → ' + man(pp.h1) + '(' + sgn(pp.hh, 1) + '%), 인구 ' + man(pp.p0) + ' → ' + man(pp.p1) + '(' + sgn(pp.pop, 1) + '%)' + (pp.mv != null ? ', ' + pp.mvY + '년 순이동 ' + sgn(pp.mv, 0) + '명' : ''), '행정안전부, 통계청', ymTxt(pp.k0) + '~' + ymTxt(pp.k1));
+  if (pp && ok(pp.pop) && ok(pp.hh)) S('인구', pp, '세대 ' + man(pp.h0) + ' → ' + man(pp.h1) + '(' + sgn(pp.hh, 1) + '%), 인구 ' + man(pp.p0) + ' → ' + man(pp.p1) + '(' + sgn(pp.pop, 1) + '%)' + (ok(pp.mv) ? ', ' + pp.mvY + '년 순이동 ' + sgn(pp.mv, 0) + '명' : ''), '행정안전부, 통계청', ymTxt(pp.k0) + '~' + ymTxt(pp.k1));
   const DI = X.실거래지수;
-  if (DI && DI.값) { const ks = Object.keys(DI.값).sort(); if (ks.length > 12) { const c = pct(DI.값[ks[ks.length - 1]], DI.값[ks[ks.length - 13]]);
-    S('지역1년', c, DI.지역 + ' 아파트 실거래지수 1년 ' + sgn(c, 1) + '%', '부동산원', ymTxt(ks[ks.length - 1])); } }
+  if (DI && DI.값) { const ks = Object.keys(DI.값).sort(); if (ks.length > 12 && ok(DI.값[ks[ks.length - 1]]) && ok(DI.값[ks[ks.length - 13]])) { const c = pct(DI.값[ks[ks.length - 1]], DI.값[ks[ks.length - 13]]);
+    S('지역1년', c, DI.지역 + ' 아파트 실거래지수 1년 ' + sgn(c, 1) + '%', '부동산원', ymTxt(ks[ks.length - 1]), { flat: c === 0 }); } }
   const Y = U.연도별 || {}, ys = Object.keys(Y).map(Number).sort((a, b) => a - b), r12 = (U.최근12개월 || {}).가운데값;
-  if (r12 && ys.length) { const y0 = ys.find((y) => y >= ys[ys.length - 1] - 5) || ys[0], c = pct(r12, Y[y0].가운데값);
-    S('가격흐름', c, '전용 ' + U.전용면적 + '㎡ 가운데값 ' + y0 + '년 ' + r1(Y[y0].가운데값, 2) + '억 → 최근 1년 ' + r1(r12, 2) + '억(' + sgn(c, 0) + '%)', '국토부 실거래', ''); }
+  if (ok(r12) && ys.length) { const y0 = ys.find((y) => y >= ys[ys.length - 1] - 5) || ys[0], c = pct(r12, Y[y0].가운데값);
+    if (ok(c)) S('가격흐름', c, '전용 ' + U.전용면적 + '㎡ 가운데값 ' + y0 + '년 ' + r1(Y[y0].가운데값, 2) + '억' + (Y[y0].건수 ? '(' + Y[y0].건수 + '건)' : '') + ' → 최근 1년 ' + r1(r12, 2) + '억' + ((U.최근12개월 || {}).건수 ? '(' + U.최근12개월.건수 + '건)' : '') + '(' + sgn(c, 0) + '%)', '국토부 실거래', '', { flat: c === 0 }); }
   const RL = U.상대위치 || {}, rk = Object.keys(RL).sort();
-  if (rk.length >= 3) { const now = RL[rk[rk.length - 1]].배수, past = rk.slice(0, -1).map((k) => RL[k].배수).sort((a, b) => a - b), mid = past[Math.floor((past.length - 1) / 2)];
-    S('상대위치', now - mid, '이 단지 ㎡당 = 시군구 ' + r1(now, 2) + '배, ' + rk[0] + '~' + rk[rk.length - 2] + '년 ' + r1(past[0], 2) + '~' + r1(past[past.length - 1], 2) + '배', '국토부 실거래', rk[rk.length - 1] + '년'); }
+  if (rk.length >= 3) { const now = RL[rk[rk.length - 1]].배수, past = rk.slice(0, -1).map((k) => RL[k].배수).filter(ok).sort((a, b) => a - b), mid = past[Math.floor((past.length - 1) / 2)];
+    if (ok(now) && past.length) S('상대위치', now - mid, '이 단지 ㎡당 = 시군구 ' + r1(now, 2) + '배, ' + rk[0] + '~' + rk[rk.length - 2] + '년 ' + r1(past[0], 2) + '~' + r1(past[past.length - 1], 2) + '배', '국토부 실거래', rk[rk.length - 1] + '년'); }
   if (DI && DI.값 && need != null) { const d = dist(DI.값, 10), sh = shareGE(d, need);
-    if (d.n) S('보유분포', sh, DI.지역 + ' 10년 보유 연 상승률 가운데 ' + d.p50 + '%, ' + r1(sh, 0) + '%가 연 ' + r1(need, 1) + '% 넘음', '부동산원', d.구간); }
+    if (d.n) S('보유분포', sh, DI.지역 + ' 10년 보유 연 상승률 가운데 ' + d.p50 + '%, ' + r1(sh, 0) + '%가 연 ' + r1(need, 1) + '% 넘음(' + d.구간 + ', 10년 구간 ' + d.n + '개 · 한 달씩 옮겨 서로 겹침)', '부동산원', d.구간); }
   return out;
 }
 
 
 function comValues(X, need) {
-  const out = {}, rate = X.금리 || {}, RT = X.임대동향, S = (id, v, txt, src, when) => { out[id] = { v, txt, src, when }; };
+  const out = {}, rate = X.금리 || {}, RT = X.임대동향, S = (id, v, txt, src, when, ex) => { out[id] = Object.assign({ v, txt, src, when }, ex || {}); };
   if (RT && RT.시계열) {
-    const s = RT.시계열, yAgo = (o) => { const k = Object.keys(o || {}).sort(); return k.length >= 5 ? [o[k[k.length - 5]], o[k[k.length - 1]], k[k.length - 5], k[k.length - 1]] : null; };
-    const v = yAgo(s.공실률); if (v) S('공실률', v[1] - v[0], RT.상권.split('>').pop() + ' ' + RT.유형 + ' 공실률 ' + r1(v[0], 1) + '% → ' + r1(v[1], 1) + '%', '부동산원 임대동향', qTxt(v[3]));
-    const r = yAgo(s.임대료); if (r) S('임대료', pct(r[1], r[0]), '㎡당 월 임대료 ' + r1(r[0], 1) + '천원 → ' + r1(r[1], 1) + '천원(' + sgn(pct(r[1], r[0]), 1) + '%)', '부동산원 임대동향', qTxt(r[3]));
+    const s = RT.시계열, yAgo = (o) => { const k = Object.keys(o || {}).sort(); return k.length >= 5 && ok(o[k[k.length - 5]]) && ok(o[k[k.length - 1]]) ? [o[k[k.length - 5]], o[k[k.length - 1]], k[k.length - 5], k[k.length - 1]] : null; };
+    const v = yAgo(s.공실률); if (v) S('공실률', v[1] - v[0], RT.상권.split('>').pop() + ' ' + RT.유형 + ' 공실률 ' + r1(v[0], 1) + '% → ' + r1(v[1], 1) + '%', '부동산원 임대동향', qTxt(v[3]), { flat: v[1] === v[0] });
+    const r = yAgo(s.임대료); if (r) S('임대료', pct(r[1], r[0]), '㎡당 월 임대료 ' + r1(r[0], 1) + '천원 → ' + r1(r[1], 1) + '천원(' + sgn(pct(r[1], r[0]), 1) + '%)', '부동산원 임대동향', qTxt(r[3]), { flat: r[1] === r[0] });
+    
     const ik = Object.keys(s.투자수익률 || {}).sort().slice(-4);
-    if (ik.length === 4) { const cap = ik.reduce((a, k) => a + ((s.투자수익률[k] || 0) - ((s.소득수익률 || {})[k] || 0)), 0);
-      S('자본수익', cap, '최근 4개 분기 자본수익률 합 ' + sgn(cap, 2) + '%(투자 − 소득)', '부동산원 임대동향', qTxt(ik[3])); }
+    if (ik.length === 4 && ik.every((k) => ok(s.투자수익률[k]) && ok((s.소득수익률 || {})[k]))) { const cap = ik.reduce((a, k) => a + (s.투자수익률[k] - s.소득수익률[k]), 0);
+      S('자본수익', cap, '최근 4개 분기 자본수익률 합 ' + sgn(cap, 2) + '%(투자 − 소득)', '부동산원 임대동향', qTxt(ik[3]), { flat: cap === 0 }); }
     const g10 = (rate.국고채10년 || {}).최근값;
-    if (RT.소득수익률_연환산 != null && g10 != null) S('소득대금리', RT.소득수익률_연환산 - g10, '소득수익률 연 ' + r1(RT.소득수익률_연환산, 2) + '% − 국고채 10년 ' + g10 + '% = ' + sgn(RT.소득수익률_연환산 - g10, 2) + '%p', '부동산원, 한국은행', RT.연환산_분기);
+    if (ok(RT.소득수익률_연환산) && ok(g10)) S('소득대금리', RT.소득수익률_연환산 - g10, '소득수익률 연 ' + r1(RT.소득수익률_연환산, 2) + '% − 국고채 10년 ' + g10 + '% = ' + sgn(RT.소득수익률_연환산 - g10, 2) + '%p', '부동산원, 한국은행', RT.연환산_분기);
   }
   const br = (rate.기준금리 || {}).월별 || {}, bk = Object.keys(br).sort();
-  if (bk.length >= 13) { const a = br[bk[bk.length - 1]], b = br[bk[bk.length - 13]];
-    S('금리', a - b, '기준금리 ' + b + '% → ' + a + '%(' + ymTxt(bk[bk.length - 13]) + ' → ' + ymTxt(bk[bk.length - 1]) + ')', '한국은행', ymTxt(bk[bk.length - 1])); }
+  if (bk.length >= 13 && ok(br[bk[bk.length - 1]]) && ok(br[bk[bk.length - 13]])) { const a = br[bk[bk.length - 1]], b = br[bk[bk.length - 13]];
+    S('금리', a - b, '기준금리 ' + b + '% → ' + a + '%(' + ymTxt(bk[bk.length - 13]) + ' → ' + ymTxt(bk[bk.length - 1]) + ')', '한국은행', ymTxt(bk[bk.length - 1]), { flat: a === b }); }
   const LI = landSeries(X.지가지수);
-  if (LI) { const ks = Object.keys(LI).sort(); if (ks.length > 12) { const c = pct(LI[ks[ks.length - 1]], LI[ks[ks.length - 13]]);
-    S('지가1년', c, '시군구 지가지수 1년 ' + sgn(c, 2) + '%', '부동산원 지가지수', ymTxt(ks[ks.length - 1])); } }
+  if (LI) { const ks = Object.keys(LI).sort(); if (ks.length > 12 && ok(LI[ks[ks.length - 1]]) && ok(LI[ks[ks.length - 13]])) { const c = pct(LI[ks[ks.length - 1]], LI[ks[ks.length - 13]]);
+    S('지가1년', c, '시군구 지가지수 1년 ' + sgn(c, 2) + '%' + (c === 0 ? '(보합)' : ''), '부동산원 지가지수', ymTxt(ks[ks.length - 1]), { flat: c === 0 }); } }
   const T = X.상업거래;
   if (T && T.월건수) { const ks = Object.keys(T.월건수).sort(), all = months(ks[0], ks[ks.length - 1]), cnt = (a) => a.reduce((s, k) => s + (T.월건수[k] || 0), 0);
-    if (all.length >= 24) { const a = cnt(all.slice(-12)), b = cnt(all.slice(-24, -12)); S('상업거래량', pct(a, b), '상업업무용 매매 최근 12개월 ' + a + '건, 앞 12개월 ' + b + '건(' + sgn(pct(a, b), 0) + '%)', '국토부 실거래', ymTxt(ks[ks.length - 1])); }
-    const yk = Object.keys(T.연도별 || {}).sort(); if (yk.length >= 4) { const a = T.연도별[yk[yk.length - 1]], b = T.연도별[yk[yk.length - 4]];
-      S('상업단가', pct(a.만원m2_가운데, b.만원m2_가운데), '상업업무용 건물 ㎡당 가운데 ' + yk[yk.length - 4] + '년 ' + Math.round(b.만원m2_가운데).toLocaleString() + '만 → ' + yk[yk.length - 1] + '년 ' + Math.round(a.만원m2_가운데).toLocaleString() + '만(' + a.건수 + '건)', '국토부 실거래', yk[yk.length - 1] + '년'); } }
+    if (all.length >= 24) { const a = cnt(all.slice(-12)), b = cnt(all.slice(-24, -12)), c = pct(a, b); if (ok(c)) S('상업거래량', c, '상업업무용 매매 최근 12개월 ' + a + '건, 앞 12개월 ' + b + '건(' + sgn(c, 0) + '%)', '국토부 실거래', ymTxt(ks[ks.length - 1]), { flat: c === 0 }); }
+    const yk = Object.keys(T.연도별 || {}).sort(); if (yk.length >= 4) { const a = T.연도별[yk[yk.length - 1]], b = T.연도별[yk[yk.length - 4]], c = pct(a.만원m2_가운데, b.만원m2_가운데);
+      if (ok(c)) S('상업단가', c, '상업업무용 건물 ㎡당 가운데 ' + yk[yk.length - 4] + '년 ' + Math.round(b.만원m2_가운데).toLocaleString() + '만' + (b.건수 ? '(' + b.건수 + '건)' : '') + ' → ' + yk[yk.length - 1] + '년 ' + Math.round(a.만원m2_가운데).toLocaleString() + '만(' + a.건수 + '건)', '국토부 실거래', yk[yk.length - 1] + '년', { flat: c === 0 }); } }
   const pp = people(X.인구);
-  if (pp) S('인구', pp, '세대 ' + man(pp.h0) + ' → ' + man(pp.h1) + '(' + sgn(pp.hh, 1) + '%), 인구 ' + man(pp.p0) + ' → ' + man(pp.p1) + '(' + sgn(pp.pop, 1) + '%)', '행정안전부, 통계청', ymTxt(pp.k0) + '~' + ymTxt(pp.k1));
-  if (LI && need != null) { const d = dist(LI, 10), sh = shareGE(d, need); if (d.n) S('보유분포', sh, '지가지수 10년 보유 연 상승률 가운데 ' + d.p50 + '%, ' + r1(sh, 0) + '%가 연 ' + r1(need, 1) + '% 넘음', '부동산원 지가지수', d.구간); }
+  if (pp && ok(pp.pop) && ok(pp.hh)) S('인구', pp, '세대 ' + man(pp.h0) + ' → ' + man(pp.h1) + '(' + sgn(pp.hh, 1) + '%), 인구 ' + man(pp.p0) + ' → ' + man(pp.p1) + '(' + sgn(pp.pop, 1) + '%)', '행정안전부, 통계청', ymTxt(pp.k0) + '~' + ymTxt(pp.k1));
+  if (LI && need != null) { const d = dist(LI, 10), sh = shareGE(d, need); if (d.n) S('보유분포', sh, '지가지수 10년 보유 연 상승률 가운데 ' + d.p50 + '%, ' + r1(sh, 0) + '%가 연 ' + r1(need, 1) + '% 넘음(' + d.구간 + ', 10년 구간 ' + d.n + '개 · 한 달씩 옮겨 서로 겹침)', '부동산원 지가지수', d.구간); }
   return out;
 }
 function months(a, b) { const o = []; let y = +a.slice(0, 4), m = +a.slice(4); while (y * 100 + m <= +b) { o.push(y + String(m).padStart(2, '0')); m++; if (m > 12) { y++; m = 1; } } return o; }
@@ -10045,32 +10140,61 @@ function landSeries(L) {
   return null;
 }
 
+
+const PART = { 지역: '지역', 주소: '지번 주소', 금리: '금리(한국은행)', 인구: '인구, 세대(KOSIS)', 시장: '시장 통계 전체', 단지: '단지 실거래(국토부)', 공시가격: '공시가격', 실거래지수: '실거래가격지수(부동산원)',
+  상가: '상가 지번', 임대동향: '상권 임대동향(부동산원)', 지가지수: '지가지수(부동산원)', 상업거래: '상업업무용 실거래(국토부)', 토지: '개별공시지가(브이월드)',
+  '시장.가격': '매매, 전세 가격지수(부동산원)', '시장.수급': '매수 수급(부동산원)', '시장.거래': '거래량, 매입자(부동산원)', '시장.미분양': '미분양(KOSIS)', '시장.청약': '청약(청약홈)' };
+function fails(X) {
+  const o = {}, F = (X && X.실패) || {}, MF = ((X && X.시장) || {}).실패 || {};
+  Object.keys(F).forEach((k) => { o[k] = { 이름: PART[k] || k, 까닭: String(F[k]) }; });
+  Object.keys(MF).forEach((k) => { o['시장.' + k] = { 이름: PART['시장.' + k] || ('시장 ' + k), 까닭: String(MF[k]) }; });
+  return o;
+}
+const SRC = { 아파트: { 수급: ['시장.수급'], 주간매매: ['시장.가격'], 월간고점: ['시장.가격'], 전세: ['시장.가격'], 거래량: ['시장.거래'], 매입자: ['시장.거래'], 청약: ['시장.청약'], 미분양: ['시장.미분양'],
+  금리: ['금리'], 인구: ['인구'], 지역1년: ['실거래지수'], 보유분포: ['실거래지수'], 가격흐름: ['단지'], 상대위치: ['단지'] },
+  상가: { 공실률: ['임대동향', '상가'], 임대료: ['임대동향', '상가'], 자본수익: ['임대동향', '상가'], 소득대금리: ['임대동향', '금리', '상가'], 금리: ['금리'], 지가1년: ['지가지수', '상가'], 보유분포: ['지가지수', '상가'],
+    상업거래량: ['상업거래', '상가'], 상업단가: ['상업거래', '상가'], 인구: ['인구'] } };
+const STEP = ['약', '중', '강'];
+
 function run(X, kind, need, manual) {
-  const rules = RULES[kind === '상가' ? '상가' : '아파트'], vals = kind === '상가' ? comValues(X, need) : aptValues(X, need), G = RULES.등급;
+  const K = kind === '상가' ? '상가' : '아파트', rules = RULES[K], vals = K === '상가' ? comValues(X, need) : aptValues(X, need), G = RULES.등급, FL = fails(X);
+  const whyNo = (id) => { if (FL.지역) return FL.지역; if (FL.시장 && /^시장/.test(((SRC[K][id] || [])[0]) || '')) return FL.시장; const k = (SRC[K][id] || []).find((p) => FL[p]); return k ? FL[k] : null; };
   const rows = rules.map((ru) => {
     const v = vals[ru.id];
     let 판정;
     if (ru.id === '인구') 판정 = !v ? '자료 없음' : (v.v.hh > 0 && v.v.pop > 0 ? '오를' : v.v.hh < 0 && v.v.pop < 0 ? '반대' : '엇갈림');
-    else 판정 = judge(ru, v ? v.v : null);
+    else 판정 = judge(ru, v ? v.v : null, v && v.flat);
     if (판정 === '오를' && ru.무게 < 1) 판정 = '오를(약)';
-    return { id: ru.id, 이름: ru.이름, 수치: v ? v.txt : (X.실패 && Object.keys(X.실패).length ? '자료 없음' : '자료 없음'), 판정, 출처: v ? v.src : '—', 기준일: v ? v.when : '', 기한: ru.기한, 무게: ru.무게, 값: v && typeof v.v === 'number' ? r1(v.v, 3) : null, 뒤집을조건: ru.뒤집을조건, 사람: false };
+    const no = !v || 판정 === '자료 없음' ? whyNo(ru.id) : null;
+    const 수치 = v && 판정 !== '자료 없음' ? v.txt : no ? '못 받음 — ' + no.이름 + ' : ' + no.까닭 : ru.id === '보유분포' && need == null ? '자료 없음 — 필요 상승률 없음' : '자료 없음';
+    return { id: ru.id, 이름: ru.이름 + (ru['등급에_셈'] === false ? '(참고, 등급에 안 셈)' : ''), 수치, 판정, 못받음: !!no, 출처: v ? v.src : '—', 기준일: v ? v.when : '', 기한: ru.기한, 무게: ru.무게, 값: v && typeof v.v === 'number' && isFinite(v.v) ? r1(v.v, 3) : null, 뒤집을조건: ru.뒤집을조건, 사람: false,
+      대체: v && v.대체 ? v.대체 : '', 참고만: ru['등급에_셈'] === false };
   });
-  (manual || []).forEach((m, i) => rows.push({ id: 'M' + (i + 1), 이름: m.지표, 수치: m.수치, 판정: m.판정, 출처: m.출처 || '사람 입력', 기준일: m.기준일 || '', 기한: m.기한 || ['3년'], 무게: m.무게 || 1, 값: null, 뒤집을조건: m.뒤집을조건 || '', 사람: true }));
-  const grade = {};
+  (manual || []).forEach((m, i) => rows.push({ id: 'M' + (i + 1), 이름: m.지표, 수치: m.수치, 판정: m.판정, 출처: m.출처 || '사람 입력', 기준일: m.기준일 || '', 기한: m.기한 || ['3년'], 무게: m.무게 || 1, 값: null, 뒤집을조건: m.뒤집을조건 || '', 사람: true, 대체: '', 참고만: false }));
+  const grade = {}, MAX = (G.근거강도 || {}).최대 || {}, MIN = G.최소_지표비율 != null ? G.최소_지표비율 : 0;
   ['1년', '3년'].forEach((h) => {
-    const rs = rows.filter((r) => (r.기한.includes(h) || (h === '3년' && G['3년에_1년지표도_셈'])) && r.판정 !== '자료 없음');
-    const w = rs.reduce((a, r) => a + r.무게, 0), sc = rs.reduce((a, r) => a + (/^오를/.test(r.판정) ? r.무게 : r.판정 === '반대' ? -r.무게 : 0), 0), s = w ? sc / w : 0;
-    let g = s >= G.높음_이상 ? '높음' : s <= G.낮음_이하 ? '낮음' : '중립';
-    if (g === '중립' && Math.abs(s) >= G.기울기_이상) g += s > 0 ? '(위로 기움)' : '(아래로 기움)';
-    const n = rs.length, str = n >= G.근거강도.강_지표수_이상 ? '강' : n >= G.근거강도.중_지표수_이상 ? '중' : '약';
-    grade[h] = { 등급: g, 점수: r1(s, 2), 지표수: n, 강도: str, 오를: rs.filter((r) => /^오를/.test(r.판정)).length, 반대: rs.filter((r) => r.판정 === '반대').length };
+    const pool = rows.filter((r) => !r.참고만 && (r.기한.includes(h) || (h === '3년' && G['3년에_1년지표도_셈'])));   
+    const rs = pool.filter((r) => r.판정 !== '자료 없음');
+    const w = rs.reduce((a, r) => a + r.무게, 0), sc = rs.reduce((a, r) => a + (/^오를/.test(r.판정) ? r.무게 : r.판정 === '반대' ? -r.무게 : 0), 0), s = w ? sc / w : null;
+    const n = rs.length, N = pool.length;
+    let g;
+    if (!n) g = '의견 없음';                                   
+    else if (n < N * MIN) g = '자료 부족';                      
+    else { g = s >= G.높음_이상 ? '높음' : s <= G.낮음_이하 ? '낮음' : '중립'; if (g === '중립' && Math.abs(s) >= G.기울기_이상) g += s > 0 ? '(위로 기움)' : '(아래로 기움)'; }
+    let si = n >= G.근거강도.강_지표수_이상 ? 2 : n >= G.근거강도.중_지표수_이상 ? 1 : 0;
+    if (MAX[h] && STEP.indexOf(MAX[h]) >= 0) si = Math.min(si, STEP.indexOf(MAX[h]));   
+    const subN = rs.filter((r) => r.대체).length; if (subN) si = Math.max(0, si - 1);   
+    grade[h] = { 등급: g, 점수: s == null ? null : r1(s, 2), 지표수: n, 셀지표수: N, 강도: n ? STEP[si] : '—', 대체수: subN, 오를: rs.filter((r) => /^오를/.test(r.판정)).length, 반대: rs.filter((r) => r.판정 === '반대').length };
   });
-  const all = rows.filter((r) => r.판정 !== '자료 없음');
-  const overall = grade['3년'].등급.replace(/\(.*\)/, '');   
-  return { rows, grade, 의견: overall, 오를수: all.filter((r) => /^오를/.test(r.판정)).length, 반대수: all.filter((r) => r.판정 === '반대').length, 엇갈림수: all.filter((r) => r.판정 === '엇갈림').length,
-    없음: rows.filter((r) => r.판정 === '자료 없음').map((r) => r.이름), dist10: null };
+  const all = rows.filter((r) => r.판정 !== '자료 없음' && !r.참고만);
+  const g3 = grade['3년'], overall = g3.등급.replace(/\(.*\)/, '');   
+  const 의견 = overall === '자료 부족' ? '의견 없음' : overall;
+  const 의견글 = overall === '의견 없음' ? '의견 없음 — 통계를 하나도 받지 못함' : overall === '자료 부족' ? '의견 없음 — 자료 부족(3년 지표 ' + g3.셀지표수 + '개 중 ' + g3.지표수 + '개만 받음)' : overall;
+  return { rows, grade, 의견, 의견글, 오를수: all.filter((r) => /^오를/.test(r.판정)).length, 반대수: all.filter((r) => r.판정 === '반대').length, 엇갈림수: all.filter((r) => r.판정 === '엇갈림').length,
+    반대근거: all.filter((r) => r.판정 === '반대').map((r) => r.이름),
+    없음: rows.filter((r) => r.판정 === '자료 없음').map((r) => r.이름), 못받음: rows.filter((r) => r.못받음).map((r) => r.이름), 실패: FL, dist10: null };
 }
-module.exports = { run, dist, shareGE, landSeries, RULES, r1, sgn, ymTxt };
+module.exports = { run, dist, shareGE, landSeries, fails, RULES, r1, sgn, ymTxt };
 
   return module.exports; })();
 
@@ -10093,29 +10217,55 @@ function bis(f, lo = -5, hi = 15) {
 }
 
 
+const RATE_DEF = 3;
+const g10 = (X) => { const v = ((X.금리 || {}).국고채10년 || {}).최근값; return typeof v === 'number' && isFinite(v) ? v : null; };
+const rateOf = (IN, X) => (has(IN.운용수익률) ? num(IN.운용수익률) : g10(X) != null ? g10(X) : RATE_DEF);
+const rateNote = (X, tail) => (g10(X) != null ? '판 돈 운용 = 국고채 10년 ' + g10(X) + '%(한국은행' + ((((X.금리 || {}).국고채10년 || {}).최근월) ? ' ' + X.금리.국고채10년.최근월 : '') + ')' + (tail || '')
+  : '⚠ 금리 통계 못 받음 → 판 돈 운용 = 연 ' + RATE_DEF + '% 가정' + (tail || '') + ' — 다시 받거나 수익률을 넣으면 바뀜');
+
+
+function locOf(IN, D) {
+  if (has(IN.법인지역)) return IN.법인지역;
+  const t = String(IN.주소 || IN.시군구 || '').trim().split(/\s+/), sd = t[0] || '', sg = t[1] || '';
+  if (!sd) return undefined;
+  if (/^서울/.test(sd)) return 'seoul';
+  if (/^경기/.test(sd)) { D.push('건물 위치 = 경기 → 과밀억제권역 안으로 봄(법인전환 취득세 중과 쪽) — 과밀억제권역 밖 시군이면 중과 없음(수도권정비계획법 시행령 별표 1 확인 필요)'); return 'gg'; }
+  if (/^인천/.test(sd)) { D.push('건물 위치 = 인천 → 과밀억제권역 안으로 봄(강화군, 옹진군 등 일부 밖 — 수도권정비계획법 시행령 별표 1 확인 필요)'); return 'u'; }
+  if (/^(부산|대구|광주|대전|울산)/.test(sd) || (/^전남광주/.test(sd) && /구$/.test(sg))) { D.push('건물 위치 = 수도권 밖 광역시 → 과밀억제권역 아님(법인전환 취득세 중과 없음 · 수도권정비계획법 §6①, 영 §2)'); return 'city'; }
+  D.push('건물 위치 = 수도권 밖 → 과밀억제권역 아님(법인전환 취득세 중과 없음 · 수도권정비계획법 §6①, 영 §2)'); return 'etc';
+}
+
+
 function aptInput(IN, X, D) {
   const U = X.단지 || {}, P = X.공시가격 || {};
   let value = num(IN.시가), price = num(IN.공시가격);
   if (!value && (U.최근12개월 || {}).가운데값) { value = Math.round(U.최근12개월.가운데값 * 1e8); D.push('시가 = 같은 단지, 같은 면적 최근 1년 실거래 ' + U.최근12개월.건수 + '건 가운데값'); }
   if (!price && (P.같은면적 || {}).가운데_원) { price = Math.round(P.같은면적.가운데_원); D.push('공시가격 = ' + P.기준연도 + '년 같은 면적 ' + P.같은면적.호수 + '호 가운데값(동, 호 모름)'); }
   if (U.면적자동) D.push('전용면적 = 그 단지 10년 거래가 가장 많은 ' + U.전용면적 + '㎡(입력 없음)');
-  if (!value) throw new Error('시가를 못 정함 — 실거래 없음, 손으로 넣어야 함');
+  if (!value) throw new Error('시가를 못 정함 — ' + (((X.실패 || {}).단지) ? String(X.실패.단지).replace(/^\w+Error: /, '') : '실거래 없음') + ' · 시가를 손으로 넣으면 계속됨');   
   if (!price) { price = Math.round(value * 0.69); D.push('⚠ 공시가격 못 받음 → 시가의 69%(공동주택 현실화율 가정) — 정본 필요'); }
   const ages = IN.부부나이 || [70, 70]; if (!IN.부부나이) D.push('부부 나이 = 70세, 70세');
   const seoul = /^서울/.test(IN.시군구 || IN.주소 || '');
   const adj = has(IN.조정지역) ? !!IN.조정지역 : seoul; if (!has(IN.조정지역)) D.push('조정대상지역 = ' + (seoul ? '서울이라 해당' : '해당 안 함') + '으로 봄 — 확인 필요');
-  if (!IN.취득가액) D.push('⚠ 취득가액 없음 → 0원 아님, 계산 못 함 — 정본 필요');
+  
+  let acq = num(IN.취득가액);
+  if (!acq) { const yy = String(IN.취득일 || '').slice(0, 4), Y = (U.연도별 || {})[yy];
+    if (Y && Y.가운데값) { acq = Math.round(Y.가운데값 * 1e8); D.push('취득가액 = ' + yy + '년 같은 단지, 같은 면적 실거래 ' + (Y.건수 || '') + '건 가운데값 ' + (acq / 1e8).toFixed(2) + '억(가정) — 정본 필요(매매계약서)'); }
+    else D.push('⚠ 취득가액 모름' + (yy ? '(' + yy + '년 같은 단지 실거래 없음)' : '') + ' → 엔진 기본(시가 = 양도차익 0) — 정본 필요'); }
+  
+  const adjAcq = has(IN.취득때조정) && IN.취득때조정 !== '모름' ? (IN.취득때조정 === true || IN.취득때조정 === '예') : undefined;
   const resY = has(IN.거주기간) ? num(IN.거주기간) : 0;
   const S = { client: IN.client || '가정 사례', today: IN.today, exec: IN.exec || null,
     me: { name: '본인', age: num(ages[0]) },
-    houses: [{ id: 'h1', name: (U.단지 || IN.단지) + ' ' + (U.전용면적 || IN.전용면적) + '㎡', addr: X.단지주소 || IN.주소 || '', value, price, owner: 'me', adj, adjAcq: !!IN.취득때조정, resid: resY > 0, resY, acq: num(IN.취득가액), acqDate: IN.취득일 }],
-    g: 0, gS: 0, N: num(IN.상속시점) || 15, rI: has(IN.운용수익률) ? num(IN.운용수익률) : ((X.금리 || {}).국고채10년 || {}).최근값 || 0,
+    houses: [{ id: 'h1', name: (U.단지 || IN.단지) + ' ' + (U.전용면적 || IN.전용면적) + '㎡', addr: X.단지주소 || IN.주소 || '', value, price, owner: 'me', adj, adjAcq, resid: resY > 0, resY, acq, acqDate: IN.취득일 }],
+    g: 0, gS: 0, N: num(IN.상속시점) || 15, rI: rateOf(IN, X),
     plans: [{ label: '② 지금 매도', acts: [{ h: 'h1', act: 'sell' }] }, { label: '③ 자녀 ' + (num(IN.자녀수) || 2) + '명에게 증여', acts: [{ h: 'h1', act: 'gift', to: 'all' }] }] };
   if (ages.length > 1 && has(ages[1])) S.sp = { name: '배우자', age: num(ages[1]) };
   if (has(IN.자녀수)) S.kids = Array.from({ length: Math.max(1, num(IN.자녀수)) }, () => ({}));
+  if (has(IN.자녀수) && num(IN.자녀수) === 0) D.push('⚠ 자녀 없음 → 자녀 증여 길은 뺌 · 상속 길 금액은 엔진이 자녀 1명으로 셈(배우자, 다른 상속인 기준 계산은 엔진에 없음) — 확인 필요');   
   (IN.다른집 || []).forEach((h, i) => S.houses.push(Object.assign({ id: 'h' + (i + 2), owner: 'me', adj }, h)));
   if (num(IN.주택수) > S.houses.length) { S.extraHouses = num(IN.주택수) - S.houses.length; D.push('⚠ 주택 수 ' + IN.주택수 + '채 중 ' + S.extraHouses + '채 = 값 모름 → 주택 수에만 셈(세금 계산 안 함) — 정본 필요'); }
-  if (!has(IN.운용수익률)) D.push('판 돈 운용 = 국고채 10년 ' + S.rI + '%(한국은행 ' + (((X.금리 || {}).국고채10년 || {}).최근월 || '') + ')');
+  if (!has(IN.운용수익률)) D.push(rateNote(X));
   if (!has(IN.상속시점)) D.push('상속 = 실행 15년 뒤');
   return S;
 }
@@ -10131,7 +10281,8 @@ function apt(IN, X) {
   const LW = LR === 50 ? '절반' : LR + '%', LBL = { none: '매도(살 집 따로 있음)', buy: '매도 후 ' + LW + ' 값 집 매입', jeonse: '매도 후 ' + LW + ' 값 전세', rent: '매도 후 월세' };
   col.push({ key: 'base', lv: 'none', 이름: '들고 있다가 상속' });
   sells.forEach((lv) => col.push({ key: 'p1', lv, 이름: LBL[lv] }));
-  col.push({ key: 'p2', lv: 'none', 이름: '지금 자녀 ' + calc(0, N0, 'none').S.kids.length + '명 증여' });
+  const kid0 = has(IN.자녀수) && num(IN.자녀수) === 0;   
+  if (!kid0) col.push({ key: 'p2', lv: 'none', 이름: '지금 자녀 ' + calc(0, N0, 'none').S.kids.length + '명 증여' });
   col.forEach((c) => { c.g0 = fam(0, N0, c.lv, c.key); c.g3 = fam(G2, N0, c.lv, c.key); });
   
   const det = (gS, lv, key) => { const p = calc(gS, N0, lv).plans.find((x) => x.key === key), L = {}; p.lines.forEach((l) => { L[l.id] = (L[l.id] || 0) + l.amt; }); L.total = p.total; L.famParts = p.famParts;
@@ -10141,9 +10292,9 @@ function apt(IN, X) {
   
   const Ns = [...new Set([10, N0, 20])].sort((a, b) => a - b), cross = {};
   const pairs = [];
-  const gift = col[col.length - 1], hold = col[0];
-  col.slice(1, -1).forEach((c) => { pairs.push(['증여 > ' + c.이름, gift, c]); pairs.push(['보유 > ' + c.이름, hold, c]); });
-  pairs.push(['증여 > 보유', gift, hold]);
+  const gift = kid0 ? null : col[col.length - 1], hold = col[0];
+  col.filter((c) => c.key === 'p1').forEach((c) => { if (gift) pairs.push(['증여 > ' + c.이름, gift, c]); pairs.push(['보유 > ' + c.이름, hold, c]); });
+  if (gift) pairs.push(['증여 > 보유', gift, hold]);
   if (sells.length === 2) pairs.push([col[1].이름 + ' > ' + col[2].이름, col[1], col[2]]);
   Ns.forEach((N) => { cross['N' + N] = {}; pairs.forEach(([nm, a, b]) => { cross['N' + N][nm] = bis((g) => fam(g, N, a.lv, a.key) > fam(g, N, b.lv, b.key)); }); });
   
@@ -10163,7 +10314,8 @@ function apt(IN, X) {
 function comInput(IN, X, D) {
   const L = X.토지 || {};
   const I = { client: IN.client || '가정 사례', sample: true, today: IN.today, value: num(IN.시가), acq: num(IN.취득가액), acqDate: IN.취득일, N: num(IN.상속시점) || 10,
-    r0: has(IN.운용수익률) ? num(IN.운용수익률) : ((X.금리 || {}).국고채10년 || {}).최근값, corp: { loc: IN.법인지역 || (/^서울/.test(IN.주소 || '') ? 'seoul' : 'gg') } };
+    r0: rateOf(IN, X), corp: {} };
+  const loc = locOf(IN, D); if (loc) I.corp.loc = loc;
   ['landStd', 'bldgStd', 'yieldPct', 'rent', 'deposit', 'loan', 'loanRate', 'estate', 'other', 'depPast', 'gStd', 'infl'].forEach((k) => { if (has(IN[k])) I[k] = num(IN[k]); });
   if (has(IN.토지기준시가)) I.landStd = num(IN.토지기준시가);
   if (has(IN.건물기준시가)) I.bldgStd = num(IN.건물기준시가);
@@ -10172,9 +10324,16 @@ function comInput(IN, X, D) {
   if (has(IN.다른재산)) I.estate = num(IN.다른재산);
   const lp = (L.개별공시지가 || {}).원_m2, la = num(IN.대지면적) || (L.토지특성 || {}).면적_m2;
   if (!has(I.landStd) && lp && la) { I.landStd = Math.round(lp * la); D.push('토지 기준시가 = 개별공시지가 × 대지면적(국토부, 브이월드)'); }
+  
+  if (!has(I.landStd) && I.value) { I.landStd = Math.round(I.value * 0.5); D.push('⚠ 토지 기준시가 못 받음(개별공시지가 없음' + ((X.실패 || {}).토지 ? ' — ' + X.실패.토지 : '') + ') → 시세 × 50% 가정 — 정본 필요(개별공시지가 × 대지면적)'); }
   const ages = IN.부부나이 || [70, 70]; I.spouse = ages.length > 1 && has(ages[1]);
-  if (has(IN.자녀수)) I.kidN = num(IN.자녀수);
-  if (!has(IN.운용수익률)) D.push('판 돈 운용 = 국고채 10년 ' + I.r0 + '%(건물처분 엔진 r0 · 이자 분리과세 14% 가정)');
+  if (I.spouse && IN.부부나이) I.spAge = num(ages[1]);   
+  if (has(IN.자녀수) && num(IN.자녀수) > 0) I.kidN = num(IN.자녀수);
+  if (has(IN.자녀수) && num(IN.자녀수) === 0) D.push('⚠ 자녀 없음 → 자녀 증여, 부담부증여 길은 뺌 · 상속 길 금액은 엔진이 자녀 2명으로 셈(배우자, 다른 상속인 기준 계산은 엔진에 없음) — 확인 필요');
+  
+  const RT = X.임대동향 || {};
+  if (!has(I.yieldPct) && typeof RT.소득수익률_연환산 === 'number' && isFinite(RT.소득수익률_연환산) && RT.소득수익률_연환산 > 0) { I.yieldPct = Math.round(RT.소득수익률_연환산 * 100) / 100; D.push('임대 수익률 = 연 ' + I.yieldPct + '%(' + String(RT.상권 || '').split('>').pop() + ' ' + (RT.유형 || '') + ' 소득수익률 연 환산 · 부동산원 임대동향 · 가정)'); }
+  if (!has(IN.운용수익률)) D.push(rateNote(X, '(건물처분 엔진 r0 · 이자 분리과세 14% 가정)'));
   if (!I.value) throw new Error('상가, 꼬마빌딩 시가가 없음 — 손으로 넣어야 함(탁상가 또는 가정 값)');
   return I;
 }
@@ -10183,7 +10342,8 @@ function com(IN, X) {
   const D = [], I = comInput(IN, X, D), G2 = num(IN.상승률비교) != null ? num(IN.상승률비교) : 3;
   const memo = {}, calc = (g, N) => { const k = g + '|' + N; if (!memo[k]) memo[k] = BLD.calc(Object.assign({}, I, { gM: g, N })); return memo[k]; };
   const fam = (g, N, p) => (calc(g, N).table.find((t) => t.path === p) || {}).family;
-  const N0 = I.N, r0 = calc(0, N0), paths = r0.table.map((t) => ({ key: t.path, 이름: t.pathLabel.replace(/^[①-⑨]\s*/, '') }));
+  const N0 = I.N, r0 = calc(0, N0), kid0 = has(IN.자녀수) && num(IN.자녀수) === 0;
+  const paths = r0.table.map((t) => ({ key: t.path, 이름: t.pathLabel.replace(/^[①-⑨]\s*/, '') })).filter((p) => !(kid0 && (p.key === 'gift' || p.key === 'burden')));   
   paths.forEach((p) => { p.g0 = fam(0, N0, p.key); p.g3 = fam(G2, N0, p.key); const t0 = r0.table.find((t) => t.path === p.key), t3 = calc(G2, N0).table.find((t) => t.path === p.key);
     p.d0 = { tax: t0.taxTotal, inh1: t0.inh1, inh2: t0.inh2 }; p.d3 = { tax: t3.taxTotal, inh1: t3.inh1, inh2: t3.inh2 }; });
   const Ns = [...new Set([5, N0, 20])].sort((a, b) => a - b), cross = {};
@@ -10284,7 +10444,10 @@ var ORE_X = (function () {
       var kw = { STATBL_ID: tbl, DTACYCLE_CD: cyc, START_WRTTIME: start }; if (cls) kw.CLS_ID = cls; if (grp) kw.GRP_ID = grp;
       return rone('SttsApiTblData', kw).then(function (rows) { return sortBy(rows, function (r) { return String(r.WRTTIME_IDTFR_ID) + '\u0000' + String(r.CLS_ID) + '\u0000' + String(r.ITM_ID); }); });
     }
+    
+    function normQ(q) { var t = String(q || '').trim().split(/\s+/).filter(Boolean); if (t.length && t[0].indexOf('전남광주') === 0) t[0] = t[1] && /구$/.test(t[1]) ? '광주광역시' : '전라남도'; return t.join(' '); }
     function region(q) {   
+      q = normQ(q);
       var toks = String(q).trim().split(/\s+/).filter(Boolean);
       if (!toks.length) throw new Error('지역이 비었어요.');
       var s = SIDO.find(function (kv) { return toks[0].indexOf(kv[0]) === 0; });
@@ -10320,8 +10483,11 @@ var ORE_X = (function () {
     }
     function where(IN) {
       var addr = String(IN.주소 || '').trim();
-      if (addr) return once('loc' + addr, function () { return locate(addr); }).then(function (loc) { return { 주소: addr, 코드: loc.시군구코드, 법정동: loc.법정동, 지번: loc.지번, pnu: loc.pnu, loc: loc }; });
-      var sgg = String(IN.시군구 || '').trim();
+      var sgg = String(IN.시군구 || '').trim(), sgc0 = String(IN.시군구코드 || '').trim();
+      
+      if (addr) return once('loc' + addr, function () { return locate(addr); }).then(function (loc) { return { 주소: addr, 코드: loc.시군구코드, 법정동: loc.법정동, 지번: loc.지번, pnu: loc.pnu, loc: loc }; }, function (e) {
+        if (sgg && /^\d{5}$/.test(sgc0)) return { 주소: null, 코드: sgc0, 법정동: IN.법정동 || null, 지번: null, pnu: null, loc: null, 시군구이름: sgg, 주소실패: String(e && e.message || e).slice(0, 200) + ' → 지번을 못 찾아 공시가격, 공시지가, 가까운 상권만 빠짐(지역 통계는 시군구 코드로 받음)' };
+        throw e; });
       if (!sgg) return Promise.reject(new Error('시군구 또는 주소가 없어요'));
       var sgc = String(IN.시군구코드 || '').trim();   
       if (/^\d{5}$/.test(sgc)) return Promise.resolve({ 주소: null, 코드: sgc, 법정동: IN.법정동 || null, 지번: null, pnu: null, loc: null, 시군구이름: sgg });
@@ -10563,7 +10729,8 @@ var ORE_X = (function () {
       });
     }
     function dealIndex(market) {
-      var path = ((((market || {}).가격 || {}).매매월 || {}).지역) || '', toks = path.split(/\s+/).filter(Boolean), cid = null, nm = null;
+      if (!((((market || {}).가격 || {}).매매월 || {}).지역)) return Promise.reject(new Error('월간 매매 통계를 못 받아 실거래가격지수 지역을 못 정함' + (((market || {}).실패 || {}).가격 ? ' (' + String(market.실패.가격).slice(0, 80) + ')' : '')));   
+      var path = normQ(market.가격.매매월.지역), toks = path.split(/\s+/).filter(Boolean), cid = null, nm = null;
       toks.forEach(function (t) { if (t in RG) { cid = RG[t]; nm = '서울 ' + t; } });
       if (!cid && toks.length) { var k = SD.find(function (kv) { return toks[0].indexOf(kv[0]) === 0; }); if (k) { cid = k[1]; nm = k[0]; } }
       if (!cid) return Promise.reject(new Error('실거래가격지수 지역을 못 정함 : ' + path));
@@ -10624,7 +10791,7 @@ var ORE_X = (function () {
         var idx = {}; rows.forEach(function (r) { if (r.ITM_NM === '지수' && r.DTA_VAL != null) idx[String(r.WRTTIME_IDTFR_ID).trim()] = pyRound(parseFloat(r.DTA_VAL), 6); }); return sortObj(idx); });
     }
     function landIndex(W) {
-      var addr = W.주소 || W.시군구이름 || W.코드, toks = String(addr).trim().split(/\s+/).filter(Boolean);
+      var addr = normQ(W.주소 || W.시군구이름 || W.코드), toks = String(addr).trim().split(/\s+/).filter(Boolean);
       var s = SIDO.find(function (kv) { return toks[0] && toks[0].indexOf(kv[0]) === 0; });
       if (!s) return Promise.reject(new Error('시도를 못 알아봄 : ' + toks[0]));
       var sido = s[1], rest = toks.slice(1, 4).filter(function (t) { return /(시|군|구)$/.test(t); }), start = '200601';
@@ -10677,7 +10844,8 @@ var ORE_X = (function () {
       function part(name, fn) { step(name); return Promise.resolve().then(fn).then(function (v) { R[name] = v; }, function (e) { R.실패[name] = String(e && e.message || e).slice(0, 300); }); }
       return part('지역', function () { return where(IN); }).then(function () {
         var W = R.지역; if (!W) return R;
-        var q = W.주소 || IN.시군구;
+        if (W.주소실패) R.실패.주소 = W.주소실패;
+        var q = normQ(W.주소 || IN.시군구);
         var common = [part('금리', rates), part('인구', function () { return people(W.코드); })];
         var mine;
         if (kind === '아파트') {
@@ -10686,7 +10854,10 @@ var ORE_X = (function () {
             var a = addr ? (R.단지주소 = addr, part('공시가격', function () { return aptPrice(addr, num(IN.전용면적) || u.전용면적); })) : (R.실패.공시가격 = '단지 주소(지번)를 못 정함', null);
             return Promise.all([a, part('실거래지수', function () { return dealIndex(R.시장); })]);
           });
-        } else if (!W.loc) { R.실패.상가 = '상가, 꼬마빌딩은 지번 주소가 필요해요'; mine = null; }
+        } else if (!W.loc) {   
+          if (W.주소실패) { R.실패.임대동향 = '지번을 못 찾아 가까운 상권을 못 정함'; R.실패.토지 = '지번을 못 찾아 개별공시지가 빠짐'; } else R.실패.상가 = '상가, 꼬마빌딩은 지번 주소가 필요해요';
+          mine = Promise.all([part('지가지수', function () { return landIndex(W); }), part('상업거래', function () { return nrgTrades(W, 60); })]);
+        }
         else {
           var typ = IN.상가유형 || (IN.물건 === '상가' ? '소규모 상가' : '중대형 상가');
           mine = Promise.all([part('임대동향', function () { return rentTrend(W, typ); }), part('지가지수', function () { return landIndex(W); }), part('상업거래', function () { return nrgTrades(W, 60); }), part('토지', function () { return landParcel(W); })]);
@@ -10720,10 +10891,11 @@ var ORE_A = (function () {
     var JD = J.run(X, kind, needHi, IN.사람근거 || []);
     var src = kind === '상가' ? J.landSeries(X.지가지수) : (X.실거래지수 || {}).값;
     var d3 = src ? J.dist(src, 3) : null, d10 = src ? J.dist(src, 10) : null;
-    var RES = { 만든때: new Date().toISOString(), 입력: IN, 물건: kind, 지표실패: X.실패 || {}, 판정: JD, 엔진: ENG,
+    var FL = {}; Object.keys(JD.실패 || {}).forEach(function (k) { FL[JD.실패[k].이름] = JD.실패[k].까닭; });   
+    var RES = { 만든때: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00', 입력: IN, 물건: kind, 지표실패: FL, 판정: JD, 엔진: ENG,
       분포: d10 ? { 지역: kind === '상가' ? '시군구 지가지수' : (X.실거래지수 || {}).지역, 구간: d10.구간, y3: { p10: d3.p10, p50: d3.p50, p90: d3.p90, n: d3.n, 넘음: r1(J.shareGE(d3, needHi), 1) }, y10: { p10: d10.p10, p50: d10.p50, p90: d10.p90, n: d10.n, 넘음: r1(J.shareGE(d10, needHi), 1) } } : null,
       규칙표: J.RULES };
-    RES.요약 = ['의견 ' + JD.의견 + ' (1년 ' + JD.grade['1년'].등급 + ', 3년 ' + JD.grade['3년'].등급 + ')', '오를 근거 ' + JD.오를수 + ', 반대 근거 ' + JD.반대수 + ', 엇갈림 ' + JD.엇갈림수 + ', 자료 없음 ' + JD.없음.length + (JD.없음.length ? '(' + JD.없음.join(', ') + ')' : '')]
+    RES.요약 = ['의견 ' + JD.의견글 + ' (1년 ' + JD.grade['1년'].등급 + ', 3년 ' + JD.grade['3년'].등급 + ')', '오를 근거 ' + JD.오를수 + ', 반대 근거 ' + JD.반대수 + ', 엇갈림 ' + JD.엇갈림수 + ', 자료 없음 ' + JD.없음.length + (JD.없음.length ? '(' + JD.없음.join(', ') + ')' : '')]
       .concat(ENG.col.map(function (c) { return c.이름 + ' ' + eok(c.g0) + ' / 연 ' + ENG.G2 + '% ' + eok(c.g3); }))
       .concat(['필요 상승률 ' + (needHi == null ? '없음' : r1(ENG.need.min, 2) + '~' + r1(ENG.need.max, 2) + '%')]);
     return RES;
@@ -10854,23 +11026,50 @@ var Q = [
   { k: '시가', q: '지금 시가는요?', t: 'won', unit: '원', on: COM },
   { k: '시가', q: '지금 시가는요?', t: 'won', unit: '원', dflt: '최근 1년 실거래 가운데값', on: APT, id: '시가a' },
   { k: '공시가격', q: '공동주택 공시가격은요?', t: 'won', unit: '원', dflt: '같은 면적 공시가격 가운데값', on: APT },
-  { k: '건물기준시가', q: '건물 기준시가는요?', t: 'won', unit: '원', h: '토지분은 개별공시지가로 따로 셈', on: COM },
-  { k: '임대수익률', q: '연 임대 수익률은요?', t: 'num', unit: '%', h: '연 임대료 ÷ 시가', on: COM, rg: [0, 30] },
-  { k: '보증금', q: '임대 보증금은요?', t: 'won', unit: '원', dflt: '0원', on: COM },
+  { k: '건물기준시가', q: '건물 기준시가는요?', t: 'won', unit: '원', h: '토지분은 개별공시지가로 따로 셈 · 홈택스 「기준시가 조회」', dflt: '시세 × 10%(가정 · 정본 = 건축물 시가표준액)', on: COM },
+  { k: '임대수익률', q: '연 임대 수익률은요?', t: 'num', unit: '%', h: '연 임대료 ÷ 시가', dflt: '가까운 상권 소득수익률(부동산원 · 없으면 연 4%)', on: COM, rg: [0, 30] },
+  { k: '보증금', q: '임대 보증금은요?', t: 'won', unit: '원', dflt: '연 임대료 1년치(가정)', on: COM },
   { k: 'loan', q: '건물에 남은 대출은요?', t: 'won', unit: '원', dflt: '0원', on: COM },
   { k: 'loanRate', q: '그 대출 금리는요?', t: 'num', unit: '%', rg: [0, 20], on: function () { return COM() && A.loan > 0; } },
   { k: '다른재산', q: '이 건물 말고 다른 재산은 얼마인가요?', t: 'won', unit: '원', h: '상속세 계산에 더함(예금, 다른 부동산 등)', dflt: '0원', on: COM },
-  { k: '나이1', q: '본인 나이는요?', t: 'num', unit: '세', dflt: '70세', rg: [20, 110] },
+  { k: '나이1', q: '본인 나이는요?', t: 'num', unit: '세', dflt: '70세', rg: [20, 110], on: APT },   
   { k: '나이2', q: '배우자 나이는요?', t: 'num', unit: '세', dflt: '배우자 없음', rg: [20, 110] },
-  { k: '주택수', q: '가진 집은 모두 몇 채인가요?', t: 'num', unit: '채', h: '이 집 포함', on: APT, rg: [1, 30] },
-  { k: '취득일', q: '언제 취득했나요?', t: 'date' },
-  { k: '취득가액', q: '취득가액은요?', t: 'won', unit: '원' },
-  { k: '거주기간', q: '그 집에 산 기간은요?', t: 'num', unit: '년', on: APT, rg: [0, 80] },
-  { k: '자녀수', q: '자녀는 몇 명인가요?', t: 'num', unit: '명', rg: [0, 10] },
+  { k: '주택수', q: '가진 집은 모두 몇 채인가요?', t: 'num', unit: '채', h: '이 집 포함', dflt: '1채(이 집만)', on: APT, rg: [1, 30], int: true },
+  { k: '조정지역', q: '지금 그 집이 조정대상지역인가요?', h: '다주택 양도세 중과, 1세대 1주택 거주 요건에 씀(국토부 지정 고시 기준)', opts: [['예', '예'], ['아니오', '아니오']], dflt: function () { return '모름 → ' + (/^서울/.test((A.지역 || {}).sdN || '') ? '서울이라 해당으로 봄' : '해당 안 함으로 봄') + '(확인 필요)'; }, on: APT },
+  { k: '취득일', q: '언제 취득했나요?', t: 'date', noFuture: true },
+  { k: '취득때조정', q: '살 때 그 집이 조정대상지역이었나요?', h: '2017. 8. 3. 뒤 조정대상지역에서 산 집은 1세대 1주택 비과세에 2년 거주가 필요(소득세법 시행령 §154①)', opts: [['예', '예'], ['아니오', '아니오']], dflt: '모름 → 지금 조정대상지역이면 그때도 조정으로 봄', on: function () { return APT() && String(A.취득일 || '') >= '2017-08-03'; } },   
+  { k: '취득가액', q: '취득가액은요?', t: 'won', unit: '원', dflt: function () { return APT() ? '취득한 해 같은 단지, 같은 면적 실거래 가운데값(가정)' : null; } },
+  { k: '거주기간', q: '그 집에 산 기간은요?', t: 'num', unit: '년', dflt: '0년', on: APT, rg: [0, 80] },
+  { k: '자녀수', q: '자녀는 몇 명인가요?', t: 'num', unit: '명', dflt: '2명', rg: [0, 10], int: true },
   { k: '상속시점', q: '상속은 몇 년 뒤로 볼까요?', t: 'num', unit: '년', dflt: function () { return APT() ? '15년' : '10년'; }, rg: [1, 40] },
   { k: '운용수익률', q: '판 돈은 연 몇 %로 굴릴까요?', t: 'num', unit: '%', dflt: '국고채 10년 금리(조회 시점)', rg: [0, 20] },
-  { k: '살집', q: '팔고 나면 어디 사나요?', opts: [['둘다', '두 경우 다 보기', '절반 값 집 매입, 절반 값 전세'], ['buy', '집 매입'], ['jeonse', '전세'], ['none', '살 집 따로 있음']], on: APT }
+  { k: '살집', q: '팔고 나면 어디 사나요?', opts: [['둘다', '두 경우 다 보기', '절반 값 집 매입, 절반 값 전세'], ['buy', '집 매입'], ['jeonse', '전세'], ['none', '살 집 따로 있음']], dflt: '두 경우 다 보기', on: APT }   
 ];
+
+function oreWon(s) {
+  s = String(s == null ? '' : s).replace(/[,\s원]/g, '');
+  if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+  var m = s.match(/^(?:(\d+(?:\.\d+)?)억)?(?:(\d+(?:\.\d+)?)천만?)?(?:(\d+(?:\.\d+)?)만)?$/);
+  if (!m || !(m[1] || m[2] || m[3])) return NaN;
+  return Math.round(Number(m[1] || 0) * 1e8 + Number(m[2] || 0) * 1e7 + Number(m[3] || 0) * 1e4);
+}
+function oreDate(v, noFuture) {
+  var s = String(v == null ? '' : v).trim(), p = s.split(/[^\d]+/).filter(Boolean), y, mo, d;
+  if (p.length === 1 && /^\d{8}$/.test(p[0])) { y = p[0].slice(0, 4); mo = p[0].slice(4, 6); d = p[0].slice(6, 8); }
+  else if (p.length === 3) { y = p[0]; mo = p[1]; d = p[2]; }
+  else if (p.length === 1 && /^\d{6}$/.test(p[0])) return { err: '연, 월, 일까지 넣어 주세요(예 2012-02-01) — 두 자리 연도는 4자리로' };
+  else return { err: '날짜를 넣어 주세요(예 2012-05-01)' };
+  if (y.length !== 4) return { err: '연도는 4자리로 넣어 주세요(예 ' + (y.length === 2 ? (+y > 40 ? '19' : '20') + y : '2012') + ')' };
+  var Y = +y, M = +mo, D = +d;
+  if (M < 1 || M > 12) return { err: M + '월은 없는 달이에요' };
+  var last = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+  if (D < 1 || D > last) return { err: M + '월 ' + D + '일은 없는 날짜예요(' + M + '월은 ' + last + '일까지)' };
+  var iso = Y + '-' + (M < 10 ? '0' : '') + M + '-' + (D < 10 ? '0' : '') + D;
+  var today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  if (noFuture && iso > today) return { err: '오늘(' + today + ')보다 뒤 날짜예요 — 취득일을 확인해 주세요' };
+  if (Y < 1900) return { err: '연도를 확인해 주세요' };
+  return { v: iso };
+}
 var SKIPPED = {}, DMAN = false;   
 
 function djLoad(sg, k) { if (!ORE_BRIDGE) return Promise.reject(new Error('중계 주소 없음')); return J('/ore/danji?lawd=' + encodeURIComponent(sg)).then(function (d) { return d && d.err === 'more' && (k || 0) < 8 ? wait(300).then(function () { return djLoad(sg, (k || 0) + 1); }) : d; }); }
@@ -10893,7 +11092,7 @@ function draw() {
   else if (q.opts) h += '<div class="pk-wo">' + q.opts.map(function (o) { return '<button type="button" data-v="' + esc(o[0]) + '" class="' + (val === o[0] ? 'on' : '') + '">' + esc(o[1]) + (o[2] ? '<small>' + esc(o[2]) + '</small>' : '') + '</button>'; }).join('') + '</div>';
   else {
     var vs = val == null ? '' : t === 'won' ? cm(val) : String(val);
-    h += '<div class="sbz-pvf"><div class="pk-wi"><div class="pk-wm"><input id="qI" ' + (t === 'text' ? 'type="text"' : t === 'date' ? 'type="date"' : 'inputmode="decimal"') + ' placeholder="' + esc(q.ph || '') + '" value="' + esc(vs) + '">' + (q.unit ? '<span>' + esc(q.unit) + '</span>' : '') + '</div><div class="pk-we" id="qW"></div></div></div>';
+    h += '<div class="sbz-pvf"><div class="pk-wi"><div class="pk-wm"><input id="qI" ' + (t === 'text' ? 'type="text"' : t === 'date' ? 'type="date"' : 'inputmode="decimal"') + ' placeholder="' + esc(q.ph || (t === 'date' ? '예) 2012-05-01' : '')) + '" value="' + esc(vs) + '">' + (q.unit ? '<span>' + esc(q.unit) + '</span>' : '') + '</div><div class="pk-we" id="qW"></div></div></div>';
   }
   if (d) h += '<button type="button" class="sbz-pvskip" id="qS">모르면 기본값으로 넘기기<small>기본값 : ' + esc(d) + '</small></button>';
   h += '<div class="pk-wer" id="qErr"></div>';
@@ -10905,7 +11104,7 @@ function draw() {
   document.getElementById('qR').onclick = reset;
   [].forEach.call(document.querySelectorAll('#isvQ .pk-wo button'), function (b) { b.onclick = function () { A[q.k] = b.getAttribute('data-v'); delete SKIPPED[q.k]; next(); }; });
   var I = document.getElementById('qI'), W = document.getElementById('qW');
-  if (I && q.t === 'won') { var f = function () { var v = Number(String(I.value).replace(/[^\d.]/g, '')); W.textContent = v ? '= ' + eok(v) : ''; }; I.addEventListener('input', f); f(); }
+  if (I && q.t === 'won') { var f = function () { var v = oreWon(I.value); W.textContent = v ? '= ' + eok(v) : ''; }; I.addEventListener('input', f); f(); }
   if (I) I.addEventListener('keydown', function (e) { if (e.key === 'Enter') ok(); });
   var N = document.getElementById('qN'); if (N) N.onclick = ok;
   var S = document.getElementById('qS'); if (S) S.onclick = function () { delete A[q.k]; SKIPPED[q.k] = d; next(); };
@@ -10927,14 +11126,22 @@ function ok() {
   var q = Q[cur], I = document.getElementById('qI'), E = document.getElementById('qErr'), v = String(I.value).trim(), t = q.t === 'danji' && DMAN ? 'text' : q.t;
   if (v === '') { if (txt(q.dflt)) { delete A[q.k]; SKIPPED[q.k] = txt(q.dflt); return next(); } E.textContent = '값을 넣어 주세요'; return; }
   if (t === 'text') { A[q.k] = v; if (q.k === '단지') { delete A.단지정확; delete A.단지항목; } }
-  else if (t === 'date') { var m = v.replace(/[^\d]/g, ''); if (!/^\d{8}$/.test(m)) { E.textContent = '날짜를 넣어 주세요(예 2012-05-01)'; return; } A[q.k] = m.slice(0, 4) + '-' + m.slice(4, 6) + '-' + m.slice(6, 8); }
-  else { var x = Number(v.replace(/,/g, '')); if (!isFinite(x) || x < 0) { E.textContent = '숫자를 넣어 주세요'; return; } if (q.rg && (x < q.rg[0] || x > q.rg[1])) { E.textContent = q.rg[0] + ' ~ ' + q.rg[1] + ' 사이로 넣어 주세요'; return; } A[q.k] = x; }
+  else if (t === 'date') { var dv = oreDate(v, q.noFuture); if (dv.err) { E.textContent = dv.err; return; } A[q.k] = dv.v; }   
+  else if (t === 'won') {   
+    var w = oreWon(v); if (!isFinite(w) || w < 0) { E.textContent = '금액을 넣어 주세요(예 2,600,000,000 또는 26억)'; return; }
+    if (w > 1e13) { E.textContent = '금액이 너무 커요(10조 원 넘음) — 다시 확인해 주세요'; return; }
+    if (w === 0 && (q.k === '취득가액' || q.k === '시가' || q.k === '공시가격' || q.k === '건물기준시가')) { E.textContent = '0원은 넣을 수 없어요' + (txt(q.dflt) ? '(모르면 기본값으로 넘기기)' : ''); return; }
+    if (w > 0 && w < 1e6) { E.innerHTML = esc(cm(w)) + '원이 맞나요? <button type="button" class="ore-ed" id="qEok">' + esc(String(w)) + '억 원으로</button>'; document.getElementById('qEok').onclick = function () { I.value = cm(w * 1e8); ok(); }; return; }
+    if (q.k === '공시가격' && A.시가 && w > A.시가) { E.textContent = '공시가격(' + eok(w) + ')이 시가(' + eok(A.시가) + ')보다 커요 — 다시 확인해 주세요'; return; }
+    A[q.k] = w; }
+  else { var x = Number(v.replace(/,/g, '')); if (!isFinite(x) || x < 0) { E.textContent = '숫자를 넣어 주세요'; return; } if (q.int && x % 1) { E.textContent = '정수로 넣어 주세요(예 2)'; return; } if (q.rg && (x < q.rg[0] || x > q.rg[1])) { E.textContent = q.rg[0] + ' ~ ' + q.rg[1] + ' 사이로 넣어 주세요'; return; } A[q.k] = x; }
   delete SKIPPED[q.k]; next();
 }
 var EDIT = false;
 function next() { var V = VI(), i = V.indexOf(cur); if (EDIT || i + 1 >= V.length) { EDIT = false; return finish(); } cur = V[i + 1]; draw(); }
 function back() { var V = VI(), i = V.indexOf(cur); if (i > 0) { cur = V[i - 1]; draw(); } }
-function reset() { A = {}; SKIPPED = {}; DMAN = false; cur = 0; done = false; LAST = null; EDIT = false; var R = document.getElementById('isvR'); R.style.display = 'none'; R.innerHTML = ''; draw(); }
+function reset() { if ((Object.keys(A).length || LAST) && !window.confirm('넣은 값을 모두 지우고 처음부터 할까요?')) return;   
+  A = {}; SKIPPED = {}; DMAN = false; cur = 0; done = false; LAST = null; EDIT = false; var R = document.getElementById('isvR'); R.style.display = 'none'; R.innerHTML = ''; draw(); }
 
 function input() {
   var I = { 물건: A.물건, today: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10) };
@@ -10943,6 +11150,8 @@ function input() {
   if (G) { I.시군구 = [G.sdN, G.sgN !== G.sdN ? G.sgN : ''].filter(Boolean).join(' '); I.시군구코드 = G.sg; I.법정동 = G.emN; }
   if (G && A.지번 != null && vis('지번')) I.주소 = G.full + ' ' + A.지번;
   if (A.단지정확 && vis('단지')) I.단지정확 = A.단지정확;
+  if (A.조정지역 != null && vis('조정지역')) I.조정지역 = A.조정지역 === '예';   
+  if (A.취득때조정 != null && vis('취득때조정')) I.취득때조정 = A.취득때조정 === '예';
   I.부부나이 = [A.나이1 == null ? 70 : A.나이1].concat(A.나이2 != null ? [A.나이2] : []);
   if (I.물건 === '꼬마빌딩' && !I.상가유형) I.상가유형 = '중대형 상가';
   return I;
@@ -10952,7 +11161,7 @@ function finish() {
   var V = VI(), h = '', sk = Object.keys(SKIPPED).filter(function (k) { return V.some(function (i) { return Q[i].k === k; }); });
   h += '<details class="ore-in"><summary>넣은 값 ' + V.length + '개 — 눌러서 보기, 고치기</summary><table class="tbl"><tbody>' + V.map(function (i) { var q = Q[i], v = A[q.k]; return '<tr><td><button type="button" class="ore-ed noprint" data-i="' + i + '">고치기</button> ' + esc(LB(q)) + '</td><td class="r">' + (v == null ? '<span class="small">기본값</span>' : q.t === 'region' ? esc(v.full) : q.t === 'won' ? eok(v) : q.opts ? esc((q.opts.filter(function (o) { return o[0] === v; })[0] || [0, v])[1]) : esc(v) + (q.unit ? ' ' + esc(q.unit) : '')) + '</td></tr>'; }).join('') + '</tbody></table></details>';
   h += '<h3>기본값으로 둔 것</h3><ul class="lst">' + (sk.length ? sk.map(function (k) { var q = Q.filter(function (x) { return x.k === k; })[0]; return '<li>' + esc(LB(q)) + ' : ' + esc(SKIPPED[k]) + '</li>'; }).join('') : '<li>넘긴 질문 없음</li>') + '</ul>';
-  h += '<div class="note noprint">[분석 시작]을 누르면 공공 통계를 받아 옴<br>중계 서버로 보내는 것 = ' + (APT() ? '시군구 코드, 동, 단지 이름, 지번' : '시군구 코드, 동, 지번') + '(통계 조회용)<br>금액, 나이, 가족 = 보내지 않고 이 기기 안에서만 계산<br>시간 = 보통 20~40초</div>';
+  h += '<div class="note noprint">[분석 시작]을 누르면 공공 통계를 받아 옴<br>중계 서버로 보내는 것 = 물건 종류, 시군구 코드와 이름, 통계표 번호(통계 조회용)<br>브이월드(국토부)로 이 기기에서 바로 보내는 것 = 지번 주소(공시가격, 공시지가 찾기)<br>금액, 나이, 가족 = 보내지 않고 이 기기 안에서만 계산<br>시간 = 보통 20~40초</div>';   
   h += '<button type="button" class="pk-go noprint" id="oreGo">분석 시작</button><div id="oreSt"></div><div id="oreOut"></div>';
   h += '<button type="button" class="pk-go2 noprint" id="oreRe">처음부터</button>';
   var R = document.getElementById('isvR'); R.innerHTML = h; R.style.display = 'block';
@@ -10963,7 +11172,14 @@ function finish() {
   R.scrollIntoView({ block: 'start' });
 }
 
-function J(u, init) { return fetch(ORE_BRIDGE + u, init).then(function (r) { return r.text().then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error('중계 응답 ' + r.status); } }); }); }
+
+var ORE_WAIT = 60000;
+function J(u, init) {
+  var ac = typeof AbortController === 'function' ? new AbortController() : null, tm = null;
+  var p = fetch(ORE_BRIDGE + u, Object.assign({}, init || {}, ac ? { signal: ac.signal } : {})).then(function (r) { return r.text().then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error('중계 응답 ' + r.status); } }); }, function (e) { throw new Error(e && e.name === 'AbortError' ? '응답이 늦어요(60초)' : '중계 서버에 연결 못 함'); });
+  var to = new Promise(function (ok, no) { tm = setTimeout(function () { if (ac) ac.abort(); no(new Error('응답이 늦어요(60초)')); }, ORE_WAIT); });
+  return Promise.race([p, to]).then(function (v) { clearTimeout(tm); return v; }, function (e) { clearTimeout(tm); throw e; });
+}
 var ORE_VWU = { vw_search: 'https://api.vworld.kr/req/search', vw_data: 'https://api.vworld.kr/req/data', vw_ned: 'https://api.vworld.kr/ned/data/' }, oreSeq = 0;
 function VW(sv, p, params) {
   return new Promise(function (ok, no) {
@@ -11007,25 +11223,30 @@ function run() {
   }).then(function (RES) {
     st.textContent = '분석 끝 (' + Math.round((Date.now() - t0) / 1000) + '초)';
     show(RES);
-  }).catch(function (e) { st.textContent = '분석 못 함 — ' + (e && e.message || e); go.disabled = false; });
+  }).catch(function (e) { st.textContent = '분석 못 함 — ' + (e && e.message || e) + ' · [분석 시작]을 다시 눌러 주세요'; go.disabled = false; go.textContent = '다시 받기'; });
 }
 var cls = function (v) { return /^오를/.test(v) ? 'v-up' : v === '반대' ? 'v-dn' : v === '엇갈림' ? 'v-mx' : 'v-na'; };
 function pc(v) { return v == null || !isFinite(v) ? '—' : Number(v).toFixed(2) + '%'; }
 function show(R) {
   LAST = R;
   var o = document.getElementById('oreOut'), J = R.판정, E = R.엔진, g = J.grade, h = '';
-  var when = String(R.만든때 || '').slice(0, 10);
+  var when = /\+09:00$/.test(String(R.만든때 || '')) ? String(R.만든때).slice(0, 10) : new Date(new Date(R.만든때 || Date.now()).getTime() + 9 * 3600e3).toISOString().slice(0, 10);   
   h += '<div class="warn1">공공 통계로 본 참고 의견, 투자 권유 아님<br>값 = 조회 시점(' + esc(when) + ') 기준</div>';
-  h += '<h1>의견 : ' + esc(J.의견) + '</h1>';
-  h += '<div class="ore-g"><div>1년<b>' + esc(g['1년'].등급) + '</b>' + g['1년'].지표수 + '개, ' + esc(g['1년'].강도) + '</div><div>3년<b>' + esc(g['3년'].등급) + '</b>' + g['3년'].지표수 + '개, ' + esc(g['3년'].강도) + '</div><div>10년<b>시나리오만</b>예측 없음</div></div>';
+  var GC = function (x) { return x.지표수 ? '지표 ' + x.지표수 + '개 · 근거 강도 ' + esc(x.강도) : '받은 지표 없음'; };   
+  h += '<h1>의견 : ' + esc(J.의견글 || J.의견) + '</h1>';
+  h += '<div class="ore-g"><div>1년<b>' + esc(g['1년'].등급) + '</b>' + GC(g['1년']) + '</div><div>3년<b>' + esc(g['3년'].등급) + '</b>' + GC(g['3년']) + '</div><div>10년<b>시나리오만</b>예측 없음</div></div>';
+  h += '<div class="small" style="margin-top:6px">이 등급은 지표 방향(오를, 반대)을 센 것이고 확률이 아님 · 과거 적중률은 아직 재지 않음 · 높음 = 점수 0.5 이상(오를 − 반대 무게 ÷ 판정 지표 무게), 낮음 = −0.5 이하 · 1년 = 단기 지표, 3년 = 3년 지표만(근거 강도 약)</div>';
+  if (J.의견 === '의견 없음') h += '<div class="warn1">' + esc(J.의견글 || '의견 없음') + ' — 통계를 다시 받아 보세요 <button type="button" class="ore-ed noprint" id="oreRe2">다시 받기</button></div>';
   h += '<div class="small" style="margin-top:6px">오를 근거 ' + J.오를수 + ', 반대 근거 ' + J.반대수 + ', 엇갈림 ' + J.엇갈림수 + '</div>';
+  if (J.반대근거) h += '<div class="small">반대 근거 : ' + (J.반대근거.length ? esc(J.반대근거.join(', ')) : '이번 지표에서는 없음 — 아래 「바뀌는 조건」 참고') + '</div>';
   h += '<h3>근거 지표</h3><div class="scroll"><table class="tbl"><thead><tr><th>지표</th><th>수치</th><th>판정</th></tr></thead><tbody>' + J.rows.map(function (r) { return '<tr><td>' + esc(r.이름) + '</td><td>' + esc(r.수치) + '<div class="small">' + esc(r.출처 + ', ' + r.기준일) + '</div>' + (r.뒤집을조건 ? '<div class="small">바뀌는 조건 : ' + esc(r.뒤집을조건) + '</div>' : '') + '</td><td class="' + cls(r.판정) + '">' + esc(r.판정) + '</td></tr>'; }).join('') + '</tbody></table></div>';
-  if (J.없음.length) h += '<p class="small">자료 없음 : ' + esc(J.없음.join(', ')) + '</p>';
-  var fl = Object.keys(R.지표실패 || {}); if (fl.length) h += '<p class="small">받지 못한 통계 : ' + esc(fl.map(function (k) { return k + '(' + R.지표실패[k] + ')'; }).join(', ')) + '</p>';
+  var nm0 = J.없음.filter(function (x) { return (J.못받음 || []).indexOf(x) < 0; });   
+  if (nm0.length) h += '<p class="small">자료 없음(원래 없음) : ' + esc(nm0.join(', ')) + '</p>';
+  var fl = Object.keys(R.지표실패 || {}); if (fl.length) h += '<p class="small">받지 못한 통계 ' + fl.length + '개 :</p><ul class="lst">' + fl.map(function (k) { return '<li class="small">' + esc(k) + ' — ' + esc(R.지표실패[k]) + '</li>'; }).join('') + '</ul>';
   var n = E.need || {};
   h += '<h3>들고 있을 만한가</h3><ul class="lst"><li>' + (n.min == null ? '필요 상승률 없음' : '필요 상승률 = 연 ' + pc(n.min) + (n.max != null && Math.abs(n.max - n.min) > 0.005 ? ' ~ ' + pc(n.max) : '')) + '</li>';
   if (n.formula) h += '<li>' + esc(n.formula) + '</li>';
-  if (R.분포) h += '<li>' + esc(R.분포.지역) + ' ' + esc(R.분포.구간) + ' — 3년 보유 ' + R.분포.y3.넘음 + '%, 10년 보유 ' + R.분포.y10.넘음 + '%가 필요 상승률 넘음</li><li>10년 보유 연 상승률 : 하위 10% ' + R.분포.y10.p10 + '%, 가운데 ' + R.분포.y10.p50 + '%, 상위 10% ' + R.분포.y10.p90 + '%</li>';
+  if (R.분포 && R.분포.y10.넘음 != null) h += '<li>' + esc(R.분포.지역) + ' ' + esc(R.분포.구간) + ' — 3년 보유 ' + R.분포.y3.넘음 + '%(3년 구간 ' + R.분포.y3.n + '개), 10년 보유 ' + R.분포.y10.넘음 + '%(10년 구간 ' + R.분포.y10.n + '개)가 필요 상승률 넘음 · 구간은 한 달씩 옮겨 서로 겹침</li><li>10년 보유 연 상승률 : 하위 10% ' + R.분포.y10.p10 + '%, 가운데 ' + R.분포.y10.p50 + '%, 상위 10% ' + R.분포.y10.p90 + '%</li>';
   h += '</ul>';
   var b0 = E.col.reduce(function (a, c) { return c.g0 > a.g0 ? c : a; }), b3 = E.col.reduce(function (a, c) { return c.g3 > a.g3 ? c : a; });
   h += '<h3>가족 손에 남는 돈(상속 ' + E.N + '년 뒤)</h3><div class="small">위 = 값이 그대로일 때, 아래 = 연 ' + E.G2 + '% 오를 때</div><div class="fam">' + E.col.map(function (c) { return '<div class="' + (c === b0 || c === b3 ? 'best' : '') + '">' + esc(c.이름) + '<b>' + eok(c.g0) + '</b>연 ' + E.G2 + '% : ' + eok(c.g3) + '</div>'; }).join('') + '</div>';
@@ -11036,13 +11257,14 @@ function show(R) {
   h += '<button type="button" class="pk-go2 noprint" id="orePr">인쇄, PDF 저장</button>';
   o.innerHTML = h;
   document.getElementById('orePr').onclick = function () { window.print(); };
+  var re2 = document.getElementById('oreRe2'); if (re2) re2.onclick = function () { var go = document.getElementById('oreGo'); if (go) { go.disabled = false; run(); } };
   window.__ore = R;
 }
 window.__oreQ = function () { return { k: Q[cur].id || Q[cur].k, done: done }; };
 window.__oreShow = function (R) { if (!done) { A.물건 = R.물건 === '상가' ? '상가' : '아파트'; finish(); } show(R); };
 draw();
 
-window.addEventListener('load', function () { var f = document.getElementById('pubFoot'); if (!f) return; f.innerHTML = f.innerHTML.replace(/계산은 이 기기 안에서만[^·]*?\)\./, '계산은 이 기기 안에서만 함, 단지 고를 때 시군구 코드, [분석 시작] 때 지역, 단지 이름, 지번만 공공 통계 조회용 중계 서버로 보냄(금액, 나이, 가족은 안 보냄).'); });
+window.addEventListener('load', function () { var f = document.getElementById('pubFoot'); if (!f) return; f.innerHTML = f.innerHTML.replace(/계산은 이 기기 안에서만[^·]*?\)\./, '계산은 이 기기 안에서만 함, 단지 고를 때와 [분석 시작] 때 시군구 코드와 이름만 공공 통계 조회용 중계 서버로, 지번 주소는 브이월드(국토부)로 이 기기에서 바로 보냄(금액, 나이, 가족은 안 보냄).'); });
 </script><script>
 
 (function () {
@@ -11211,7 +11433,7 @@ window.addEventListener('load', function () { var f = document.getElementById('p
 })();
 
 </script>
-<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-13<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
+<div id="pubFoot" style="margin:28px auto 0;padding:14px 16px 22px;max-width:1100px;font:14px/1.6 Freesentation,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#6B7684;text-align:center;border-top:1px solid #E5E8EB">본 자료 = 일반적 정보 제공 목적, 실제 적용 시 개별 사안별 법률적 검토 및 전문가 자문 필수<br>계산은 이 기기 안에서만 하며 입력값은 보내지 않습니다(「주소로 찾기」에 넣은 주소만 공시가격, 조정대상지역 확인을 위해 브이월드로 보냄). · 판 2026-12-14<br>오류를 찾으시면 <a href="mailto:jeongkh86@gmail.com?subject=%EC%84%B8%EA%B8%88%20%EA%B3%84%EC%82%B0%EA%B8%B0%20%EC%98%A4%EB%A5%98" style="color:inherit;text-decoration:underline">jeongkh86@gmail.com</a> 으로 알려 주세요</div><script>try{if(window.self!==window.top)document.getElementById("pubFoot").style.display="none";}catch(e){}</script>
 <script id="dmiJs">
 (function () {
   'use strict';
