@@ -5586,11 +5586,12 @@ var NRT = (function () {
     var sk = q.skip ? Math.max(0, fl(calc * sRate) - priorSur) : 0;
     var preCap = base > 0 ? fl(calc * Math.min(1, pBase / base)) : 0;    
     var pre = prior > 0 ? Math.min(pos(q.priorTax), preCap) : 0;          
-    var fx = Math.min(pos(q.foreignTax), Math.max(0, calc + sk - pre));
+    var fxCap = base > 0 ? fl((calc + sk) * Math.min(1, amount / base)) : 0;   
+    var fx = Math.min(pos(q.foreignTax), fxCap, Math.max(0, calc + sk - pre));
     var net = calc + sk - pre - fx;
     var rep = fl(net * IGT.R.report);
     return { amount: amount, prior: prior, ded: ded, mb: mb, base: base, rate: t.rate, calc: calc, skip: sk, skipRate: sRate, skipGross: skipGross, priorSur: priorSur, priorSurAssumed: priorSurAssumed,
-      pBase: pBase, preCap: preCap, pre: pre, foreign: fx, report: rep, pay: net - rep };
+      pBase: pBase, preCap: preCap, pre: pre, foreign: fx, fxCap: fxCap, fxIn: pos(q.foreignTax), report: rep, pay: net - rep };
   }
   
   function grossUp(amount, q, dedOn, prior) {
@@ -5733,7 +5734,7 @@ var NRT = (function () {
     var amt = (q.received != null && q.received !== '') ? DIVT.amount(pos(q.received), pos(q.cost)) : pos(q.amount);
     var dom = q.kind === 'intr' ? R.wh.intr : q.kind === 'bond' ? R.wh.bond : R.wh.div;
     var tr = (q.treatyRate === '' || q.treatyRate == null) ? null : +q.treatyRate;
-    var useT = tr != null && tr < dom * (1 + R.wh.local), rate = useT ? tr : dom, nat, loc;
+    var useT = tr != null && (q.treatyInclLocal !== false ? tr : tr * (1 + R.wh.local)) < dom * (1 + R.wh.local), rate = useT ? tr : dom, nat, loc;   
     
     
     if (useT && q.treatyInclLocal !== false) { var tot = fl(amt * rate); nat = fl(amt * rate * 100 / 110); loc = tot - nat; }
@@ -6011,8 +6012,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     if (x.exempt) return [tr(['납부할 세액', '0원 — ' + x.who], 'tot')];
     return [tr(['증여재산가액(대납분 포함)', W(x.amount) + (x.extra ? '<small>대납 증여세 ' + W(x.extra) + ' 포함</small>' : '')]),
       tr(['+ 10년 합산', W(x.prior)]), tr(['− 증여재산공제', W(x.ded)]), tr(['− 혼인·출산 공제', W(x.mb)]),
-      tr(['= 과세표준', W(x.base)], 'sub'), tr(['산출세액', W(x.calc) + '<small>세율 ' + pct(x.rate) + '</small>']), tr(['+ 세대생략 할증', W(x.skip) + (x.skipRate ? '<small>' + Math.round(x.skipRate * 100) + '% · 판정 가액 ' + W(x.skipGross) + '(10년 합산 포함 · 영 §46의3①)' + (x.priorSur ? ' · 종전 할증 ' + W(x.priorSur) + ' 뺌' + (x.priorSurAssumed ? '(앞선 증여 과세표준으로 다시 셈 · 가정)' : '') : '') + '</small>' : '')]),
-      tr(['− 납부세액공제(§58)', W(x.pre) + (x.prior > 0 ? '<small>한도 ' + W(x.preCap) + '(§58②)</small>' : '')]), tr(['− 외국납부세액공제', W(x.foreign)]), tr(['− 신고세액공제 3%', W(x.report)]),
+      tr(['= 과세표준', W(x.base)], 'sub'), tr(['산출세액', W(x.calc) + '<small>세율 ' + pct(x.rate) + '</small>']), tr(['+ 세대생략 할증', W(x.skip) + (x.skipRate ? '<small>' + Math.round(x.skipRate * 100) + '% · 판정 가액 ' + W(x.skipGross) + (x.prior > 0 ? '(10년 합산 포함 · 영 §46의3①)' : '(10년 합산 없음)') + (x.priorSur ? ' · 종전 할증 ' + W(x.priorSur) + ' 뺌' + (x.priorSurAssumed ? '(앞선 증여 과세표준으로 다시 셈 · 가정)' : '') : '') + '</small>' : '')]),
+      tr(['− 납부세액공제(§58)', W(x.pre) + (x.prior > 0 ? '<small>한도 ' + W(x.preCap) + '(§58②)</small>' : '')]), tr(['− 외국납부세액공제', W(x.foreign) + (x.fxIn > x.foreign && x.foreign === x.fxCap ? '<small>한도 = 산출세액 × 이번 증여가액 ÷ 과세표준(상증법 §59 · 상증령 §48) · 외국 과세표준 = 이번 증여가액으로 봄(가정) · 넣은 외국 세금 ' + W(x.fxIn) + '</small>' : '')]), tr(['− 신고세액공제 3%', W(x.report)]),
       tr(['납부할 세액', W(x.pay)], 'tot'), tr(['내는 사람', x.who + '<small>' + (x.payer || '') + '</small>'])];
   }
   function runGift() {
@@ -7310,7 +7311,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
 
   $('notdone').innerHTML = [
     '가업상속공제, 영농상속공제(비거주자 피상속인은 불가 — 거주자 쪽 값에도 안 넣음) · 재해손실공제 · 단기재상속공제 · 연부연납 가산금',
-    '증여세 10년 합산의 §58 납부세액공제 한도 계산(입력한 산출세액을 그대로 뺌) · 대납 증여세의 별건 합산 정밀 계산',
+    '증여세 외국납부세액공제의 외국 과세표준(이번 증여가액으로 봄 · 한도만 계산) · 대납 증여세의 별건 합산 정밀 계산',
     '비거주자의 종합부동산세(1세대1주택 12억 공제·세액공제 불가 → 종부세 시뮬레이터) · 취득세',
     '조세조약별 주식 양도소득 과세권 판정(부동산 과다 법인 조항 등) · 증권거래세',
     '국외전출세 지방소득세 조문, 국내·국외 과세표준 나눔과 조정공제 세율 구간 [확인 필요]',
