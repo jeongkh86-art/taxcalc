@@ -23436,8 +23436,17 @@ function pvRevalue(r,cumDiv){
   var w=r.weightWeights||[3,2];
   var val=(r.incomePerShare*w[0]+newAsset*w[1])/(w[0]+w[1]);
   var floor=newAsset*0.8;                       
-  return {perShare:Math.max(val,floor),assetPerShare:newAsset};
+  return {perShare:Math.max(val,floor),assetPerShare:newAsset,naZero:na<=0};
 }
+
+function pvDebtDivPlan(r,kids,yrs,oinc,acq){   
+  var dv=pvDivCap(kids,0.50,oinc||0), want=dv.D*yrs, re=null;
+  try{ var u0=+(($('unit')||{}).value)||1, v=pick('retainedEarnings',S.baseCol); if(v!==null&&v!==undefined&&isFinite(v)) re=Math.max(0,v*u0); }catch(e){ re=null; }
+  var cum=(re===null)?want:Math.min(want,re), yEff=dv.D>0?cum/dv.D:0;
+  var sellTax=(acq&&((acq.cgt||0)+(acq.local||0)+(acq.stt||0)))||0, kidCT=Math.floor((dv.tax||0)*yEff);
+  return {dv:dv, want:want, re:re, cum:cum, capped:re!==null&&want>re, yEff:yEff, sellTax:sellTax, kidCT:kidCT, extra:sellTax+kidCT, rv:pvRevalue(r,cum)};
+}
+function pvLessCash(oth,fin,t){ var a=Math.min(oth||0,t), b=Math.min(fin||0,t-a); return {other:(oth||0)-a, fin:(fin||0)-b}; }   
 
 
 function pvKids(n){
@@ -26381,8 +26390,8 @@ var parBasis=PV.CHILD.par;
       var recv=acq50.price;                       
       var recvCap=Math.floor(PV.maxNet(kids)/PV.RATE);   
       var recvOk=recv<=recvCap;
-      var cumDiv=divRows[2].D*YRS;                
-      var rv=pvRevalue(r,cumDiv);
+      var DP=pvDebtDivPlan(r,kids,YRS,OINC,acq50), cumDiv=DP.cum, LC=pvLessCash(OTH,FIN,DP.sellTax);   
+      var rv=DP.rv;
       var halfNow=r.finalValue*r.shares*0.5;
       var halfAfter=rv.perShare*r.shares*0.5;
       
@@ -26392,9 +26401,10 @@ var parBasis=PV.CHILD.par;
       var base={other:OTH,fin:FIN,baRatio:baR,limit:limSucc||300};
       function sc(o){ return pvInherit(Object.assign({},base,o)); }
       var SA=sc({stock:topSh.value,receivable:0,useGaup:!!limSucc});
-      var SC=sc({stock:halfAfter,receivable:recv,useGaup:!!limSucc});
+      var SC=sc({stock:halfAfter,receivable:recv,useGaup:!!limSucc,other:LC.other,fin:LC.fin});
       var SB=sc({stock:topSh.value,receivable:0,useGaup:false});
-      var SD=sc({stock:halfAfter,receivable:recv,useGaup:false});
+      var SD=sc({stock:halfAfter,receivable:recv,useGaup:false,other:LC.other,fin:LC.fin});
+      var TC=SC.tax+DP.extra, TD=SD.tax+DP.extra;   
       function row(lab,x,key){
         return '<tr'+(key?' class="key"':'')+'><th class="rh">'+lab+'</th>'+
           '<td>'+f(x.estate)+'</td><td>'+f(x.gaup)+'</td><td>'+f(x.base)+'</td>'+
@@ -26420,24 +26430,28 @@ var parBasis=PV.CHILD.par;
                :'현 미지급금 '+eok(recv)+' > 한도 — 자녀 수 증대 또는 일부 이자 지급 필요')+'</td></tr>'+
       '<tr><th class="rh">잔여 지분 50% 평가액</th><td>'+f(halfNow)+' → '+f(halfAfter)+'</td>'+
         '<td style="text-align:left;white-space:normal">누적 초과배당 '+eok(cumDiv)+
-        '으로 순자산가치 하락 (순손익가치는 불변)</td></tr>'+
+        '으로 순자산가치 하락 (순손익가치는 불변)'+(DP.capped?' · 연 '+eok(DP.dv.D)+' × '+YRS+'년 = '+eok(DP.want)+' → 배당가능이익(이익잉여금 '+eok(DP.re)+') 한도로 줄임(상법 §462)':(DP.re===null?' · 이익잉여금을 못 읽어 배당가능이익 한도 확인 안 함 [확인 필요]':''))+(rv.naZero?' · 순자산 0 — 1주 값은 순손익가치만 남음 [확인 필요]':'')+'</td></tr>'+
+      '<tr><th class="rh">부모 양도세 등 (매각 때)</th><td>'+f(DP.sellTax)+'</td>'+
+        '<td style="text-align:left;white-space:normal">양도세 '+f(acq50.cgt)+' + 지방소득세 '+f(acq50.local)+' + 증권거래세 '+f(acq50.stt)+' — 대금을 안 받아 부모 다른 재산으로 냄 → Ⓒ·Ⓓ 상속재산에서 뺌</td></tr>'+
+      '<tr><th class="rh">자녀법인 법인세 (배당)</th><td>'+f(DP.kidCT)+'</td>'+
+        '<td style="text-align:left;white-space:normal">연 '+f(DP.dv.tax)+' × '+(Math.round(DP.yEff*10)/10)+'년 (법인세상당액 · 수입배당금 익금불산입 뒤)</td></tr>'+
       '<tr class="key"><th class="rh">가업상속공제 적용 시 손익</th><td class="'+
-        (SC.tax<=SA.tax?'off':'on')+'">'+(SC.tax<=SA.tax?'−':'+')+f(Math.abs(SC.tax-SA.tax))+'</td>'+
+        (TC<=SA.tax?'off':'on')+'">'+(TC<=SA.tax?'−':'+')+f(Math.abs(TC-SA.tax))+'</td>'+
         '<td style="text-align:left;white-space:normal">'+
-        (SC.tax>SA.tax?'매각분이 가업상속공제 대상에서 빠져 오히려 불리'
-                      :'매각 구조가 유리')+'</td></tr>'+
+        (TC>SA.tax?'매각분이 가업상속공제 대상에서 빠지고 양도세·법인세가 더해져 오히려 불리'
+                      :'매각 구조가 유리')+' (세금 합계 = 상속세 + 양도세 등 + 자녀법인 법인세)</td></tr>'+
       '<tr class="key"><th class="rh">가업상속공제 미적용 시 손익</th><td class="'+
-        (SD.tax<=SB.tax?'off':'on')+'">'+(SD.tax<=SB.tax?'−':'+')+f(Math.abs(SD.tax-SB.tax))+'</td>'+
+        (TD<=SB.tax?'off':'on')+'">'+(TD<=SB.tax?'−':'+')+f(Math.abs(TD-SB.tax))+'</td>'+
         '<td style="text-align:left;white-space:normal">'+
-        (SD.tax<SB.tax?'주가 고정 및 초과배당에 의한 평가액 하락분만큼 절감'
-                      :'절감 효과 없음')+'</td></tr>'+
+        (TD<SB.tax?'상속세 절감 '+f(SB.tax-SD.tax)+' − 양도세 등 '+f(DP.sellTax)+' − 자녀법인 법인세 '+f(DP.kidCT)
+                      :'양도세·자녀법인 법인세까지 더하면 절감 효과 없음')+'</td></tr>'+
       '</tbody></table></div></div>'+
-      '<div class="bf-item '+(RF.blocked?'warn':(SC.tax>SA.tax?'err':'warn'))+' hi">'+
+      '<div class="bf-item '+(RF.blocked?'warn':(TC>SA.tax?'err':'warn'))+' hi">'+
       '<div class="lv"></div><div class="bd">'+
       '<div class="t"><span class="cat">판정</span>'+
       (RF.blocked
-        ? '개정 후 공제 배제가 유력하므로 Ⓓ안이 실질 실행안임 (절감 '+eok(Math.max(0,SB.tax-SD.tax))+')'
-        : (SC.tax>SA.tax?'가업상속공제를 쓸 수 있으면 이 구조는 불리함'
+        ? (TD<SB.tax?'개정 후 공제 배제가 유력하므로 Ⓓ안이 실질 실행안임 (세금 합계 절감 '+eok(SB.tax-TD)+')':'개정 후에도 양도세·자녀법인 법인세까지 더하면 Ⓓ안 실익 없음')
+        : (TC>SA.tax?'가업상속공제를 쓸 수 있으면 이 구조는 불리함'
                         :'가업상속공제 미적용 구간에서 실효적임'))+'</div>'+
       '<div class="f">미지급금 채권은 가업상속재산이 아니므로 가업상속공제 대상에서 제외됨. '+
       '지분 50%를 매각하면 공제 대상 재산이 절반으로 줄어 '+eok(Math.abs(SC.tax-SA.tax))+'만큼 세부담이 '+
@@ -39550,17 +39564,18 @@ function buildDocModel(){
     var yr3=(PV.state.years===null||PV.state.years===undefined)?10:PV.state.years;
     var oth3=PV.state.other||0, fin3=PV.state.fin||0;
     var a50=pvAcquire(0.50,r.shares,r.finalValue,5000);
-    var dv50=pvDivCap(nk3,0.50);
-    var cum=dv50.D*yr3;
-    var rev=pvRevalue(r,cum);
+    var DP3=pvDebtDivPlan(r,nk3,yr3,PV.state.otherInc||0,a50), dv50=DP3.dv, LC3=pvLessCash(oth3,fin3,DP3.sellTax);   
+    var cum=DP3.cum;
+    var rev=DP3.rv;
     var half=rev.perShare*r.shares*0.5;
     var recvCap3=Math.floor(PV.maxNet(nk3)/PV.RATE);
     var bs={other:oth3,fin:fin3,baRatio:baRatio===null?1:baRatio,limit:lim||300};   
     var inhCase=function(o){ return pvInherit(Object.assign({},bs,o)); };
     var sA=inhCase({stock:V,receivable:0,useGaup:!!lim});
-    var sC=inhCase({stock:half,receivable:a50.price,useGaup:!!lim});
+    var sC=inhCase({stock:half,receivable:a50.price,useGaup:!!lim,other:LC3.other,fin:LC3.fin});
     var sB=inhCase({stock:V,receivable:0,useGaup:false});
-    var sD=inhCase({stock:half,receivable:a50.price,useGaup:false});
+    var sD=inhCase({stock:half,receivable:a50.price,useGaup:false,other:LC3.other,fin:LC3.fin});
+    var tC=sC.tax+DP3.extra, tD=sD.tax+DP3.extra;   
     inh={title:'미지급금 존치 및 초과배당 구조의 상속세 효과',
       cols:['상속재산','가업상속공제','과세표준','상속세'],
       rows:[
@@ -39571,17 +39586,18 @@ function buildDocModel(){
         ['Ⓓ 매각+미지급금+초과배당'+(RFm.blocked?' (개정 후 실행안)':' · 미적용'),
           [won(sD.estate),won(sD.gaup),won(sD.base),won(sD.tax)],true]],
       verdict:(RFm.blocked
-        ? '개정 후 공제 배제가 유력하므로 Ⓓ안이 실질 실행안 — 현행 제도 적용 구간(Ⓐ)을 놓치면 Ⓑ가 기본값이 되며, Ⓓ로 '+eok(Math.max(0,sB.tax-sD.tax))+' 절감 가능'
-        : (sC.tax>sA.tax
-          ? '가업상속공제 적용이 가능하면 본 구조는 불리 — 매각분이 공제 대상에서 제외되어 세부담 '+eok(sC.tax-sA.tax)+' 증가'
-          : '가업상속공제 적용 구간에서도 유리 — 세부담 '+eok(sA.tax-sC.tax)+' 감소')),
+        ? (tD<sB.tax?'개정 후 공제 배제가 유력하므로 Ⓓ안이 실질 실행안 — 현행 제도 적용 구간(Ⓐ)을 놓치면 Ⓑ가 기본값이 되며, Ⓓ로 세금 합계 '+eok(sB.tax-tD)+' 절감 가능(양도세·자녀법인 법인세 포함)':'양도세·자녀법인 법인세까지 더하면 Ⓓ안 실익 없음 — 세금 합계 '+eok(tD-sB.tax)+' 증가')
+        : (tC>sA.tax
+          ? '가업상속공제 적용이 가능하면 본 구조는 불리 — 매각분이 공제 대상에서 제외되고 양도세·법인세가 더해져 세금 합계 '+eok(tC-sA.tax)+' 증가'
+          : '가업상속공제 적용 구간에서도 유리 — 세금 합계 '+eok(sA.tax-tC)+' 감소(양도세·자녀법인 법인세 포함)')),
       lines:[
         '미지급금 채권 '+eok(a50.price)+' — 매각 시점 대가로 평가 고정, 이후 주식평가액 상승분 차단',
         '과세제외 미지급금 한도 '+eok(recvCap3)+' (자녀 '+nk3+'명 × 1억원 ÷ 적정이자율 4.6%) — '+
           (a50.price<=recvCap3?'현 미지급금은 한도 이내로 무이자 존치 시 증여세 미발생':'현 미지급금이 한도를 초과하여 자녀 수 증대 또는 일부 이자 지급 필요'),
         '잔여 지분 50% 평가액 '+won(r.finalValue*r.shares*0.5)+' → '+won(half)+
-          ' — 누적 초과배당 '+eok(cum)+'으로 순자산가치만 하락(순손익가치 불변)',
-        '가업상속공제 미적용 구간 절감액 '+eok(Math.max(0,sB.tax-sD.tax))+' — 주가 고정 및 초과배당에 의한 평가액 하락분',
+          ' — 누적 초과배당 '+eok(cum)+'으로 순자산가치만 하락(순손익가치 불변)'+(DP3.capped?' · 배당가능이익(이익잉여금 '+eok(DP3.re)+') 한도로 줄임(상법 §462)':(DP3.re===null?' · 이익잉여금 못 읽어 배당가능이익 한도 미확인 [확인 필요]':''))+(rev.naZero?' · 순자산 0 — 순손익가치만 남음 [확인 필요]':''),
+        '부모 양도세 등 '+eok(DP3.sellTax)+'(양도세 + 지방소득세 + 증권거래세 — 대금 미수라 다른 재산으로 내 Ⓒ·Ⓓ 상속재산에서 뺌) · 자녀법인 법인세(배당) '+eok(DP3.kidCT),
+        '가업상속공제 미적용 구간 세금 합계 차이 '+(tD<=sB.tax?'절감 ':'증가 ')+eok(Math.abs(sB.tax-tD))+' — 상속세 절감 '+eok(Math.max(0,sB.tax-sD.tax))+' − 양도세 등 − 자녀법인 법인세',
         '구조 실익은 (1) 가업상속공제 요건 미충족 (2) 사후관리 부담으로 공제를 포기하는 경우에 한정 — '+
           (RFm.blocked?'2027.7.1. 개정으로 (1)에 해당할 가능성이 높음':'현 시점에서는 요건 충족')],
       notes:['미지급금(매매대금 채권)은 금융회사 취급 재산이 아니므로 금융재산 상속공제 대상이 아니며, 가업상속재산도 아니므로 가업상속공제 대상에서 제외됨.',
