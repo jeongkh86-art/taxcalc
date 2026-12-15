@@ -149,7 +149,7 @@ html.fwait body{visibility:hidden}
 .pk-wo button small.pk-wos{display:block;font-size:12pt;font-weight:400;color:#6B7684;line-height:1.45;margin-top:4px;text-align:left;white-space:normal}.pk-wo button:has(small.pk-wos){flex-direction:column;align-items:flex-start;gap:0}
 #pkRoot .pk-wo button:active{transform:scale(.98)}
 #pkRoot .pk-wi input{width:100%;font:inherit;font-size:22px;padding:13px 12px;border:2px solid var(--rule);border-radius:12px;background:#fff;min-width:0}
-#pkRoot .pk-wi input[type=number]{text-align:right}
+#pkRoot .pk-wi input[type=number],#pkRoot .pk-wi input[data-pkwi]:not([type=date]){text-align:right}
 #pkRoot .pk-wm{display:flex;align-items:center;gap:8px}#pkRoot .pk-wm span{font-size:18px;font-weight:700;flex:0 0 auto}
 #pkRoot .pk-wm2{display:grid;grid-template-columns:1fr 1fr;gap:10px}#pkRoot .pk-wm2 label{font-size:16px;color:var(--ink2)}
 #pkRoot .pk-we{font-size:17px;color:var(--ink2);margin-top:6px;text-align:right;min-height:24px}
@@ -7140,6 +7140,20 @@ window.LANDQ = (function () {
   function eokToMan(x) { x = String(x == null ? '' : x).trim(); if (x === '') return ''; if (!/^\d*\.?\d*$/.test(x) || x === '.') return NaN;
     var p = x.split('.'), i = p[0] || '0', f = p[1] || '', m = Number(i) * 10000 + Number((f + '0000').slice(0, 4)); if (f.length > 4 && +f.charAt(4) >= 5) m += 1; return m; }
   function manToEok(v) { if (v === '' || v == null) return ''; var n = Math.round(+v); if (!isFinite(n)) return ''; var e = Math.floor(n / 10000), r = n % 10000; return r ? e + '.' + ('000' + r).slice(-4).replace(/0+$/, '') : String(e); }
+  function korMan(x, eokF) {
+    x = String(x == null ? '' : x).replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/\s+/g, '');
+    if (x === '') return '';
+    if (/^[-\u2212\u2013]/.test(x)) return { neg: 1 };
+    var w = /원$/.test(x); x = x.replace(/원$/, '');
+    if (/^(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?$/.test(x) && x !== '' && x !== '.') { if (w) return Math.round(+x.replace(/,/g, '')) / 1e4; return eokF ? eokToMan(x.replace(/,/g, '')) : +x.replace(/,/g, ''); }
+    x = x.replace(/,/g, ''); if (!/^((\d*\.?\d+)?(조|억|만|천|백))+(\d*\.?\d+)?$/.test(x)) return NaN;
+    var t = 0, sec = 0, n = null, big = 0, re = /(\d*\.?\d+)|(조|억|만|천|백)/g, m, U = { '조': 1e12, '억': 1e8, '만': 1e4, '천': 1e3, '백': 1e2 };
+    while ((m = re.exec(x))) { if (m[1]) { n = +m[1]; continue; } var u = U[m[2]];
+      if (u < 1e4) { sec += (n == null ? 1 : n) * u; } else { t += (sec + (n == null ? (sec ? 0 : 1) : n)) * u; sec = 0; big = Math.max(big, u); } n = null; }
+    var rest = sec + (n || 0); if (rest) t += big >= 1e8 ? rest * 1e4 : rest;
+    return Math.round(t) / 1e4;
+  }
+  function inMan(s, v) { if (!s || s.u || s.t === 'd') return v; var r = korMan(v, isEok(s)); return r && r.neg ? NaN : r; }
   var EOKQ = { bStdA: 1, gAmt: 1, gPriorAmt: 1, cAmt: 1, cLoss: 1,
     bVal: 1, bDebt: 1, bAcq: 1, bCvA: 1, bCvS: 1, bStd: 1, bPriorAmt: 1 };   
   
@@ -7634,7 +7648,7 @@ window.LANDQ = (function () {
     }
     else {
       var u = unit(s);
-      h += '<div class="pk-wi"><div class="pk-wm"><input type="number" inputmode="decimal" min="0" data-pkwi="0" value="' + esc(v == null ? '' : isEok(s) ? manToEok(v) : v) + '" placeholder="' + (s.req || s.unk ? '' : '0') + '"><span>' + esc(u) + '</span></div><div class="pk-we" id="pkWe">' + (u === '만원' || u === '억' ? manTxt(v) : '') + '</div>' + capHtml(s, a, v) + leftHtml(s, a, v) +
+      h += '<div class="pk-wi"><div class="pk-wm"><input type="' + (s.u ? 'number' : 'text') + '" inputmode="decimal" min="0" data-pkwi="0" autocomplete="off" value="' + esc(v == null ? '' : isEok(s) ? manToEok(v) : v) + '" placeholder="' + (s.req || s.unk ? '' : '0') + '"><span>' + esc(u) + '</span></div><div class="pk-we" id="pkWe">' + (u === '만원' || u === '억' ? manTxt(v) : '') + '</div>' + capHtml(s, a, v) + leftHtml(s, a, v) +
         (s.unk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + esc(s.unk) + '」</div>' : s.req ? '' : '<div class="pk-wbl">빈칸으로 [다음] = 0</div>') + '</div>' +   
         '<div class="pk-wn"><button type="button" class="pk-go" data-pkwn="1">다음</button>' + (s.unk ? '<button type="button" class="pk-wz0" data-pkwu="1">' + esc(s.unk) + '</button>' : '') + '</div><div class="pk-wer" id="pkWer"></div>';
     }
@@ -7804,7 +7818,8 @@ window.LANDQ = (function () {
       var oe = bOrd(s.id, x); if (oe) return { err: oe };
       return { v: x };
     }
-    if (isEok(s) && x !== '') { var mm = eokToMan(x); if (isNaN(mm)) return { err: '숫자로 넣어 주세요(억 · 예 1.29)' }; x = String(mm); }   
+    if (!s.u && x !== '') { var km = korMan(x, isEok(s)); if (km && km.neg) return { err: '0보다 큰 금액으로 넣어 주세요 — 빼기(−) 없이' }; if (typeof km !== 'number' || isNaN(km)) return { err: isEok(s) ? '숫자로 넣어 주세요(억 · 예 1.29 또는 1억 2,900만)' : '숫자로 넣어 주세요(만원 · 예 1500 또는 1천5백만)' }; x = String(km); }
+    else if (isEok(s) && x !== '') { var mm = eokToMan(x); if (isNaN(mm)) return { err: '숫자로 넣어 주세요(억 · 예 1.29)' }; x = String(mm); }   
     if (x !== '' && !s.u && +x > 1e10) return { err: '금액이 너무 커요 — 100조원(1,000,000억) 이하로 넣어 주세요' };   
     
     if (x === '') { if (s.req) return { err: s.req }; if (s.unk) return { v: '' }; x = '0'; }
@@ -7834,7 +7849,7 @@ window.LANDQ = (function () {
     if (d.pkmore) { xp(true); var s = $('tabs'); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (d.pkxp) { xp(!XP); var r0 = XP ? $('tabs') : $('pkRoot'); if (r0) r0.scrollIntoView({ block: 'start' }); return; }
   });
-  document.addEventListener('input', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined) return; var s = step(W.cur); if ($('pkWe')) $('pkWe').textContent = s && unit(s) === '만원' ? manTxt(t.value) : s && isEok(s) ? manTxt(eokToMan(t.value)) : ''; if ($('pkWer')) $('pkWer').textContent = ''; if ($('pkWcap') && s) { $('pkWcap').textContent = capTxt(s, W.a, isEok(s) ? eokToMan(t.value) : t.value); capCol(); } leftSet(s, isEok(s) ? eokToMan(t.value) : t.value); }, true);
+  document.addEventListener('input', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined) return; var s = step(W.cur); if ($('pkWe')) $('pkWe').textContent = s && !s.u ? manTxt(inMan(s, t.value)) : ''; if ($('pkWer')) $('pkWer').textContent = ''; if ($('pkWcap') && s) { $('pkWcap').textContent = capTxt(s, W.a, inMan(s, t.value)); capCol(); } leftSet(s, inMan(s, t.value)); }, true);
   
   document.addEventListener('beforeinput', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined || !e.data || e.data.indexOf(',') < 0) return; var s = step(W.cur); if (!s || !isEok(s)) return; e.preventDefault(); if ($('pkWer')) $('pkWer').textContent = '억 칸은 쉼표 없이 넣어 주세요 — 소수는 점(.)으로(예 5.5억)'; }, true);
   document.addEventListener('keydown', function (e) { var t = e.target; if (e.key !== 'Enter' || !t || !t.dataset || t.dataset.pkwi === undefined) return; e.preventDefault(); var b = $('pkWz').querySelector('[data-pkwn]'); if (b) b.click(); }, true);
