@@ -6555,11 +6555,18 @@ var ISV = (function () {
     if (divY) risks.push({ lvl: '⚠', t: '초과배당 = 배당가능이익 안에서만 · 지급 간격 1년 넘게(§43② 합산 피함) · 다른 주주 전원 배당 포기', law: '상법 §462 · 상증법 §43②' });
     if (NE > R.heirWin) risks.push({ lvl: 'ℹ', t: yL(N, P1) + ' 상속 가정 → 10년 넘은 증여는 상속재산에 안 더함 · ' + (R.showExact ? '일찍 상속되면 아래 「5년 안 상속」 값' : '일찍 상속되면 아래 「상속 시점별 추이」 표'), law: '상증법 §13①' });
     var total = L.reduce(function (a, x) { return a + (x.ref ? 0 : x.amt); }, 0);
+    var pvR = S.pvRate != null && S.pvRate !== '' && isFinite(+S.pvRate) ? Math.max(0, +S.pvRate) / 100 : 0.03;   /* 현재가치 할인율(기본 연 3%) · 줄의 「언제」로 낸 해를 읽음 · 해마다 내는 세금은 그 해들에 고르게 나눠 냄으로 봄 · 못 읽으면 지금(할인 없음) */
+    var tOf = function (w) { var out = []; String(w || '').split(', ').forEach(function (s) { var m;
+      if ((m = /^(\d+)년 뒤부터 (\d+)년$/.exec(s))) { for (var i = 1; i <= +m[2]; i++) out.push(+m[1] + i); }
+      else if ((m = /^(?:해마다|2년째부터) (\d+)년$/.exec(s))) { for (var j = 1; j <= +m[1]; j++) out.push(j); }
+      else if ((m = /^(\d+)년(?: \+ (\d+)일)? 뒤$/.exec(s))) out.push(+m[1] + (+m[2] || 0) / 366);
+      else out.push(0); }); return out.length ? out : [0]; };
+    var pvTotal = Math.round(L.reduce(function (a, x) { if (x.ref || !x.amt) return a; var ts = tOf(x.when); return a + x.amt * ts.reduce(function (s, y) { return s + Math.pow(1 + pvR, -y); }, 0) / ts.length; }, 0));
     var ref = L.filter(function (x) { return x.ref; }).reduce(function (a, x) { return a + x.amt; }, 0);
     var kidHave = kids.reduce(function (a, c) { return a + c.fund; }, 0), corpHave = divY && divRes ? divY - divRes.withLocal : 0;
     if (kidHave) ways.unshift('자녀 보유 자금 ' + eok(kidHave));
     if (need.kid > kidHave) ways.push('모자라는 돈을 부모가 대신 내면 그 돈도 증여(증여세 다시 계산) → 자녀 소득, 대출로 마련');
-    return { key: label.key, label: label.label, lines: L, total: total, ref: ref, estate: estate, inh: inh, inhIn: inhIn, parts: { stock: stockN, prop: propN, conv: convN, recv: recv, other: otherN },    addX: AX, risks: risks, divOver: divOver, sg: SG, cd: cd, notes: notes, dedBook: ledger,   
+    return { key: label.key, label: label.label, lines: L, total: total, pvTotal: pvTotal, pvRate: pvR, ref: ref, estate: estate, inh: inh, inhIn: inhIn, parts: { stock: stockN, prop: propN, conv: convN, recv: recv, other: otherN },    addX: AX, risks: risks, divOver: divOver, sg: SG, cd: cd, notes: notes, dedBook: ledger,   
       give: pbGive, pbf: pbO,   
       fund: { kidNeed: need.kid, kidHave: kidHave, kidShort: Math.max(0, need.kid - kidHave), corpNeed: need.corp, corpHave: corpHave, corpShort: Math.max(0, need.corp - corpHave), ways: ways } };
   }
@@ -6635,7 +6642,7 @@ var ISV = (function () {
       p.early = evalPlan(x.S || S, x.F, Math.min(5, N), { key: x.key, label: lb, exact: true }).total; p.evF = x.F; if (x.S) p.evS = x.S; plans.push(p);   
     });
     var base = plans[0];
-    plans.forEach(function (p) { p.save = base.total - p.total; p.saveEarly = base.early - p.early; });
+    plans.forEach(function (p) { p.save = base.total - p.total; p.saveEarly = base.early - p.early; p.pvSave = base.pvTotal - p.pvTotal; });
     
     var dvR = S0 && S0.co ? S0.co.divYears : undefined, dvDef = dvR === undefined || dvR === null || dvR === '';
     var TY = [5, 10, 15, 20, 25, 30]; if (TY.indexOf(N) < 0) { TY.push(N); TY.sort(function (a, b) { return a - b; }); }
@@ -7767,7 +7774,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ISV = ISV;
     RB.ensureCss();
     var wasOpen=!!($('rbMore')&&$('rbMore').open);   
     var h=RB.render({mode:'tax',fmt:eok,
-      reco:{label:recoL,big:B.tot,cap:bp?[yT(r)+' 상속까지 총세금, 기준(그대로 상속)보다 ',[B.save],' 덜 냄']:[yT(r)+' 상속까지 총세금'],subs:dvW.map(function(t){return '⚠ '+t;})},pill:recoP,
+      reco:{label:recoL,big:B.tot,cap:bp?[yT(r)+' 상속까지 총세금, 기준(그대로 상속)보다 ',[B.save],' 덜 냄']:[yT(r)+' 상속까지 총세금'],subs:dvW.map(function(t){return '⚠ '+t;}).concat(B.p.pvTotal!=null?['현재가치(연 '+Math.round(B.p.pvRate*1000)/10+'% 할인 · 기본값) 합계 '+eok(B.p.pvTotal)+(B.base?'':' · 기준 '+eok(P[0].pvTotal)+' → '+(B.p.pvSave>=0?eok(B.p.pvSave)+' 덜 냄':eok(-B.p.pvSave)+' 더 냄'))+' · 순위는 명목 합계 기준']:[])},pill:recoP,
       chart:{title:'방법별 총세금',sub:yT(r)+' 상속까지 · 막대 = 세금 합계(실제 금액) · 짧을수록 좋음',segName:['상속세','증여세','그 밖 세금'],maxShow:5,
         rows:sorted.map(function(z){ return {label:z.label,best:!!z.best,base:!!z.base,parts:z.seg,end:z.tot,tax:null}; })},
       kpis:bp?[['총세금',B.tot],['기준보다 덜 내는 세금',B.save],['자녀가 마련할 세액',B.kid]]:[['총세금',B.tot],['자녀가 마련할 세액',B.kid]],
@@ -7782,11 +7789,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ISV = ISV;
     
     var INS=window.ISVXL&&window.ISVXL.instPlans?window.ISVXL.instPlans(r,IST):null; window.__isvInst=INS;   
     h+='<div class="card" id="taxCard"><b>방법별 총세금 ('+yT(r)+' 상속까지)</b>'+P.map(function(p){ var L=r.check.filter(function(c){return c[p.key]!=null;}).map(function(c){return [c.tax,eok(c[p.key])];});
-      L.push(['총세금',eok(p.total),'sum']); if(p.key!=='base'){ L.push(['기준 대비 절감',(p.save>=0?'':'증가 ')+eok(Math.abs(p.save))]); if(SHOWX()) L.push([(r.plus1?'딱 ':'')+Math.min(5,r.N)+'년 '+(r.plus1?'뒤':'안')+' 상속 시 절감',(p.saveEarly>=0?'':'증가 ')+eok(Math.abs(p.saveEarly))]); }
+      L.push(['총세금',eok(p.total),'sum']); if(p.pvTotal!=null) L.push(['현재가치 합계(연 '+Math.round(p.pvRate*1000)/10+'% 할인)',eok(p.pvTotal)]); if(p.key!=='base'){ L.push(['기준 대비 절감',(p.save>=0?'':'증가 ')+eok(Math.abs(p.save))]); if(p.pvSave!=null) L.push(['현재가치로 절감',(p.pvSave>=0?'':'증가 ')+eok(Math.abs(p.pvSave))]); if(SHOWX()) L.push([(r.plus1?'딱 ':'')+Math.min(5,r.N)+'년 '+(r.plus1?'뒤':'안')+' 상속 시 절감',(p.saveEarly>=0?'':'증가 ')+eok(Math.abs(p.saveEarly))]); }
       L.push(['가족에게 남는 재산',eok(p.remain)]); L.push(['자녀가 마련할 세액',eok(p.fund.kidNeed)]);   
       if(INS){ var x=INS[p.key]; L.push(['연부연납 가산금',x&&x.ok?eok(x.interest):'못 함']); L.push(['나눠 낼 때 합계',eok(p.total+(x&&x.ok?x.interest:0)),'sum']); }
       return RB.kvs(String(p.label).replace(/<[^>]*>/g,'')+(p.key==='base'?' (기준)':''),L); }).join('')+
-      '<div class="small">이월과세(참고)는 합계에 안 넣음'+(r.allNote?' · '+r.allNote:'')+'</div></div>';
+      '<div class="small">판단 잣대 = 총세금 최소(명목 합계) · 같은 재산에서 세금만 빼므로 「가족에게 남는 재산 최대」와 순위 같음(⑥ 공익법인 출연은 순위 밖) · 현재가치 = 낸 해마다 연 3% 할인(기본값 · 해마다 내는 세금은 그 해들에 고르게) · 합계에서 빠진 세금 : 보유세(재산세·종부세), 임대소득세, 가족법인 돈을 자녀가 꺼낼 때 배당소득세, 나중에 팔 때 양도세 차이(취득가액이 달라짐) · 이월과세(참고)는 합계에 안 넣음'+(r.allNote?' · '+r.allNote:'')+'</div></div>';
     
     (r.p3Pcts||[]).forEach(function(x){ h+='<div class="card"><b>'+esc(x.label)+' — 넘길 비율별 총세금</b>'+RB.kvs('지금 답 '+x.cur+'%'+(S.pick.p3.pct==null?'(가정 · 기본값)':''),[].concat.apply([],x.by.map(function(b){ return [[b.pct+'% 넘김',eok(b.total)]].concat(b.deferPaid?[['└ 이월과세 대표 납부',eok(b.deferPaid)]]:[]); })))+'<div class="small">50% 이상을 설립등기일부터 5년 안에 넘기면(증여도 처분) 이월과세액을 대표가 양도세로 냄(조특법 §32⑤2호, 조특령 §29⑦) · 5년 뒤 열은 해당 없음</div></div>'; });
     h+=instCard(r,INS);
