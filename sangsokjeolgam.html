@@ -5987,6 +5987,8 @@ var ISV = (function () {
       var ksh = Array.isArray(co.kidShares) ? co.kidShares : null; S.kids.forEach(function (c, i) { c.shares = ksh ? Math.max(0, Math.round(num(ksh[i]))) : Math.floor(co.famOther / S.kids.length); });
       dflt(co, 'div', 'auto', '초과배당 = 자녀 1인 의제이익 1억 미만 최대 금액(해마다)');
       dflt(co, 'divYears', S.years, '초과배당 기간 = 상속 때까지 해마다(5번 전략과 같음)');
+      var dvUse = !!(S.pick && S.pick.p2 && S.pick.p2.on) || (Array.isArray(S.cols) && S.cols.some(function (c) { return c && c.pick && c.pick.p2 && c.pick.p2.on; }));   
+      dflt(co, 'divCap', 0, dvUse ? '회사 연 배당가능이익 모름 → 0원 = 초과배당 없이 계산(상법 §462 · 넣으면 그 안에서 해마다)' : ''); co.divCap = Math.max(0, num(co.divCap));
     }
     
     var bz = S.biz = S.biz || {}; bz.giftOn = !!co.on && bz.gift === 'y'; bz.inhOn = !!co.on && bz.inh === 'y';
@@ -6011,6 +6013,7 @@ var ISV = (function () {
         if (p.hCnt >= 2 && (p.hAdjS === undefined || p.hAdjS === null || p.hAdjS === '')) D.push('주택 양도 때 조정대상지역 아님(다주택 중과 없음)으로 계산');
         p.hTemp2 = p.hCnt === 2 && !!p.hTemp2; p.hRes = Math.max(0, +p.hRes || 0); p.hAdjS = !!p.hAdjS; p.hAdjA = !!p.hAdjA; }
       if (!p.loc && p.addr && (p.metro === undefined || p.metro === null || p.metro === '')) { var LA = locOf(p.addr); if (LA) { p.loc = LA.v; D.push('부동산과 새 법인 본점 위치 = 주소로 판정 → ' + LA.name + '(' + LA.why + ' · 수도권정비계획법 시행령 별표 1' + (LA.note ? ' · ' + LA.note : '') + ')'); } }   
+      dflt(p, 'divCap', 0, Array.isArray(S.cols) && S.cols.some(function (c) { return c && c.cd; }) ? '전환법인 연 배당가능이익(세후 임대 이익) 모름 → 0원 = 전환법인 초과배당 없이 계산(현물출자 재산은 자본 → 배당 못 함 · 상법 §462)' : ''); p.divCap = Math.max(0, num(p.divCap));   
       if (p.locSrc) D.push('부동산과 새 법인 본점 위치 = ' + (R.LOC[p.loc] ? R.LOC[p.loc][2] : p.loc) + '(' + p.locSrc + ')');
       if (p.loc && R.LOC[p.loc]) { p.metro = !!R.LOC[p.loc][0]; if (p.loc === 'u') D.push('부동산과 새 법인 본점 위치 모름 → 세금이 많은 쪽(서울)으로 계산'); } dflt(p, 'metro', true, '부동산과 새 법인 본점 = 수도권 과밀억제권역(취득세, 등록면허세 중과)');
       dflt(p, 'premium', p.kind === 'rent', p.kind === 'rent' ? '법인전환 법인 = 중소기업 아님 → 최대주주 할증 20%' : '');
@@ -6230,10 +6233,11 @@ var ISV = (function () {
       
       var cr = n2 / TS, kidK = kidK0 = CH ? CH.map(function (h) { return h.who === 'kid' ? (kids[h.i].shares || 0) / TS : 0; }) : kids.map(function (c) { return (c.shares || 0) / TS; }), dy = co.div === 'auto' ? divAuto(kidK, cr, small, WH, OI) : Math.max(0, num(co.div));
       if (co.divMax > 0) dy = Math.min(dy, num(co.divMax));
+      var dyAuto = dy; dy = Math.min(dy, Math.max(0, num(co.divCap)));   
       divY = dy; var dYears = Math.min(co.divYears, N);
       if (dy > 0) {
         divRes = divDeemed(dy, cr, kidK, small, WH, OI);
-        lx({ k: 'div', r: divRes, years: dYears }, { id: 'div', tax: '법인세(배당)', who: '가족법인', when: '해마다 ' + dYears + '년', amt: divRes.withLocal * dYears, law: '법인세법 §18의2①(익금불산입 ' + Math.round(divRes.exRate * 100) + '%) · §55① · 지방세법 §103의20', note: '연 초과배당 ' + eok(dy) + ' × ' + dYears + '년 · 연 ' + eok(divRes.withLocal) + (OI ? ' · 가족법인 다른 소득 연 ' + eok(OI) + ' 합산 뒤 늘어난 법인세(법인세 상당액 = 합산 산출세액 × 배당 과세분 ÷ 소득금액 · 상증령 §34의5④2호)' : '') });
+        lx({ k: 'div', r: divRes, years: dYears }, { id: 'div', tax: '법인세(배당)', who: '가족법인', when: '해마다 ' + dYears + '년', amt: divRes.withLocal * dYears, law: '법인세법 §18의2①(익금불산입 ' + Math.round(divRes.exRate * 100) + '%) · §55① · 지방세법 §103의20', note: '연 초과배당 ' + eok(dy) + ' × ' + dYears + '년 · 연 ' + eok(divRes.withLocal) + ' · 한도 = 회사 연 배당가능이익 ' + eok(co.divCap) + (dy < dyAuto && dyAuto < 1e12 ? '(1억 미만 최대 ' + eok(dyAuto) + '보다 작음)' : '') + '(상법 §462)' + (OI ? ' · 가족법인 다른 소득 연 ' + eok(OI) + ' 합산 뒤 늘어난 법인세(법인세 상당액 = 합산 산출세액 × 배당 과세분 ÷ 소득금액 · 상증령 §34의5④2호)' : '') });
         divLine = line({ id: 'div45', tax: '증여세(초과배당 §45의5)', who: CH ? '가족법인 주주' : '자녀', when: '해마다 ' + dYears + '년', amt: 0, law: '상증법 §45의5① · 상증령 §34의5⑤(1인 1억 미만 제외) · §53(10년 공제 한도)', hrows: CH ? CH.map(function (h, j) { return { name: hName(h), who: h.who, ratio: h.w, deemed: divRes.kidArr[j], tax: 0, over: divRes.kidArr[j] >= T.R.sp45.threshold, yearly: true }; }) : undefined, note: (CH ? '주주별 연 의제이익 : ' + CH.map(function (h, j) { return hName(h) + ' ' + eok(divRes.kidArr[j]); }).join(', ') + ' · 가장 큰 주주 연 ' : '자녀 1인 의제이익 연 ') + eok(divRes.perKid) + (divRes.over ? ' (1억 이상 → 과세 · 해마다 그 해 나이, 10년 안 쓴 공제 빼고 계산)' : ' (1억 미만 → 과세 제외)') });
         divYears = dYears; ways.push('초과배당 연 ' + eok(dy - divRes.withLocal) + '(법인세 뒤) = 가족법인 현금');
       }
@@ -6295,13 +6299,12 @@ var ISV = (function () {
     
     var cd = null;
     if (F.cd && conv && conv.p3 > 0) {
-      var cdK = (CH || kids).map(function () { return 0; }), cdD = divAuto(cdK, conv.p3, small, WH, OI), cdY = Math.max(0, N - conv.t), cdNa = Math.max(0, conv.na0);
-      if (cdD > 0 && cdD * cdY > cdNa) cdY = Math.floor(cdNa / cdD);
+      var cdK = (CH || kids).map(function () { return 0; }), cdA = divAuto(cdK, conv.p3, small, WH, OI), cdD = Math.min(cdA, Math.max(0, num(pr.divCap))), cdY = Math.max(0, N - conv.t);   
       if (cdD > 0 && cdY > 0) { var cdR = divDeemed(cdD, conv.p3, cdK, small, WH, OI); cd = { D: cdD, years: cdY, r: cdR, t0: conv.t };
-        lx({ k: 'div', r: cdR, years: cdY }, { id: 'div3', tax: '법인세(배당 · 전환법인)', who: '가족법인', when: (conv.t ? conv.t + '년 뒤부터 ' : '해마다 ') + cdY + '년', amt: cdR.withLocal * cdY, law: '법인세법 §18의2①(익금불산입 ' + Math.round(cdR.exRate * 100) + '%) · §55① · 지방세법 §103의20', note: '전환법인 연 초과배당 ' + eok(cdD) + ' × ' + cdY + '년 · 연 ' + eok(cdR.withLocal) });
+        lx({ k: 'div', r: cdR, years: cdY }, { id: 'div3', tax: '법인세(배당 · 전환법인)', who: '가족법인', when: (conv.t ? conv.t + '년 뒤부터 ' : '해마다 ') + cdY + '년', amt: cdR.withLocal * cdY, law: '법인세법 §18의2①(익금불산입 ' + Math.round(cdR.exRate * 100) + '%) · §55① · 지방세법 §103의20', note: '전환법인 연 초과배당 ' + eok(cdD) + ' × ' + cdY + '년 · 연 ' + eok(cdR.withLocal) + ' · 한도 = 연 배당가능이익(세후 임대 이익) ' + eok(pr.divCap) + (cdD < cdA && cdA < 1e12 ? '(1억 미만 최대 ' + eok(cdA) + '보다 작음)' : '') + '(상법 §462)' });
         line({ id: 'div45c', tax: '증여세(초과배당 §45의5 · 전환법인)', who: CH ? '가족법인 주주' : '자녀', when: (conv.t ? conv.t + '년 뒤부터 ' : '해마다 ') + cdY + '년', amt: 0, law: '상증법 §45의5①3호의2 · 상증령 §34의5⑤(1인 1억 미만 제외)', note: (CH ? '주주 1인 최대' : '자녀 1인') + ' 의제이익 연 ' + eok(cdR.perKid) + ' (1억 미만 → 과세 제외)' });
         ways.push('전환법인 초과배당 연 ' + eok(cdD - cdR.withLocal) + '(법인세 뒤) = 가족법인 현금');
-        risks.push({ lvl: '⚠', t: '전환법인 초과배당 = 배당가능이익(임대 이익, 이익잉여금) 안에서만 · 이 계산은 임대소득을 따로 넣지 않아 배당 합계 ' + eok(cdD * cdY) + '만큼 전환법인 순자산이 줄어드는 것으로 봄(전환 때 순자산 ' + eok(cdNa) + ' 안) · 지급 간격 1년 넘게(§43②) · 대표 배당 포기', law: '상법 §462 · 상증법 §45의5 · §43②' }); }
+        risks.push({ lvl: '⚠', t: '전환법인 초과배당 = 넣은 연 배당가능이익(세후 임대 이익) 안에서만(현물출자 재산은 자본 → 배당 못 함) · 임대 이익은 모든 안에서 빼고 계산 → 배당 합계 ' + eok(cdD * cdY) + '만큼 쌓일 이익이 가족법인으로 감 · 지급 간격 1년 넘게(§43②) · 대표 배당 포기', law: '상법 §462 · 상증법 §45의5 · §43②' }); }
     }
     var p4pay = 0;
     if (p4sale) { p4pay = Math.max(0, v4 - d4); recv += p4pay; int1 += fl(p4pay * R.intRate); ways.push('부동산 대금 ' + eok(p4pay) + '(시가 − 법인이 떠안은 대출) = 미지급(무이자 · 부모 채권 → 상속재산)'); }   
@@ -7484,6 +7487,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports.ISV = ISV;
       read:function(){var v=E($('kcI').value); if(v!=null&&!(v>=0)) return '0 이상으로 넣어 주세요'; S.kidCorp=S.kidCorp||{}; S.kidCorp.otherInc=(v||0)*1e8;},
       box:function(){return ['가족법인에 다른 소득이 있을 때','합친 소득에 법인세율 적용 → 이번 몫의 법인세(늘어난 만큼)와 법인세 상당액이 커짐 → 자녀 의제이익은 줄어듦','법인세법 §55① · 상증령 §34의5④2호'];},
       dflt:function(){S.kidCorp=S.kidCorp||{}; S.kidCorp.otherInc=0; return '가족법인 다른 소득 0원(이번 몫만으로 법인세 계산)';},dl:'0원'},
+    {k:'coDivP',on:function(){ if(!S.co.on) return false; if(A.item&&S.cols) return S.cols.some(function(c){ return c.pick&&c.pick.p2&&c.pick.p2.on; }); return !!(S.pick.p2&&S.pick.p2.on); },q:'회사가 1년에 배당할 수 있는 이익은 얼마인가요?',h:'가족법인에 넘긴 뒤 해마다 하는 초과배당의 한도 · 배당가능이익(상법 §462) = 세후 이익으로 쌓이는 돈 · 모르면 넘기기 = 0원(초과배당 없이 계산)',
+      f:function(){return '<div class="sbz-pvf">'+inp('cDvP','회사 연 배당가능이익',S.co.divCap?S.co.divCap/1e8:'','0','','억원')+'</div>';},
+      read:function(){var v=E($('cDvP').value); if(v!=null&&!(v>=0)) return '0 이상으로 넣어 주세요'; S.co.divCap=(v||0)*1e8;},
+      box:function(){return ['가족법인 주주에게 초과배당할 때','해마다 「자녀 1인 의제이익 1억 미만」 최대 금액과 이 한도 중 작은 금액만 배당 · 배당만큼 회사 값(부모 주식)이 줄어듦','상법 §462 · 상증법 §45의5'];},
+      dflt:function(){S.co.divCap=0; return '회사 연 배당가능이익 모름 → 0원(초과배당 없이 계산)';},dl:'0원(배당 없음)'},
+    {k:'cvDivP',on:function(){ return !!(A.item&&S.cols&&S.cols.some(function(c){ return c.cd; })); },q:'법인전환 뒤 그 법인이 1년에 배당할 수 있는 이익(세후 임대 이익)은 얼마인가요?',h:'전환법인 초과배당의 한도 · 현물출자한 부동산 값은 자본이라 배당 못 함 · 임대 이익(세후)이 쌓인 만큼만 배당(상법 §462) · 모르면 넘기기 = 0원(초과배당 없이 계산)',
+      f:function(){return '<div class="sbz-pvf">'+inp('pDvP','전환법인 연 배당가능이익',S.prop.divCap?S.prop.divCap/1e8:'','0','','억원')+'</div>';},
+      read:function(){var v=E($('pDvP').value); if(v!=null&&!(v>=0)) return '0 이상으로 넣어 주세요'; S.prop.divCap=(v||0)*1e8;},
+      box:function(){return ['법인전환 뒤 가족법인에 초과배당할 때','해마다 「1억 미만」 최대 금액과 이 한도 중 작은 금액 · 임대 이익은 모든 안에서 빼고 계산 → 배당만큼 쌓일 이익이 가족법인으로 감','상법 §462 · 상증법 §45의5'];},
+      dflt:function(){S.prop.divCap=0; return '전환법인 연 배당가능이익 모름 → 0원(초과배당 없이 계산)';},dl:'0원(배당 없음)'},
     
     {k:'spShare',on:function(){return S.spouse;},q:'상속 때 배우자가 실제로 받을 몫은요?',h:'배우자상속공제 = 배우자가 실제로 받은 금액(법정상속분, 30억원 안 · 최소 5억원)',
       o:function(){return [['legal','법정상속분만큼','공제 최대 · 지금 계산'],['min','5억원 이하(거의 안 받음)','공제 최소 5억원'],['pct','직접 비율','상속재산(채무 뺀 것)의 %']];},cur:function(){return S.spShare==null?null:(S.spShare==='legal'||S.spShare==='min')?S.spShare:'pct';},
