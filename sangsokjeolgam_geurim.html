@@ -6179,11 +6179,15 @@ var ISV = (function () {
   
   
   
-  function divGiftTax(dd, kids, t, used, S) { var HH = S && S.corpH, ded = (HH || kids).map(function () { return 0; });   
+  function divGiftTax(dd, kids, t, used, S, hist) { var HH = S && S.corpH, ded = (HH || kids).map(function () { return 0; });   
     var capHit = false;
-    var tax = dd.kidArr.reduce(function (a, v, i) { if (!(v >= T.R.sp45.threshold)) return a; var go = HH ? giftOptH(S, HH[i], t) : { rel: 'parent', minor: minorAt(kids[i], t) }, mi = go.minor, ud = used ? used[i] : 0, g = T.gift(Object.assign({ amount: v, usedDed: ud }, go)); ded[i] = g.deduction || 0;
+    var tax = dd.kidArr.reduce(function (a, v, i) { if (!(v >= T.R.sp45.threshold)) return a; var go = HH ? giftOptH(S, HH[i], t) : { rel: 'parent', minor: minorAt(kids[i], t) }, mi = go.minor, ud = used ? used[i] : 0;
+      /* §47② : 같은 사람(부모)에게서 10년 안에 받은 앞 해 초과배당 의제이익 합산 · §58 앞 해 산출세액 공제 · §45의5는 §47① 합산배제 아님 */
+      var hs = hist ? (hist[i] = hist[i] || []) : null, win = hs ? hs.filter(function (e) { return e.t < t && t - e.t <= R.heirWin; }) : [], pr = win.reduce(function (s, e) { return s + e.v; }, 0), pt = win.reduce(function (s, e) { return s + e.c; }, 0), pd = win.reduce(function (s, e) { return s + e.d; }, 0);
+      var px = pr > 0 ? { usedDed: Math.max(0, ud - pd), prior: pr, priorTax: pt, priorDed: pd } : { usedDed: ud }, g = T.gift(Object.assign({ amount: v }, go, px)); ded[i] = Math.max(0, (g.deduction || 0) - (pr > 0 ? Math.min(pd, pr) : 0));
+      if (hs) hs.push({ t: t, v: v, c: Math.max(0, (g.calculatedTax || 0) - (g.prepaidTax || 0)), d: ded[i] });
       var dir = dd.dirArr ? dd.dirArr[i] : v, cs = Math.max(0, dir - v);
-      if (cs > 0) { var gd = T.gift(Object.assign({ amount: dir, usedDed: ud }, go)), bef = Math.floor(g.payableTax + g.reportCredit + 1e-6), cap = Math.max(0, Math.floor(gd.payableTax + gd.reportCredit + 1e-6) - cs);
+      if (cs > 0) { var gd = T.gift(Object.assign({ amount: dir }, go, pr > 0 ? { usedDed: px.usedDed, prior: pr, priorTax: pt, priorDed: pd } : { usedDed: ud })), bef = Math.floor(g.payableTax + g.reportCredit + 1e-6), cap = Math.max(0, Math.floor(gd.payableTax + gd.reportCredit + 1e-6) - cs);
         if (bef > cap) { capHit = true; var rc = Math.floor(cap * G.R.report + 1e-6); return a + Math.floor((cap - rc) / 10 + 1e-9) * 10; } }
       return a + g.payable10; }, 0);
     return { tax: tax, ded: ded, capHit: capHit }; }
@@ -6602,13 +6606,16 @@ var ISV = (function () {
     var ledX = CH ? CH.map(function (h, j) { if (h.who === 'kid') return null; var rr = h.who === 'grand' ? grRes[h.i] : ilRes[h.i], d0 = rr ? rr.deduction || 0 : 0; if (cg0 && cg0.rows[j + 1]) d0 = Math.max(d0, cg0.rows[j + 1].ded || 0); return d0 > 0 ? [[0, d0]] : []; }) : null;
     function usedH(t) { if (!CH) return usedAt(t); var u = usedAt(t); return CH.map(function (h, j) { return h.who === 'kid' ? u[h.i] : ledX[j].reduce(function (a, e) { return a + (e[0] < t && t - e[0] <= R.heirWin ? e[1] : 0); }, 0); }); }
     function bookH(t, ded) { if (!CH) return book(t, ded); ded.forEach(function (d, j) { if (!(d > 0) || j >= CH.length) return; if (CH[j].who === 'kid') ledger[CH[j].i].push([t, d]); else ledX[j].push([t, d]); }); }
-    var nH = CH ? CH.length : K;
+    var nH = CH ? CH.length : K, divHist = [], intHist = [];
     var c5 = null, intSum = 0, intOver = false, intDeemed = 0, divSum = 0, divFirst = 0, divCapHit = false, ageCross = [];
     var tEnd = Math.max(divLine ? divYears : 0, intLine ? N - 1 : 0, conv && conv.t && conv.gift ? conv.t : 0);
     for (var ty = 1; ty <= tEnd; ty++) {
-      if (divLine && ty <= divYears) { var dgy = divGiftTax(divRes, kids, ty, usedH(ty), S); divSum += dgy.tax; if (dgy.capHit) divCapHit = true; if (ty === 1) divFirst = dgy.tax; bookH(ty, dgy.ded); }
-      if (intLine && ty <= N - 1) { var giy = T.corpGift({ amount: intLater, national: 0, holders: [{ ratio: 0, rel: 'self' }].concat(holdersH(S, ty, usedH(ty))), small: small, date: addY(date, ty) });
-        intSum += giy.giftTaxTotal; intOver = intOver || giy.anyOver; intDeemed = giy.rows[1].deemed; bookH(ty, giy.rows.slice(1, 1 + nH).map(function (r) { return r.ded || 0; })); }
+      if (divLine && ty <= divYears) { var dgy = divGiftTax(divRes, kids, ty, usedH(ty), S, divHist); divSum += dgy.tax; if (dgy.capHit) divCapHit = true; if (ty === 1) divFirst = dgy.tax; bookH(ty, dgy.ded); }
+      if (intLine && ty <= N - 1) { var iWin = [], giH = holdersH(S, ty, usedH(ty)).map(function (h, j) { if (j >= nH) return h; var w = (intHist[j] = intHist[j] || []).filter(function (e) { return e.t < ty && ty - e.t <= R.heirWin; }), pr = w.reduce(function (s, e) { return s + e.v; }, 0), pd = w.reduce(function (s, e) { return s + e.d; }, 0);   
+          iWin[j] = { pr: pr, pd: pd }; return pr > 0 ? Object.assign({}, h, { prior: pr, priorTax: w.reduce(function (s, e) { return s + e.c; }, 0), priorDed: pd, usedDed: Math.max(0, (h.usedDed || 0) - pd) }) : h; });   /* §47② 앞 해 이자 상당액 의제이익(같은 부모 · 10년) 합산 · §58 */
+        var giy = T.corpGift({ amount: intLater, national: 0, holders: [{ ratio: 0, rel: 'self' }].concat(giH), small: small, date: addY(date, ty) });
+        intSum += giy.giftTaxTotal; intOver = intOver || giy.anyOver; intDeemed = giy.rows[1].deemed; bookH(ty, giy.rows.slice(1, 1 + nH).map(function (r, j) { var w = iWin[j] || { pr: 0, pd: 0 }, d = Math.max(0, (r.ded || 0) - (w.pr > 0 ? Math.min(w.pd, w.pr) : 0));
+          if (r.deemed >= T.R.sp45.threshold && r.beforeCredit != null) intHist[j].push({ t: ty, v: r.deemed, c: Math.max(0, (r.rateTax || 0) - (r.priorCredit || 0)), d: d }); return d; })); }
       if (conv && conv.t && conv.gift && ty === conv.t) { c5 = T.corpGift({ amount: conv.v3, other: OI, holders: [{ ratio: 0, rel: 'self' }].concat(holdersH(S, ty, usedH(ty))), small: small, date: addY(date, ty) }); bookH(ty, c5.rows.slice(1, 1 + nH).map(function (r) { return r.ded || 0; })); }
     }
     kids.forEach(function (c, i) { var t19 = MINOR_AGE - (+c.age || 0); if (t19 > 0 && t19 <= Math.max(tEnd, N)) ageCross.push((i + 1) + '번째 자녀 ' + t19 + '년 뒤 성년'); });
