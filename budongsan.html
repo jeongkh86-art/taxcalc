@@ -2756,6 +2756,9 @@ var JBS = (function () {
   
   
   function rgOk(r) { if (!r || !r.length || r.length < 2) return null; var t = r.reduce(function (a, w) { return a + (+w > 0 ? +w : 0); }, 0); return t > 0 ? r.map(function (w) { return (+w > 0 ? +w : 0) / t; }) : null; }   
+  // 지역자원시설세(소방분) — 지방세법 §146③(누진 0.04~0.12%) · 과세표준 = 건축물 재산세 과세표준(§146③1호) · 화재위험 건축물 2배(§146③ 단서)·주택 건물분은 계산 밖(공시가격에 건물 값이 따로 없음)
+  function fireTax(b) { b = Math.max(0, b); var L = [[0, 6e6, 0, 0.0004], [6e6, 13e6, 2400, 0.0005], [13e6, 26e6, 5900, 0.0006], [26e6, 39e6, 13700, 0.0008], [39e6, 64e6, 24100, 0.001], [64e6, Infinity, 49100, 0.0012]];
+    for (var i = 0; i < L.length; i++) if (b <= L[i][1]) return fl(L[i][2] + (b - L[i][0]) * L[i][3]); return 0; }
   function land(inp, year, caps, prevTot) {
     caps = caps || {}; prevTot = prevTot || {};
     var lf = inp.ptFmvL != null ? clampR(inp.ptFmvL, .5, .9) : .7;   
@@ -2778,10 +2781,10 @@ var JBS = (function () {
     var s = part(inp.sep || 0, 80 * EOK, L_SEP, PTL_SEP, .004, caps.sep, prevTot.sep);
     var bBase = fl((inp.bldg || 0) * lf), bRaw = fl(bBase * .0025);   
     var bPt = (caps.bldg != null && bRaw > caps.bldg) ? fl(caps.bldg) : bRaw;
-    var b = { pt: bPt, ptRaw: bRaw, city: inp.noCity ? 0 : fl(bBase * .0014), edu: fl(bPt * .2) };
+    var b = { pt: bPt, ptRaw: bRaw, city: inp.noCity ? 0 : fl(bBase * .0014), edu: fl(bPt * .2), fire: fireTax(bBase) };   
     var jbs = c.jbs + s.jbs, agri = inp.nongTrunc ? fl(jbs * .2) : rd(jbs * .2);
-    var hold = c.pt + s.pt + b.pt + c.city + s.city + b.city + c.edu + s.edu + b.edu + jbs + agri;
-    return { comb: c, sep: s, bldg: b, jbs: jbs, agri: agri, pay: jbs + agri, hold: hold, ptFmv: lf };
+    var hold = c.pt + s.pt + b.pt + c.city + s.city + b.city + c.edu + s.edu + b.edu + jbs + agri + b.fire;
+    return { comb: c, sep: s, bldg: b, jbs: jbs, agri: agri, pay: jbs + agri, fire: b.fire, hold: hold, ptFmv: lf };
   }
   
   function person(inp, year) {
@@ -2909,7 +2912,7 @@ var JBS = (function () {
         jbsH: hRes ? hRes.jbs : 0, jbsL: lRes.jbs, agri: (hRes ? hRes.agri : 0) + lRes.agri,
         jbsPay: (hRes ? hRes.pay : 0) + lRes.pay,
         prop: (hRes ? hRes.hold.prop : 0) + lProp,
-        local: (hRes ? hRes.hold.city + hRes.hold.edu : 0) + (lRes.hold - lProp - lRes.pay),
+        local: (hRes ? hRes.hold.city + hRes.hold.edu : 0) + (lRes.hold - lProp - lRes.pay), fire: lRes.fire,   
         total: (hRes ? hRes.hold.total : 0) + lRes.hold, house: hRes, land: lRes, flags: flags
       };
       cum += r.total; r.cum = cum;
@@ -3121,11 +3124,12 @@ var JBS = (function () {
     S = S.concat(lSteps(r.land));
     add('pay', '종부세 + 농특세', r.jbsPay, '', '주택분 + 토지분');
     add('prop', '재산세(본세)', r.prop, '지방세법 §111, §111의2', '물건별');
-    add('local', '도시지역분 + 지방교육세', r.local, '지방세법 §112, §151');
-    add('total', '보유세 합계', r.total, '', '종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세');
+    add('local', '도시지역분 + 지방교육세', r.local - (r.fire || 0), '지방세법 §112, §151');
+    if (r.fire > 0) add('fire', '지역자원시설세(소방분)', r.fire, '지방세법 §146③', '건물 재산세 과세표준 × 0.04~0.12%');
+    add('total', '보유세 합계', r.total, '', '종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세' + (r.fire > 0 ? ' + 소방분' : ''));
     return S;
   }
-  var ORD = ['hsum', 'ded', 'fmv', 'hbase', 'rate', 'calc', 'ptc', 'cr', 'cap', 'jbsH', 'agriH', 'payH', 'lcomb', 'lsep', 'agriL', 'pay', 'prop', 'local', 'total'];
+  var ORD = ['hsum', 'ded', 'fmv', 'hbase', 'rate', 'calc', 'ptc', 'cr', 'cap', 'jbsH', 'agriH', 'payH', 'lcomb', 'lsep', 'agriL', 'pay', 'prop', 'local', 'fire', 'total'];
   
   function mergeSteps(list) {
     if (list.length === 1) return list[0].S;
@@ -3266,8 +3270,8 @@ var JBS = (function () {
   }
   function sumRows(Ys) {   
     return Ys[0].rows.map(function (r, i) {
-      var o = { year: r.year, houseSum: 0, jbsPay: 0, prop: 0, local: 0, total: 0 };
-      Ys.forEach(function (Y) { var x = Y.rows[i]; o.houseSum += x.houseSum; o.jbsPay += x.jbsPay; o.prop += x.prop; o.local += x.local; o.total += x.total; });
+      var o = { year: r.year, houseSum: 0, jbsPay: 0, prop: 0, local: 0, fire: 0, total: 0 };
+      Ys.forEach(function (Y) { var x = Y.rows[i]; o.houseSum += x.houseSum; o.jbsPay += x.jbsPay; o.prop += x.prop; o.local += x.local; o.fire += x.fire || 0; o.total += x.total; });
       return o;
     });
   }
@@ -3309,7 +3313,7 @@ var JBS = (function () {
         swap(C, TC); swap(F, TF);
       }
     }
-    var now = { year: C.rows[0].year, jbsPay: C.rows[0].jbsPay, prop: C.rows[0].prop, local: C.rows[0].local, total: C.rows[0].total, houseSum: C.rows[0].houseSum };
+    var now = { year: C.rows[0].year, jbsPay: C.rows[0].jbsPay, prop: C.rows[0].prop, local: C.rows[0].local, fire: C.rows[0].fire || 0, total: C.rows[0].total, houseSum: C.rows[0].houseSum };
     var altT = null;
     if (alt) altT = ['cur', 'reform'].map(function (mode) { return sumRows(alt.people.map(function (p) { return yearly(p.inp, Object.assign({}, YO, { mode: mode })); })).reduce(function (a, r) { return a + r.total; }, 0); });
     var steps = mergeSteps(people.map(function (p) { return { label: p.label, S: rowSteps(p.cur.rows[0]) }; }));
@@ -4913,7 +4917,7 @@ var REB = (function () {
   function holdRows(S) {
     var y0 = +S.buyDate.slice(0, 4);
     var H = J.yearly({ sep: S.landStd, bldg: S.bldgStd, comb: 0, houses: [] }, { years: S.N, start: y0, g: S.gStd / 100, gb: S.gStd / 100, mode: 'reform' });
-    return H.rows.map(function (r) { var fire = S.fire === false ? 0 : fireTax(fl((r.bldgStd || 0) * 0.7)); return { year: r.year, prop: r.prop, local: r.local, fire: fire, jbs: r.jbsPay || 0, total: r.total + fire, landSum: r.landSum, bldgStd: r.bldgStd }; });
+    return H.rows.map(function (r) { var fire = S.fire === false ? 0 : fireTax(fl((r.bldgStd || 0) * 0.7)); return { year: r.year, prop: r.prop, local: r.local - (r.fire || 0), fire: fire, jbs: r.jbsPay || 0, total: r.total - (r.fire || 0) + fire, landSum: r.landSum, bldgStd: r.bldgStd }; });
   }
 
   

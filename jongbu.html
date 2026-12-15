@@ -947,6 +947,9 @@ var JBS = (function () {
   
   
   function rgOk(r) { if (!r || !r.length || r.length < 2) return null; var t = r.reduce(function (a, w) { return a + (+w > 0 ? +w : 0); }, 0); return t > 0 ? r.map(function (w) { return (+w > 0 ? +w : 0) / t; }) : null; }   
+  // 지역자원시설세(소방분) — 지방세법 §146③(누진 0.04~0.12%) · 과세표준 = 건축물 재산세 과세표준(§146③1호) · 화재위험 건축물 2배(§146③ 단서)·주택 건물분은 계산 밖(공시가격에 건물 값이 따로 없음)
+  function fireTax(b) { b = Math.max(0, b); var L = [[0, 6e6, 0, 0.0004], [6e6, 13e6, 2400, 0.0005], [13e6, 26e6, 5900, 0.0006], [26e6, 39e6, 13700, 0.0008], [39e6, 64e6, 24100, 0.001], [64e6, Infinity, 49100, 0.0012]];
+    for (var i = 0; i < L.length; i++) if (b <= L[i][1]) return fl(L[i][2] + (b - L[i][0]) * L[i][3]); return 0; }
   function land(inp, year, caps, prevTot) {
     caps = caps || {}; prevTot = prevTot || {};
     var lf = inp.ptFmvL != null ? clampR(inp.ptFmvL, .5, .9) : .7;   
@@ -969,10 +972,10 @@ var JBS = (function () {
     var s = part(inp.sep || 0, 80 * EOK, L_SEP, PTL_SEP, .004, caps.sep, prevTot.sep);
     var bBase = fl((inp.bldg || 0) * lf), bRaw = fl(bBase * .0025);   
     var bPt = (caps.bldg != null && bRaw > caps.bldg) ? fl(caps.bldg) : bRaw;
-    var b = { pt: bPt, ptRaw: bRaw, city: inp.noCity ? 0 : fl(bBase * .0014), edu: fl(bPt * .2) };
+    var b = { pt: bPt, ptRaw: bRaw, city: inp.noCity ? 0 : fl(bBase * .0014), edu: fl(bPt * .2), fire: fireTax(bBase) };   
     var jbs = c.jbs + s.jbs, agri = inp.nongTrunc ? fl(jbs * .2) : rd(jbs * .2);
-    var hold = c.pt + s.pt + b.pt + c.city + s.city + b.city + c.edu + s.edu + b.edu + jbs + agri;
-    return { comb: c, sep: s, bldg: b, jbs: jbs, agri: agri, pay: jbs + agri, hold: hold, ptFmv: lf };
+    var hold = c.pt + s.pt + b.pt + c.city + s.city + b.city + c.edu + s.edu + b.edu + jbs + agri + b.fire;
+    return { comb: c, sep: s, bldg: b, jbs: jbs, agri: agri, pay: jbs + agri, fire: b.fire, hold: hold, ptFmv: lf };
   }
   
   function person(inp, year) {
@@ -1100,7 +1103,7 @@ var JBS = (function () {
         jbsH: hRes ? hRes.jbs : 0, jbsL: lRes.jbs, agri: (hRes ? hRes.agri : 0) + lRes.agri,
         jbsPay: (hRes ? hRes.pay : 0) + lRes.pay,
         prop: (hRes ? hRes.hold.prop : 0) + lProp,
-        local: (hRes ? hRes.hold.city + hRes.hold.edu : 0) + (lRes.hold - lProp - lRes.pay),
+        local: (hRes ? hRes.hold.city + hRes.hold.edu : 0) + (lRes.hold - lProp - lRes.pay), fire: lRes.fire,   
         total: (hRes ? hRes.hold.total : 0) + lRes.hold, house: hRes, land: lRes, flags: flags
       };
       cum += r.total; r.cum = cum;
@@ -1312,11 +1315,12 @@ var JBS = (function () {
     S = S.concat(lSteps(r.land));
     add('pay', '종부세 + 농특세', r.jbsPay, '', '주택분 + 토지분');
     add('prop', '재산세(본세)', r.prop, '지방세법 §111, §111의2', '물건별');
-    add('local', '도시지역분 + 지방교육세', r.local, '지방세법 §112, §151');
-    add('total', '보유세 합계', r.total, '', '종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세');
+    add('local', '도시지역분 + 지방교육세', r.local - (r.fire || 0), '지방세법 §112, §151');
+    if (r.fire > 0) add('fire', '지역자원시설세(소방분)', r.fire, '지방세법 §146③', '건물 재산세 과세표준 × 0.04~0.12%');
+    add('total', '보유세 합계', r.total, '', '종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세' + (r.fire > 0 ? ' + 소방분' : ''));
     return S;
   }
-  var ORD = ['hsum', 'ded', 'fmv', 'hbase', 'rate', 'calc', 'ptc', 'cr', 'cap', 'jbsH', 'agriH', 'payH', 'lcomb', 'lsep', 'agriL', 'pay', 'prop', 'local', 'total'];
+  var ORD = ['hsum', 'ded', 'fmv', 'hbase', 'rate', 'calc', 'ptc', 'cr', 'cap', 'jbsH', 'agriH', 'payH', 'lcomb', 'lsep', 'agriL', 'pay', 'prop', 'local', 'fire', 'total'];
   
   function mergeSteps(list) {
     if (list.length === 1) return list[0].S;
@@ -1457,8 +1461,8 @@ var JBS = (function () {
   }
   function sumRows(Ys) {   
     return Ys[0].rows.map(function (r, i) {
-      var o = { year: r.year, houseSum: 0, jbsPay: 0, prop: 0, local: 0, total: 0 };
-      Ys.forEach(function (Y) { var x = Y.rows[i]; o.houseSum += x.houseSum; o.jbsPay += x.jbsPay; o.prop += x.prop; o.local += x.local; o.total += x.total; });
+      var o = { year: r.year, houseSum: 0, jbsPay: 0, prop: 0, local: 0, fire: 0, total: 0 };
+      Ys.forEach(function (Y) { var x = Y.rows[i]; o.houseSum += x.houseSum; o.jbsPay += x.jbsPay; o.prop += x.prop; o.local += x.local; o.fire += x.fire || 0; o.total += x.total; });
       return o;
     });
   }
@@ -1500,7 +1504,7 @@ var JBS = (function () {
         swap(C, TC); swap(F, TF);
       }
     }
-    var now = { year: C.rows[0].year, jbsPay: C.rows[0].jbsPay, prop: C.rows[0].prop, local: C.rows[0].local, total: C.rows[0].total, houseSum: C.rows[0].houseSum };
+    var now = { year: C.rows[0].year, jbsPay: C.rows[0].jbsPay, prop: C.rows[0].prop, local: C.rows[0].local, fire: C.rows[0].fire || 0, total: C.rows[0].total, houseSum: C.rows[0].houseSum };
     var altT = null;
     if (alt) altT = ['cur', 'reform'].map(function (mode) { return sumRows(alt.people.map(function (p) { return yearly(p.inp, Object.assign({}, YO, { mode: mode })); })).reduce(function (a, r) { return a + r.total; }, 0); });
     var steps = mergeSteps(people.map(function (p) { return { label: p.label, S: rowSteps(p.cur.rows[0]) }; }));
@@ -2078,7 +2082,7 @@ function drawOt(L, base, sp, YO) {
     h += line('주택분 종부세 + 농특세', r0.hPay, b0.hPay);
     h += line('토지분 종부세 + 농특세<small>업무용 = 별도합산(80억 공제)</small>', r0.lPay, b0.lPay);
     h += line('재산세 본세', r0.prop, b0.prop);
-    h += line('도시지역분 + 지방교육세', r0.local, b0.local);
+    h += line('도시지역분 + 지방교육세<small>건물 소방분 포함</small>', r0.local, b0.local);
     h += line(r0.year + '년 보유세 합계', r0.total, b0.total, 'key');
     h += line('오피스텔 때문에 늘어난 ' + r0.year + '년 보유세<small>오피스텔 없을 때 ' + fm(w0.total) + '</small>', r0.total - w0.total, b0.total - w0.total);
     h += line(R.N + '년 보유세 합계', R.total, B.total, 'sum');
@@ -2322,7 +2326,7 @@ function run() {
   else {
     var two = R.people.length > 1, n = R.now, h = '';
     h += '<div class="card"><h3>[결론]</h3><div class="verdict ' + (n.jbsPay >= 1 ? 'ng' : 'ok') + '">2026년분 종부세 + 농특세 ' + wonT(n.jbsPay) + '</div>';
-    h += '<div class="big" data-total="' + Math.round(n.total) + '">' + wonT(n.total) + '<small>2026년 보유세 합계(종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세)</small></div>';
+    h += '<div class="big" data-total="' + Math.round(n.total) + '">' + wonT(n.total) + '<small>2026년 보유세 합계(종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세' + (n.fire ? ' + 소방분' : '') + ')</small></div>';
     var li = ['판정 : ' + R.judge];
     if (two) R.people.forEach(function (p) { var r = p.cur.rows[0]; li.push(p.label + ' : 종부세 + 농특세 ' + wonT(r.jbsPay) + ', 보유세 ' + wonT(r.total)); });
     var ph = R.people.map(function (p) { return p.cur.rows[0].house; }).filter(Boolean);
@@ -2338,7 +2342,7 @@ function run() {
     var row = function (lab, k, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + lab + '</td>' + cols.map(function (c) { return '<td>' + won(c.r[k]) + '</td>'; }).join('') + '</tr>'; };
     h += '<div class="card"><h3>[세액 요약]<small class="h3s">2026년분 · 단위 원</small></h3><table class="t3"><tr><th>항목</th>' + cols.map(function (c) { return '<th>' + c.l + '</th>'; }).join('') + '</tr>' +
       row('종부세 주택분<small>§8~§10</small>', 'jbsH') + row('종부세 토지분<small>§11~§15</small>', 'jbsL') + row('농어촌특별세<small>농특세법 §5①8호</small>', 'agri') +
-      row('재산세<small>지방세법 §111</small>', 'prop') + row('도시지역분 + 지방교육세<small>§112, §151</small>', 'local') + row('보유세 합계', 'total', 'tot') + '</table></div>';
+      row('재산세<small>지방세법 §111</small>', 'prop') + row('도시지역분 + 지방교육세' + (n.fire ? ' + 소방분' : '') + '<small>§112, §151' + (n.fire ? ', §146③' : '') + '</small>', 'local') + row('보유세 합계', 'total', 'tot') + '</table></div>';
     h += stepCardJ(R.steps);
     if (R.dual.length) h += '<div class="card dual"><h3>[⚠ 두 값]</h3>' + UL(R.dual) + '</div>';
     h += '<div class="card"><h3>[확인 필요] <span class="cfm">' + R.flags.length + '건</span></h3>' + UL(R.flags) + '</div>';
@@ -3412,7 +3416,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     var S4 = UI.sum4(L.cur.rows, L.reform.rows, (L.yo || UI.input().yo || {}).g, L.people.length > 1 ? '세대' : '', n.total);   
     lines.push('판정 : ' + L.judge);
     if (W.a.ex === 'q') { var xj = XJ(live()); lines.push('주택 수 제외 판정(질문) : ' + (xj.ex ? NUM[xj.k - 1] + ' 집 = ' + JBS.EXN[xj.ex] : '빼는 집 없음') + ' — ' + xj.why.join(' → ')); }
-    lines.push('2026년 보유세 합계 ' + won(n.total) + '(재산세 ' + won(n.prop) + ', 도시지역분 + 지방교육세 ' + won(n.local) + ' 포함)');
+    lines.push('2026년 보유세 합계 ' + won(n.total) + '(재산세 ' + won(n.prop) + ', 도시지역분 + 지방교육세' + (n.fire ? ' + 소방분' : '') + ' ' + won(n.local) + ' 포함)');
     L.people.forEach(function (p) { var x = p.cur.rows[0].house; if (x && x.installment) lines.push((L.people.length > 1 ? p.label + ' ' : '') + '종부세 분납 가능 ' + won(x.instAmt) + '(6개월 안 · §20)'); });
     lines.push(L.mainMode === 'cur' ? '4년(2026~2029) 보유세 : 현행 법 그대로(' + (typeof LAWST !== 'undefined' && LAWST && LAWST.on('종합부동산세법') ? '선택' : '기본 · 통과안 공포 전') + ') ' + eok(L.cur.total) + ' / 개정법 ' + eok(L.reform.total) : '4년(2026~2029) 보유세 : 개정법(기본) ' + eok(L.reform.total) + ' / 현행 법 그대로 ' + eok(L.cur.total));
     if (L.basis) lines.push(L.basis);   
@@ -3435,7 +3439,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     var S4 = UI.sum4(L.cur.rows, L.reform.rows, (L.yo || UI.input().yo || {}).g, '본인 세대', n.total);   
     lines.push('본인 세대 : 종부세 + 농특세 ' + won(n.jbsPay) + ', 보유세 ' + won(n.total) + ' · 판정 ' + L.judge);
     lines.push(C.rel + '(공유자 · ' + (C.sep === 'n' ? '같은 세대' : '따로 1세대') + ') : 종부세 + 농특세 ' + won(c.jbsPay) + ', 보유세 ' + won(c.total) + ' · 판정 ' + C.R.judge + (C.Rw ? ' · 그중 그 사람 다른 집만이면 ' + won(C.Rw.now.jbsPay) + ' → 이 집 지분 때문에 ' + won(c.jbsPay - C.Rw.now.jbsPay) + ' 늘어남' : ''));
-    lines.push('합계 : 종부세 + 농특세 ' + won(J) + ', 2026년 보유세 ' + won(T) + '(재산세 ' + won(n.prop + c.prop) + ', 도시지역분 + 지방교육세 ' + won(n.local + c.local) + ' 포함)');
+    lines.push('합계 : 종부세 + 농특세 ' + won(J) + ', 2026년 보유세 ' + won(T) + '(재산세 ' + won(n.prop + c.prop) + ', 도시지역분 + 지방교육세' + (n.fire || c.fire ? ' + 소방분' : '') + ' ' + won(n.local + c.local) + ' 포함)');
     lines.push('비교(2026년 · 공유자 다른 집 몫 포함) : 지금 종부세 + 농특세 ' + won(J) + ' · 본인 단독이었으면 ' + won(A.j) + ' · 부부 공동(같은 지분)이었으면 특례 신청 ' + won(Y.j) + ' / 안 함 ' + won(N.j) + ' — 보유세 지금 ' + won(T) + ' / 단독 ' + won(A.t) + ' / 부부 공동 ' + won(Y.t) + ', ' + won(N.t) + ' · 명의 바꾸는 증여세, 취득세 등은 안 넣음');
     lines.push((L.mainMode === 'cur' ? '4년(2026~2029) 보유세 : 현행 법 그대로(' + (typeof LAWST !== 'undefined' && LAWST && LAWST.on('종합부동산세법') ? '선택' : '기본 · 통과안 공포 전') + ') 본인 세대 ' + eok(L.cur.total) + ' / 개정법 ' + eok(L.reform.total) : '4년(2026~2029) 보유세 : 개정법(기본) 본인 세대 ' + eok(L.reform.total) + ' / 현행 법 그대로 ' + eok(L.cur.total)) + ' · 공유자 몫 따로 ' + eok(L.mainMode === 'cur' ? C.R.cur.total : C.R.reform.total) + '(공유자 다른 집 몫 포함 · 합치면 ' + eok(L.mainMode === 'cur' ? L.cur.total + C.R.cur.total : L.reform.total + C.R.reform.total) + ')');
     var hl = hhsLine(); if (hl) lines.push(hl);
@@ -3560,11 +3564,11 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
   }
   
   function merge(L, C) {
-    var R2 = C.R, add = function (a, b) { return a.map(function (r, i) { var x = b[i]; return { year: r.year, houseSum: r.houseSum + x.houseSum, jbsPay: r.jbsPay + x.jbsPay, prop: r.prop + x.prop, local: r.local + x.local, total: r.total + x.total }; }); };
+    var R2 = C.R, add = function (a, b) { return a.map(function (r, i) { var x = b[i]; return { year: r.year, houseSum: r.houseSum + x.houseSum, jbsPay: r.jbsPay + x.jbsPay, prop: r.prop + x.prop, local: r.local + x.local, fire: (r.fire || 0) + (x.fire || 0), total: r.total + x.total }; }); };
     var pk = function (k) { var rows = add(L[k].rows, R2[k].rows); return { rows: rows, total: rows.reduce(function (s, r) { return s + r.total; }, 0) }; };
     var cur = pk('cur'), reform = pk('reform'), r0 = cur.rows[0];
     var people = L.people.map(function (p) { return Object.assign({}, p, { judge: L.judge, hh: L.HH }); }).concat(R2.people.map(function (p) { return Object.assign({}, p, { label: '공유자(' + C.rel + ')', judge: R2.judge, hh: R2.HH }); }));   
-    return Object.assign({}, L, { co: true, people: people, cur: cur, reform: reform, now: { year: r0.year, jbsPay: r0.jbsPay, prop: r0.prop, local: r0.local, total: r0.total, houseSum: r0.houseSum }, judge: '본인 세대 : ' + L.judge + ' / 공유자(' + C.rel + ') : ' + R2.judge, dual: L.dual.concat(C.dual ? [C.dual] : []) });
+    return Object.assign({}, L, { co: true, people: people, cur: cur, reform: reform, now: { year: r0.year, jbsPay: r0.jbsPay, prop: r0.prop, local: r0.local, fire: r0.fire || 0, total: r0.total, houseSum: r0.houseSum }, judge: '본인 세대 : ' + L.judge + ' / 공유자(' + C.rel + ') : ' + R2.judge, dual: L.dual.concat(C.dual ? [C.dual] : []) });
   }
   
   function ya() { if (!XP && !SPXS.yrs) { SPXS.yrs = true; spxDraw(); } if (W.done) calc(); draw(); }
@@ -4243,17 +4247,18 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       F('BPT', '  건축물 재산세', yr && k > 0 ? 'IF({BPT@P}>0,IF({BPR}>{BPT@P}*1.5,ROUNDDOWN({BPT@P}*1.5,0),{BPR}),{BPR})' : '{BPR}', l.bldg.pt, { law: '지방세법 §122' });
       F('BCITY', '  도시지역분', 'ROUNDDOWN({BPB}*0.0014,0)', l.bldg.city, { law: '지방세법 §112' });
       F('BEDU', '  지방교육세', 'ROUNDDOWN({BPT}*0.2,0)', l.bldg.edu, { law: '지방세법 §151' });
+      F('BFIRE', '  지역자원시설세(소방분)', 'ROUNDDOWN(IF({BPB}<=6000000,{BPB}*0.0004,IF({BPB}<=13000000,2400+({BPB}-6000000)*0.0005,IF({BPB}<=26000000,5900+({BPB}-13000000)*0.0006,IF({BPB}<=39000000,13700+({BPB}-26000000)*0.0008,IF({BPB}<=64000000,24100+({BPB}-39000000)*0.001,49100+({BPB}-64000000)*0.0012))))),0)', l.bldg.fire || 0, { law: '지방세법 §146③' });
       F('LJ', '토지분 종부세', '{LCJ}+{LSJ}', l.jbs, { law: '종부세법 §11~§15' });
       F('LAGRI', '농어촌특별세(토지분 20%)', 'ROUND({LJ}*0.2,0)', l.agri, { law: '농어촌특별세법 §5①8호' });
       F('LPAY', '토지분 종부세 + 농특세', '{LJ}+{LAGRI}', l.pay, {});
-      F('LHOLD', '토지, 건축물 보유세', '{LCPT}+{LSPT}+{BPT}+{LCCITY}+{LSCITY}+{BCITY}+{LCEDU}+{LSEDU}+{BEDU}+{LJ}+{LAGRI}', l.hold, {});
+      F('LHOLD', '토지, 건축물 보유세', '{LCPT}+{LSPT}+{BPT}+{LCCITY}+{LSCITY}+{BCITY}+{LCEDU}+{LSEDU}+{BEDU}+{BFIRE}+{LJ}+{LAGRI}', l.hold, {});
       F('LPROP', '  토지, 건축물 재산세', '{LCPT}+{LSPT}+{BPT}', null, {});
     }
 
     sec('합계');
     F('JPAY', '종부세 + 농특세', hasH && hasL ? '{PAYH}+{LPAY}' : hasH ? '{PAYH}' : '{LPAY}', er.jbsPay, { big: 1 });
     F('PROP', '재산세(본세)', hasH && hasL ? '{PTSUM}+{LPROP}' : hasH ? '{PTSUM}' : '{LPROP}', er.prop, { law: '지방세법 §111, §111의2' });
-    F('LOCAL', '도시지역분 + 지방교육세', hasH && hasL ? '({PCITY}+{PEDU})+({LHOLD}-{LPROP}-{LPAY})' : hasH ? '{PCITY}+{PEDU}' : '{LHOLD}-{LPROP}-{LPAY}', er.local, { law: '지방세법 §112, §151' });
+    F('LOCAL', '도시지역분 + 지방교육세' + (er.fire ? ' + 소방분(§146③)' : ''), hasH && hasL ? '({PCITY}+{PEDU})+({LHOLD}-{LPROP}-{LPAY})' : hasH ? '{PCITY}+{PEDU}' : '{LHOLD}-{LPROP}-{LPAY}', er.local, { law: '지방세법 §112, §151' });
     F('TOT', '보유세 합계', hasH && hasL ? '{HTOT}+{LHOLD}' : hasH ? '{HTOT}' : '{LHOLD}', er.total, { big: 1, d: '종부세 + 농특세 + 재산세 + 도시지역분 + 지방교육세' });
     return rows;
   }
@@ -4392,7 +4397,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
     SUM(sums.calc, 'NJ', '2026년분 종부세 + 농특세' + (R.co ? '(본인 세대 + 공유자)' : '(세대)'), pp.map(function (i) { return '{C:' + i + ':JPAY}'; }).join('+'), R.now.jbsPay, { big: 1 });
     SUM(sums.calc, 'NT', '2026년 보유세 합계' + (R.co ? '(본인 세대 + 공유자)' : '(세대)'), pp.map(function (i) { return '{C:' + i + ':TOT}'; }).join('+'), R.now.total);
     SUM(sums.calc, 'NP', '  재산세(본세)', pp.map(function (i) { return '{C:' + i + ':PROP}'; }).join('+'), R.now.prop);
-    SUM(sums.calc, 'NL', '  도시지역분 + 지방교육세', pp.map(function (i) { return '{C:' + i + ':LOCAL}'; }).join('+'), R.now.local);
+    SUM(sums.calc, 'NL', '  도시지역분 + 지방교육세' + (R.now.fire ? ' + 소방분' : ''), pp.map(function (i) { return '{C:' + i + ':LOCAL}'; }).join('+'), R.now.local);
     
     if (pp.length > 1) [['NCT', '  주택분 산출세액', ['CALCT']], ['NPTC', '  주택분 재산세 중복분 공제', ['PTC']], ['NJH', '  종부세 주택분', ['J']], ['NJL', '  종부세 토지분', ['LJ']], ['NLC', '  종합합산 토지 종부세', ['LCJ']], ['NLS', '  별도합산 토지 종부세', ['LSJ']],
       ['NHS', '  주택 공시가격 합계(지분)', ['HSUM']], ['NDED', '  (−) 기본공제', ['DED']], ['NHB', '  주택분 과세표준', ['HB']],   
@@ -4631,7 +4636,7 @@ adrMsg('가액(만원)을 손으로 넣으면 바로 계산 · 주소 불러오�
       var yr = (J.label.match(/^(\d{4})/) || ['', ''])[1];
       var sp = { title: '종부세, 재산세 계산 — 한 장 요약', eng: '종부세 시뮬레이터 엔진 계산값', cols: ['금액'], warn: [],
         win: { lab: yr + '년 보유세 합계' + (M.R.co ? '(본인 세대 + 공유자)' : '(세대)'), f: R1(T.id), v: T.v },
-        rows: [{ n: '종합부동산세 + 농어촌특별세', c: [cc(J)] }, { n: '재산세(본세)', c: [cc(P)] }, { n: '도시지역분 + 지방교육세', c: [cc(U)] }],
+        rows: [{ n: '종합부동산세 + 농어촌특별세', c: [cc(J)] }, { n: '재산세(본세)', c: [cc(P)] }, { n: U.label.replace(/^\s+/, ''), c: [cc(U)] }],
         total: { n: '보유세 합계', c: [cc(T)] }, off: [],
         cmp: [{ lab: '4년(' + M.years[0] + '~' + M.years[M.years.length - 1] + ') 보유세 현행 법', f: R1(C0.id), v: C0.v, vs: { lab: '개정법(2026.12.2. 국회 통과, 공포 전)', f: R1(C1.id), v: C1.v } }],
         why: [strip(typeof M.R.judge === 'string' ? M.R.judge : '')].filter(Boolean).concat(['4년 비교 = 「4년 비교」 시트(개정법 = 2026.12.2. 국회 통과 종부세법 · 공포 전, 시행령 미정)']).slice(0, 3),
