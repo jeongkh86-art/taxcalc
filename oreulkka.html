@@ -673,19 +673,31 @@ var IGTC = (function () {
     var nm = o.special === 'startup' ? '창업자금 특례(조특법 §30의5①)' : '가업승계 특례(조특법 §30의6①)';
     if (o.rel && !(o.rel === 'parent' || (o.rel === 'grand' && o.parentDead))) return nm + ' = 60세 이상 부모(부모가 사망했으면 그 부모의 부모 포함)에게 받을 때만 — ' + (REL[o.rel] ? REL[o.rel].lab : o.rel) + (o.rel === 'grand' ? '(받는 사람의 부모 생존)' : '') + '에게 받는 증여';
     if (has(o.doneeAge) && num(o.doneeAge) < 18) return nm + ' = 받는 사람 18세 이상 — ' + num(o.doneeAge) + '세';
-    if (!has(o.doneeAge) && o.minor) return nm + ' = 받는 사람 18세 이상 — 미성년(19세 미만)이라 18세 미만으로 봄(만 18세면 받는 사람 나이를 넣으세요)';
+    if (!has(o.doneeAge) && o.minor) return nm + ' = 받는 사람 18세 이상 — 미성년(19세 미만)이라 18세 미만으로 봄(만 18세면 특례 대상일 수 있음 — 그때는 세무사 확인 [확인 필요])';
     if (has(o.donorAge) && num(o.donorAge) > 0 && num(o.donorAge) < 60) return nm + ' = 주는 부모 60세 이상 — ' + num(o.donorAge) + '세';
     return '';
   }
+  
   function giftSpecial(o) {
-    var why = specialWhy(o);
+    var r = giftSpecialCore(o);
+    if (!o || o.special !== 'biz' || o.law || !G.bizInhDateOn || !G.bizInhDateOn(o.date || '') || (G.lawOn && G.lawOn())) return r;
+    var p = giftSpecialCore(Object.assign({}, o, { law: 'passed' }));
+    if (!p || p.payableTax === r.payableTax) return r;
+    var tg = G.lawTag ? G.lawTag() : '통과안 · 공포 전(2026.12.2. 국회 의결)';
+    r.passed = { payableTax: p.payableTax, payable10: p.payable10, limit: p.special ? p.special.limit : 0, blocked: p.specialBlocked || '', diff: p.payableTax - r.payableTax, tag: tg };
+    r.lines.push({ k: '⚠ ' + tg + ' 적용 시 납부할 세액', v: p.payableTax, law: '조특법 §30의6①(대안 의안 2223419 · 2027.7.1. 이후 증여)', sub: (p.specialBlocked ? '특례 안 됨(' + p.specialBlocked + ') → 일반 증여' : '한도 ' + w(p.special ? p.special.limit : 0)) + ' · 현행법(기본) 납부할 세액 ' + w(r.payableTax) + ' · 차이 ' + w(p.payableTax - r.payableTax) });
+    return r;
+  }
+  function giftSpecialCore(o) {
+    var RF = o.special === 'biz' && G.bizInhReformOn ? G.bizInhReformOn(o.date || '', o.law) : false;
+    var why = specialWhy(o) || (RF && Math.floor(num(o.bizYears) + 1e-9) < G.R.bizInhReform.minYears ? '가업승계 특례(조특법 §30의6①) = ' + G.R.bizInhReform.fromDate.replace(/-/g, '.') + '. 이후 증여는 부모 경영 ' + G.R.bizInhReform.minYears + '년 이상(통과안) — ' + num(o.bizYears) + '년' : '');
     if (why) { var g0 = gift(Object.assign({}, o, { special: null })); g0.specialBlocked = why; g0.lines.unshift({ k: '⚠ 특례 안 됨 → 일반 증여로 계산 : ' + why, v: Math.max(0, num(o.amount) - num(o.debt)), law: o.special === 'startup' ? '조특법 §30의5①' : '조특법 §30의6①' }); return g0; }
     var st = o.special === 'startup', amt = Math.max(0, num(o.amount) - num(o.debt)), sp = Math.max(0, num(o.specialPrior));
     var ratio = st ? 1 : (has(o.bizRatio) ? Math.min(1, Math.max(0, num(o.bizRatio))) : 1);
     var spAmt = Math.floor(amt * ratio + 1e-6), lim, ded, inLim, base, tax, rate;
     if (st) { var S = G.startupTax(spAmt, sp, !!o.hire10); lim = o.hire10 ? G.R.startup.limitHire : G.R.startup.limit; ded = G.R.startup.deduct;
       inLim = Math.max(0, Math.min(spAmt, lim - sp)); base = Math.max(0, Math.min(sp + inLim, lim) - ded); tax = Math.max(0, S.taxNow); rate = G.R.startup.rate; }
-    else { lim = G.bizInhCap(num(o.bizYears)); ded = G.R.special.deduct; inLim = Math.max(0, Math.min(spAmt, lim - sp)); base = Math.max(0, sp + inLim - ded);
+    else { lim = RF ? G.bizInhCapReform(num(o.bizYears)) : G.bizInhCap(num(o.bizYears)); ded = G.R.special.deduct; inLim = Math.max(0, Math.min(spAmt, lim - sp)); base = Math.max(0, sp + inLim - ded);
       tax = Math.max(0, G.specialTax(base) - (sp > 0 ? G.specialTax(Math.max(0, sp - ded)) : 0)); rate = base > G.R.special.lowLimit ? G.R.special.high : G.R.special.low; }
     tax = Math.floor(tax + 1e-6);
     var spMin = G.belowMin(base); if (spMin) tax = 0;   
@@ -910,7 +922,9 @@ var IGTC = (function () {
     
     if (hasSp) { share = G.legalShares({ spouse: true, kids: kids, parents: kids ? 0 : parents }); spLegalRaw = Math.floor(spBase * share.spouse + 1e-6); }
     var spE = Math.max(0, num(o.spousePriorBase)), spLegal = Math.max(0, spLegalRaw - spE);
-    var spActual = BI && BI.spSet != null ? BI.spSet : has(o.spouseActual) ? num(o.spouseActual) : spLegalRaw;   
+    
+    var spActDef = hasSp && share ? Math.floor(Math.max(0, spBase - spBaseC) * share.spouse + 1e-6) : 0;
+    var spActual = BI && BI.spSet != null ? BI.spSet : has(o.spouseActual) ? num(o.spouseActual) : spActDef;   
     var spouseDeduct = hasSp ? Math.floor(G.spouseDed(spActual, spLegal) + 1e-6) : 0;   
     var finDeduct = num(o.financial) > 0 ? G.finDeduct(num(o.financial)) : 0;
     
