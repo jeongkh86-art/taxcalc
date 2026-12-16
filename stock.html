@@ -18288,6 +18288,7 @@ function sniffFile(f){
       })
        .then(function(pages){
          out.kind=sniffPages(pages)||kindFromName(f.name);
+         try{ var t0=((pages[0]&&pages[0].rows)||[]).map(function(r){ return (r.cells||[]).map(function(c){ return c.str; }).join(''); }).join('').replace(/\s/g,''); if(/기업종합보고서/.test(t0)) (window.__creMark=window.__creMark||{})[f.name]=1; }catch(e){}   // 빈 크레탑 보고서 안내용(STOCK-N03)
          
          if(out.kind==='cretop'&&kindFromName(f.name)==='tx') out.kind='tx';
          if(out.kind==='tx') out.name=txCorpName(pages);
@@ -18723,7 +18724,8 @@ function runGroups(groups){
       }
       
       if(soloFix&&!((S.periods||[]).length)&&!Object.keys(S.txadj||{}).length&&!(S.parsed&&S.parsed.data&&Object.keys(S.parsed.data).length)){
-        msg($('s1msg'),[{level:'err',msg:'재무제표를 찾지 못함 — <b>크레탑 기업종합보고서가 아닌 것 같아요</b> · 크레탑 「기업종합보고서」 PDF(재무상태표·손익계산서 포함) 또는 법인세 신고서 PDF 를 넣어 주세요'}]);
+        var g0=(soloFix&&soloFix.g)||{}, fns=[g0.cre].concat(g0.dart||[],g0.tx||[]).filter(Boolean).map(function(f){ return String(f.name||''); }).join(' ');   // 원인별 안내(STOCK-N03·N04)
+        msg($('s1msg'),[{level:'err',msg:(g0.cre||[g0.cre].concat(g0.dart||[],g0.tx||[]).some(function(f){ return f&&window.__creMark&&__creMark[f.name]; }))?'재무제표를 찾지 못함 — <b>크레탑 보고서는 맞는데 재무제표 쪽이 비어 있어요</b>(「조회된 자료가 없습니다」) · 법인세 신고서나 감사보고서 PDF를 같이 넣거나, 자산총계·부채총계·당기순이익을 직접 넣어 주세요':((g0.dart||[]).length||/감사보고서|DART/i.test(fns))?'재무제표를 찾지 못함 — <b>DART 감사보고서로 보이지만 표를 읽지 못했어요</b>(브라우저로 인쇄해 만든 PDF는 표 줄이 섞여요) · DART 뷰어의 「다운로드」 PDF로 다시 받아 넣거나, 자산총계·부채총계·당기순이익을 직접 넣어 주세요':'재무제표를 찾지 못함 — <b>크레탑 기업종합보고서가 아닌 것 같아요</b> · 크레탑 「기업종합보고서」 PDF(재무상태표·손익계산서 포함) 또는 법인세 신고서 PDF 를 넣어 주세요'}]);
         return;
       }
       if(soloFix){
@@ -22418,7 +22420,7 @@ function successionStrategy(r,A,g,gg){
   }
 
   
-  if(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0){
+  if(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0&&!(r.weightWeights&&+r.weightWeights[0]===0)){
     add('warn','이익가치 우위 구조 — 특정법인 활용방안 (상증법 §45의5)',
       '1주당 순손익가치 '+fmt(r.incomePerShare)+'원 > 순자산가치 '+fmt(r.assetPerShare)+'원 · '+
       '수익력 주도 평가 → 현 지분 유지 시 평가액 지속 상승 국면',
@@ -22671,6 +22673,8 @@ function buildBrief(r){
         fmt(r.netAssetIncTreasury,0)+'×10%] × 3.79079'
       : (r.goodwillExcluded ? String(r.goodwillNote||'').replace(/<[^>]*>/g,'')
                             : '자기자본이익률 초과 순손익 없음 → 미계상')]);
+  try{ var _sh=(+(r.netAssetBook||gg('totalEquity',0))||0)+(+r.evalGap||0)+(r.treasuryShares&&r.treasuryMode==='hold'?(+r.treasuryValue||0):0)+(+r.goodwill||0), _adj=Math.round((+(r.netAssetWithGoodwill||r.netAsset)||0)-_sh);   // 줄 합이 결과와 맞게 조정 줄(STOCK-R05)
+    if(Math.abs(_adj)>=1) 순자산표.push([(_adj>0?'(+)':'(−)')+' 순자산 조정', fmt(Math.abs(_adj),0), '대손충당금 부인·결산 뒤 기간분 이익·충당부채 등 평가 조정 합계(위 줄 합과 결과의 차이)']); }catch(e){}
   순자산표.push(['= 영업권 포함 순자산가액', fmt(r.netAssetWithGoodwill||r.netAsset,0),'']);
   순자산표.push(['÷ 평가 기준 주식수', fmt(r.effectiveShares)+'주',
     r.treasuryShares?('발행 '+fmt(r.shares)+'주 '+(r.treasuryMode==='cancel'?'− 자기주식 '+fmt(r.treasuryShares)+'주':'(자기주식 포함)')):'발행주식총수']);
@@ -25994,7 +25998,7 @@ function pvHtml(r,B,part){
   if(!r||!r.shares) return '';
   pvSyncFromCK();        
   var H=pvHolders(r);
-  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0);
+  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0)&&!(r.weightWeights&&+r.weightWeights[0]===0);   // 순자산 단독이면 우위 판단 안 함(STOCK-N21)
   var f=function(v){ return v===null||v===undefined?'—':fmt(Math.round(v),0); };
   var eok=function(v){ var a=Math.abs(v), s=v<0?-1:1; return (a>=1000000000?(s*Math.floor(a/1e8)).toLocaleString('ko-KR'):(s*Math.floor(a/1e6)/100).toLocaleString('ko-KR',{maximumFractionDigits:2}))+'억'; };   
   var esc=function(s){ return String(s==null?'':s).replace(/[&<>]/g,function(c){
@@ -26012,7 +26016,7 @@ function pvHtml(r,B,part){
       '<div class="side'+(incWin?'':' win')+'"><div class="k">1주당 순자산가치 (b)</div>'+
         '<div class="v">'+f(r.assetPerShare)+'<span class="u">원</span></div></div>'+
       
-      '<div class="concl"><span class="lab">'+(r.floorApplied?'순자산 80% 하한 적용':(incWin?'이익가치 우위':'순자산가치 우위'))+'</span>'+
+      '<div class="concl"><span class="lab">'+(r.floorApplied?'순자산 80% 하한 적용':(incWin?'이익가치 우위':(r.weightWeights&&+r.weightWeights[0]===0?'순자산가치 단독':'순자산가치 우위')))+'</span>'+
         '<div class="tx">'+conc+'</div></div>'+
     '</div>';
 
@@ -26803,7 +26807,7 @@ var CK={
     var B=S.brief||{};
     return {
       r:r,
-      inc: r ? (r.incomePerShare>r.assetPerShare && r.incomePerShare>0) : null,
+      inc: r ? (r.incomePerShare>r.assetPerShare && r.incomePerShare>0 && !(r.weightWeights&&+r.weightWeights[0]===0)) : null,
       reR: ratioExact('re')/100,
       stR: ratioExact('st')/100,
       ts:  r ? CK.n(r.treasuryShares) : 0,
@@ -27145,7 +27149,7 @@ var PORT={
       pct:P.pct,
       stake:P.stake,
       method:r?r.method:'',
-      inc:r?(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0):null,
+      inc:r?(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0&&!(r.weightWeights&&+r.weightWeights[0]===0)):null,
       floor:r?!!r.floorApplied:false,          
       reR:r?(r.realEstateRatio||0):0,
       ba:b?b.ratio:null,
@@ -30036,8 +30040,10 @@ function execBrief(r,B){
   var iss=B.승계.concat(B.세무,B.재무);
   var rank={err:0,warn:1,ok:2};
   iss=iss.slice().sort(function(a,b){return rank[a.level]-rank[b.level];}).slice(0,5);
-  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0);
-  var reco=incWin
+  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0)&&!(r.weightWeights&&+r.weightWeights[0]===0);   // 순자산 단독이면 우위 판단 안 함(STOCK-N21)
+  var reco=(r.weightWeights&&+r.weightWeights[0]===0)
+    ? '순자산가치 단독 평가((b) '+fmt(r.assetPerShare,0)+'원만 씀 — 사업개시 3년 미만 등) — 자산이 평가액을 지배 → <b>가업승계 증여특례(조특법 §30의6) · 가업상속공제(상증법 §18의2)</b> 중심 검토'
+    : incWin
     ? '이익가치 우위((a) '+fmt(r.incomePerShare,0)+'원 > (b) '+fmt(r.assetPerShare,0)+'원) — 수익력이 평가액을 지배 → <b>특정법인 활용(상증법 §45의5)</b> 중심 검토'
     : '순자산가치 우위((b) '+fmt(r.assetPerShare,0)+'원 ≥ (a) '+fmt(r.incomePerShare,0)+'원) — 자산이 평가액을 지배 → <b>가업승계 증여특례(조특법 §30의6) · 가업상속공제(상증법 §18의2)</b> 중심 검토';
   return {stockVal:stockVal, stockLab:stockLab, other:other, fin:fin, prior:prior,
@@ -39315,7 +39321,7 @@ function buildDocModel(){
     return rdEk(v);   
   };
   var top=B.top||null;
-  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0);
+  var incWin=(r.incomePerShare>r.assetPerShare&&r.incomePerShare>0)&&!(r.weightWeights&&+r.weightWeights[0]===0);   // 순자산 단독이면 우위 판단 안 함(STOCK-N21)
 
   
   var summary=[];
@@ -45842,6 +45848,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var because=r2
         ? (r2.floorApplied
             ? '가중평균 '+won(r2.weightedValue)+'이 순자산 80% 하한 '+won(r2.netAssetFloor)+'보다 낮아 하한으로 결정 — 자산이 주가를 떠받치는 구조'
+            : (r2.weightWeights&&+r2.weightWeights[0]===0) ? '순자산가치 단독 평가(사업개시 3년 미만 등) — 1주 '+won(r2.assetPerShare)+' = 순자산가치'
             : (r2.incomePerShare>r2.assetPerShare
                 ? '순손익가치 '+won(r2.incomePerShare)+' > 순자산가치 '+won(r2.assetPerShare)+' — 최근 3년 이익이 주가를 끌어올림'
                 : '순자산가치 '+won(r2.assetPerShare)+' > 순손익가치 '+won(r2.incomePerShare)+' — 보유 자산이 주가를 결정'))
@@ -48715,7 +48722,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var ww=r0.weightWeights||[3,2];
       var GI=null; try{ GI=pvGrowthInheritCalc(r0,Bd); }catch(e){DIAG(e)}
       var gRows=(GI&&GI.rows)?GI.rows:[], gLast=gRows.length?gRows[gRows.length-1]:null;
-      var incWin=(r0.incomePerShare>r0.assetPerShare);
+      var incWin=(r0.incomePerShare>r0.assetPerShare)&&!(r0.weightWeights&&+r0.weightWeights[0]===0);
       var ba2=(Bd&&Bd.사업용자산)?Bd.사업용자산:null;
       var Lm={yrs:null,lim:0,age:0}; try{ Lm=pvSuccLim(Bd)||Lm; }catch(e){DIAG(e)}
       var yrsTxt=(Lm.yrs===null||Lm.yrs===undefined)?'미확인':Lm.yrs+'년';
@@ -50239,7 +50246,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var GI=null; try{ GI=pvGrowthInheritCalc(r0,Bx); }catch(e){DIAG(e)}
       var yr=function(n){ if(!GI) return null; for(var q=0;q<GI.rows.length;q++) if(GI.rows[q].y===n) return GI.rows[q]; return null; };
       var y10=yr(10), y20=yr(20);
-      var incWin=(r0.incomePerShare>r0.assetPerShare&&r0.incomePerShare>0);
+      var incWin=(r0.incomePerShare>r0.assetPerShare&&r0.incomePerShare>0)&&!(r0.weightWeights&&+r0.weightWeights[0]===0);
       var fl=(r0.assetPerShare*0.8>=r0.finalValue-1);
 
       
@@ -50266,7 +50273,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var GI=null; try{ GI=pvGrowthInheritCalc(r0,Bx); }catch(e){DIAG(e)}
       var yr=function(n){ if(!GI) return null; for(var q=0;q<GI.rows.length;q++) if(GI.rows[q].y===n) return GI.rows[q]; return null; };
       var y0=yr(0), y10=yr(10), y20=yr(20);
-      var incWin=(r0.incomePerShare>r0.assetPerShare&&r0.incomePerShare>0);
+      var incWin=(r0.incomePerShare>r0.assetPerShare&&r0.incomePerShare>0)&&!(r0.weightWeights&&+r0.weightWeights[0]===0);
       var fl=(r0.assetPerShare*0.8>=r0.finalValue-1);
       var W=function(v){ return fmt(Math.round(v))+'원'; };
 
@@ -52973,7 +52980,8 @@ var QFLOW=(function(){
     var n=+s, R=Q_RNG[k], hi=R?(R[1]||new Date().getFullYear()):null; if(n<0) return '0보다 작은 값은 넣을 수 없어요';
     if(R&&(n<R[0]||n>hi)) return (q.l||k)+' = '+R[0]+' ~ '+hi+' 사이로 넣어 주세요'; if(R&&R[2]&&n!==Math.floor(n)) return (q.l||k)+' = 정수로 넣어 주세요';
     return ''; }
-  function qLab(it){ return it.jw?'지원 거리 — '+it.jw.q:it.inv?(it.inv.from+'이 가진 '+it.inv.to+' 주식 장부가'):it.ck?String(it.ck.line||'확인 필요'):(Q[it.k]||{}).l||it.k; }
+  function ckLineNow(c){ try{ if(c&&/^p:/.test(c.key)&&window.__sevCk&&SEV.provItems){ var f=(SEV.provItems(__sevCk.inp,__sevCk.res)||[]).filter(function(x){ return x.key===c.key; })[0]; if(f&&f.line) return f.line; } }catch(e){} return c&&c.line; }   // 답한 평가기준일로 문구 다시 만듦(STOCK-N02)
+  function qLab(it){ return it.jw?'지원 거리 — '+it.jw.q:it.inv?(it.inv.from+'이 가진 '+it.inv.to+' 주식 장부가'):it.ck?String(ckLineNow(it.ck)||'확인 필요'):(Q[it.k]||{}).l||it.k; }
   function spAns(it){ var k=it.k; if(it.inv){ var v=st.inv[it.inv.key]; return v==='unk'?'모름 — 장부가 0 가정(평가액 전액 순자산 가산)':(v!=null?won(v)+'원':''); }
     if(it.ck){ var a=st.ck[it.ck.key]; if(!a) return ''; if(a.c==='unk') return '모름 — 기본값 그대로(가정)'; var o=(it.ck.opts||[]).filter(function(x){ return x.c===a.c; })[0]; return (o?o.label:a.c)+Object.keys(a.vals||{}).map(function(f){ return ' '+(String(a.vals[f]).match(/^[\d.]+$/)?won(a.vals[f]):a.vals[f]); }).join(''); } return ''; }
   function valLabel(k,v){ var q=Q[k], c=cur(k); if(v===''||v==null) return '-'; if(k==='emp'){ var y=empYears(); return String(v).split(',').map(function(x,i){ return ['올해','작년','재작년'][i]+'('+y[i]+') '+(x===''?'—':fmtN(x)+'명'); }).join(', '); } if(c.opts){ var o=c.opts.filter(function(x){ return x[0]===String(v); })[0]; if(o) return o[1]; } return String(v)+(q.t==='eok'?'억':(q.u||'')); }
@@ -53230,7 +53238,7 @@ var QFLOW=(function(){
           h.push('<button type="button" class="qlink" data-qinvunk="1">모름 — 장부가 0으로 진행(가정 표시)</button>');
           h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qinvok="1">다음</button></div>'); }
         else { var cq=sx.ck, ca=st.ck[cq.key]||{};
-          h.push('<div style="margin:8px 0;font-size:17px;font-weight:800">'+esc(cq.line)+'</div>'+(cq.why&&!(cq.prov&&cq.kind!=='yuboFloor')?'<div class="qn">'+esc(cq.why).replace(/\n/g,'<br>')+'</div>':'')+(cq.input?'<div class="qn">· '+esc(cq.input)+'</div>':'')+(cq.prov&&!/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = '+(cq.kind==='provBad'?'없음':'「2026 비상장주식평가실무」대로')+'(지금 계산 그대로)</div>':cq.kind==='yuboFloor'?'':/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = 지금 기본값(지금 계산 그대로)</div>':''));
+          h.push('<div style="margin:8px 0;font-size:17px;font-weight:800">'+esc(ckLineNow(cq))+'</div>'+(cq.why&&!(cq.prov&&cq.kind!=='yuboFloor')?'<div class="qn">'+esc(cq.why).replace(/\n/g,'<br>')+'</div>':'')+(cq.input?'<div class="qn">· '+esc(cq.input)+'</div>':'')+(cq.prov&&!/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = '+(cq.kind==='provBad'?'없음':'「2026 비상장주식평가실무」대로')+'(지금 계산 그대로)</div>':cq.kind==='yuboFloor'?'':/^yubo/.test(cq.kind)?'<div class="qn">· 안 고르거나 「모름」 = 지금 기본값(지금 계산 그대로)</div>':''));
           if(cq.kind==='yuboFloor'){ h.push('<button class="qb" style="margin-top:8px" data-qygo="1">평가액 넣는 칸으로 (부동산 시가·투자주식)</button>'); h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qcknext="1">다음</button></div>'); }
           else {
           var effL=function(o,oi){ if(!cq.prov) return ''; var vv={}; (o.f||[]).forEach(function(f){ var dv=(ca.c===o.c&&ca.vals&&ca.vals[f.k]!=null)?ca.vals[f.k]:(f.def!=null?f.def:''); vv[f.k]=dv; }); var need=(o.f||[]).some(function(f){ return !f.opt&&(vv[f.k]===''||vv[f.k]==null); });
@@ -53263,9 +53271,10 @@ var QFLOW=(function(){
         if(k==='donorAge'){ var hn0=holderName(), c00=(S.meta||{}).ceo||''; if(hn0&&c00&&nmK(hn0)!==nmK(c00)) h.push('<div class="qw">· 읽은 값 = 크레탑 대표 '+esc(c00)+' 생년월일 — 기준 주주 '+esc(hn0)+'와 다름(옆 근거 상자 별지54호 생년월일)</div>'); }
         if(c.read&&st.ans[k]===undefined) h.push('<div style="margin:6px 0">읽은 값 : <b>'+esc(c.read)+'</b>, 맞나요? <button class="qb" data-qok="1">맞아요</button></div>');
         if(c.opts) h.push('<select data-qin="1">'+c.opts.map(function(o){ return '<option value="'+esc(o[0])+'"'+(String(a)===o[0]?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>');
-        else if(q.t==='date'||q.t==='text') h.push('<label class="qu qtxt"><input data-qin="1" type="'+(q.t==='date'?'date':'text')+'" value="'+esc(a)+'" placeholder="'+esc(c.ph?'비우면 = '+c.ph:'')+'"></label>');
+        else if(q.t==='date'||q.t==='text') h.push('<label class="qu qtxt"><input data-qin="1" type="'+(q.t==='date'?'date':'text')+'" value="'+esc(a)+'" placeholder="'+esc(c.ph?(/^예 /.test(c.ph)?c.ph+(k==='evalDate'?' · 비우면 오늘':''):'비우면 = '+c.ph):'')+'"></label>');
         else { var un=q.t==='eok'?'억':(q.u||''), nc=q.u==='년'; h.push('<label class="qu"><input class="qnum" data-dec="1"'+(nc?' data-nc="1"':'')+' data-qin="1" type="text" inputmode="decimal" value="'+esc(fmtN(a,true,nc))+'" placeholder="'+esc(c.ph?'비우면 = '+c.ph:'')+'">'+(un?'<i>'+esc(un)+'</i>':'')+'</label>'); }
-        h.push('<button type="button" class="qlink" data-qdef="1">기본값으로 두기'+(c.ph?' ('+esc(c.ph.slice(0,24))+')':'')+'</button>');
+        var dfl=k==='evalDate'?' (오늘 '+(function(){ var t=new Date(); return t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2); })()+')':(c.ph&&!/^예 /.test(c.ph)?' ('+c.ph.slice(0,24)+')':'');
+        h.push('<button type="button" class="qlink" data-qdef="1">기본값으로 두기'+esc(dfl)+'</button>');
         h.push('<div class="qnav"><button class="qb" data-qback="1">뒤로</button><button class="qb qgo" data-qans="1">다음</button></div>');
         evWrap(h,h2,it);
       }
@@ -57868,7 +57877,7 @@ window.JWENG=module.exports;
       for (var i = 0; i < L.length; i++) { var el = L[i]; if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || (el.id && document.querySelector('label[for="' + el.id + '"]')) || el.closest('label')) continue;
         var box = el.closest('#pkWz,#isvQ'), q = box && box.querySelector('.pk-wq'); if (q && q.textContent) el.setAttribute('aria-label', q.textContent.replace(/\s+/g, ' ').trim().slice(0, 100)); }
       var R = document.querySelectorAll('#isvR,#pkWz .pk-wr'); for (var j = 0; j < R.length; j++) if (!R[j].hasAttribute('aria-live')) R[j].setAttribute('aria-live', 'polite');
-      var ir = document.getElementById('isvR'), wr = document.querySelectorAll('#pkWz .pk-wr:not(.ng)'), at = ir && ir.children.length && !ir.querySelector('.err') ? ir : wr.length ? wr[wr.length - 1] : null;
+      var ir = document.getElementById('isvR'), wr = [].filter.call(document.querySelectorAll('#pkWz .pk-wr'), function (x) { var t = x.querySelector('.pk-wr1'); return !x.classList.contains('pk-wst') && !(x.classList.contains('ng') && t && /^(입력 확인|계산 못 함)/.test(t.textContent.trim())); }), at = ir && ir.children.length && !ir.querySelector('.err') ? ir : wr.length ? wr[wr.length - 1] : null;
       if (at && !(at.parentNode && at.parentNode.querySelector('.dmi-tail'))) { var tl = document.createElement('div'); tl.className = 'dmi-tail noprint'; tl.style.cssText = 'display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px 0';
         tl.innerHTML = '<button type="button" data-dmit="print" style="font:inherit;font-size:15px;padding:8px 14px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer">결과 인쇄 · PDF로 저장</button><button type="button" data-dmit="link" style="font:inherit;font-size:15px;padding:8px 14px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer">이 계산기 주소 복사</button>';
         if (at === ir) ir.appendChild(tl); else at.parentNode.insertBefore(tl, at.nextSibling); }
@@ -57913,10 +57922,12 @@ window.JWENG=module.exports;
     if (r.v != null) { el.value = r.v; numMsg(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); } else numMsg(el, r.err);
   }, true);
   window.addEventListener('beforeinput', function (e) {
-    var el = e.target; if (!el || el.tagName !== 'INPUT' || el.type !== 'number' || typeof e.data !== 'string' || e.inputType === 'insertFromPaste') return;
-    if (/[eE,+]/.test(e.data)) { e.preventDefault(); numMsg(el, e.data === ',' ? '쉼표 없이 숫자만 넣어 주세요(예 1234567)' : '숫자만 넣어 주세요(예 12.5)'); }
-    else numMsg(el, '');
+    var el = e.target; if (el && el.__cm && /^delete/.test(e.inputType || '')) { el.__cm = 0; numMsg(el, ''); }
+    if (!el || el.tagName !== 'INPUT' || el.type !== 'number' || typeof e.data !== 'string' || e.inputType === 'insertFromPaste') return;
+    if (/[eE,+]/.test(e.data)) { e.preventDefault(); if (e.data === ',' && el.value !== '') el.__cm = 1; numMsg(el, e.data === ',' ? '쉼표는 넣지 않았어요 — 지금 숫자가 맞는지 봐 주세요 · 소수점은 점(.)으로(예 1.5) · 천 단위 쉼표는 없어도 돼요' : '숫자만 넣어 주세요(예 12.5)'); }
+    else if (!el.__cm) numMsg(el, '');
   }, true);
+  window.addEventListener('input', function (e) { var el = e.target; if (el && el.__cm && el.tagName === 'INPUT' && el.value === '') { el.__cm = 0; numMsg(el, ''); } }, true);
   function start() {
     addCss(); scan(document.documentElement);
     try {
