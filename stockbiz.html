@@ -19259,23 +19259,41 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       '</div><div class="jn-mixi"><label class="jn-ck"><input type="checkbox" id="jqSme"' + (o.sme === false ? '' : ' checked') + '>중소기업</label><label class="jn-ck"><input type="checkbox" id="jqMx"' + (o.mx === false ? '' : ' checked') + '>최대주주 주식</label></div>' +
       '<div class="jn-alt"><button type="button" id="jqGo">1주 값 계산</button></div><div id="jqOut">' + (o.out || '') + '</div></details>'; }
   var QK = {};
+  /* STOCKBIZ-N21·N22 — 전각 「５」·「1,5」·빈 해를 말없이 빼던 것: 전각은 바꿔 넣고, 쉼표 자리가 이상하거나 숫자가 아니면 칸 이름과 함께 막고, 빈 해는 어떻게 셌는지 알리고 고르게 함 */
+  var QKL = { jqSh: ['발행주식 수', '주'], jqNa: ['순자산', '억'], jqI1: ['작년 순이익', '억'], jqI2: ['2년 전 순이익', '억'], jqI3: ['3년 전 순이익', '억'], jqRe: ['부동산 비율', '%'] };
+  function qkNorm(id) { var e = $(id), v = String(e.value == null ? '' : e.value), u = QKL[id][1];
+    var z = v.replace(/[\uFF10-\uFF19\uFF0E\uFF0C\uFF0D]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/\u2212/g, '-').replace(/\s+/g, '');
+    z = u === '억' ? z.replace(/억원?$/, '') : u === '%' ? z.replace(/%$/, '') : z.replace(/주$/, '');
+    if (z !== v) e.value = z; return z; }
+  function qkErr(id, z) { var L = QKL[id][0];
+    if (z === '') return '';
+    if (/,/.test(z) && !/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(z)) return L + ' 「' + z + '」 — 쉼표 자리가 이상해요' + (QKL[id][1] === '억' ? '(1.5억이면 1.5, 15억이면 15)' : '') + ', 소수는 점(.)으로 넣어 주세요';
+    if (num(z) == null) return L + ' 「' + z + '」 — 숫자만 넣어 주세요' + (QKL[id][1] === '억' ? '(억 단위, 예 5.5)' : '');
+    if (id === 'jqRe' && (num(z) < 0 || num(z) > 100)) return L + ' 칸은 0~100% 사이로 넣어 주세요';
+    return ''; }
   function runQuick() {
     var g = function (id) { return num($(id).value); }, sh = g('jqSh'), na = g('jqNa');
+    var EQ = ['jqSh', 'jqNa', 'jqI1', 'jqI2', 'jqI3', 'jqRe'].map(function (id) { return qkErr(id, qkNorm(id)); }).filter(Boolean); sh = g('jqSh'); na = g('jqNa');
+    if (EQ.length) { ['jqSh', 'jqNa', 'jqI1', 'jqI2', 'jqI3', 'jqRe'].forEach(function (id) { QK[id] = $(id).value; }); QK.open = true; QK.out = EQ.map(function (m) { return '<div class="jn-m jn-bad">' + esc(m) + '</div>'; }).join(''); $('jqOut').innerHTML = QK.out; return; }
     ['jqSh', 'jqNa', 'jqI1', 'jqI2', 'jqI3', 'jqRe'].forEach(function (id) { QK[id] = $(id).value; }); QK.sme = $('jqSme').checked; QK.mx = $('jqMx').checked; QK.open = true;
     if (!(sh > 0) || na == null) { QK.out = '<div class="jn-m jn-bad">발행주식 수와 순자산을 넣어 주세요</div>'; $('jqOut').innerHTML = QK.out; return; }
     if (window.TCBIG) { var bq = TCBIG.many('jq', [['jqNa', '순자산'], ['jqI1', '작년 순이익'], ['jqI2', '2년 전 순이익'], ['jqI3', '3년 전 순이익']].map(function (x) { var v = g(x[0]); return { lab: x[1], won: v == null ? 0 : Math.abs(v) * 1e8 }; }), '억', '1주 값 계산'); if (bq) { QK.out = '<div class="jn-m jn-bad">' + esc(bq) + '</div>'; $('jqOut').innerHTML = QK.out; return; } }
     var inc = [g('jqI1'), g('jqI2'), g('jqI3')].map(function (v) { return v == null ? '' : Math.round(v * 1e8); });
-    var re = g('jqRe'), R;
-    try { R = TaxEngine.valuateShare(qkParams(sh, na, [g('jqI1'), g('jqI2'), g('jqI3')], re, QK.sme, QK.mx)); } catch (e) { R = { error: e.message }; }   
+    var re = g('jqRe'), R, I3 = [g('jqI1'), g('jqI2'), g('jqI3')], BL = ['작년', '2년 전', '3년 전'].filter(function (x, i) { return I3[i] == null; }), bm = BL.length ? (QK.blank || 'skip') : '';
+    if (bm === 'zero') I3 = I3.map(function (v) { return v == null ? 0 : v; });
+    var PQ = qkParams(sh, na, I3, re, QK.sme, QK.mx); if (bm === 'na') { PQ.forceNetAssetOnly = true; PQ.goodwill = { liquidation: false, newBiz: true, deficit3: false }; }
+    try { R = TaxEngine.valuateShare(PQ); } catch (e) { R = { error: e.message }; }   
     if (!R || R.error) { QK.out = '<div class="jn-m jn-bad">' + esc((R && R.error) || '계산 못 함') + '</div>'; $('jqOut').innerHTML = QK.out; return; }
     QK.per = R.finalValue; QK.sh = sh; QK.bs = bsOf(R);
-    QK.out = '<table><tr><td>1주 값</td><td class="n"><b>' + esc(won(R.finalValue)) + '</b></td></tr><tr><td>회사 전체(1주 × 주식 수)</td><td class="n">' + esc(eokTxt(R.finalValue * R.effectiveShares)) + '</td></tr>' +
+    var bTx = { skip: BL.length === 3 ? '순이익 3해가 모두 빈칸이라 순자산가치로만 계산했어요' : '빈 해(' + BL.join('·') + ')는 빼고 넣은 해만으로 순손익을 평균했어요', zero: '빈 해(' + BL.join('·') + ')는 순이익 0원(손실·무이익)으로 셌어요', na: '사업 3년 미만으로 보고 순자산가치로만 평가했어요(상증령 §54④2호)' };
+    var bHtml = bm ? '<div class="jn-m jn-bad">⚠ ' + esc(bTx[bm]) + ' — 맞는 쪽을 골라 주세요</div><div class="jn-alt">' + [['skip', '빈 해 빼고'], ['zero', '빈 해 = 0(손실·무이익)'], ['na', '사업 3년 미만 → 순자산가치로만']].map(function (o) { return '<button type="button" data-jqb="' + o[0] + '"' + (o[0] === bm ? ' disabled' : '') + '>' + esc(o[1]) + (o[0] === bm ? ' ✓' : '') + '</button>'; }).join(' ') + '</div>' : '';
+    QK.out = bHtml + '<table><tr><td>1주 값</td><td class="n"><b>' + esc(won(R.finalValue)) + '</b></td></tr><tr><td>회사 전체(1주 × 주식 수)</td><td class="n">' + esc(eokTxt(R.finalValue * R.effectiveShares)) + '</td></tr>' +
       '<tr><td>1주 순손익가치</td><td class="n">' + esc(won(R.incomePerShare)) + '</td></tr><tr><td>1주 순자산가치</td><td class="n">' + esc(won(R.assetPerShare)) + '</td></tr>' +
       '<tr><td>평가 방법</td><td style="text-align:right">' + esc(String(R.method || '')) + (R.floorApplied ? ', 순자산 80% 하한' : '') + (R.premiumApplied ? ', 최대주주 할증' : '') + '</td></tr></table>' +
       '<div class="jn-m">가정 : 세무조정, 부동산 시가 평가 없이 자본총계 = 순자산, 순이익 = 그대로, 자료를 넣으면 아래에서 정확히</div>' +
       (ST ? '<div class="jn-alt"><button type="button" id="jqPut">고객 정보에 1주 값 넣기</button></div>' : '');
     $('jqOut').innerHTML = QK.out; bindQ(); }
-  function bindQ() { var p = $('jqPut'); if (p) p.onclick = function () { var c = get() || { props: [] }; c.price = QK.per; c.issued = QK.sh; c.basis = bsTxt(QK.bs, QK.per); c.src = '세무조정 주식평가 탭 숫자로 먼저(가정 : 세무조정, 부동산 시가 평가 없이 자본총계 = 순자산)'; c.holders = []; c.shWho = ''; c.coName = ''; c.evalDate = ''; put(c); p.textContent = '넣었어요 — 고객 정보 1주 ' + won(QK.per); }; }
+  function bindQ() { [].forEach.call(document.querySelectorAll('#jqOut [data-jqb]'), function (b) { b.onclick = function () { QK.blank = b.getAttribute('data-jqb'); runQuick(); }; }); var p = $('jqPut'); if (p) p.onclick = function () { var c = get() || { props: [] }; c.price = QK.per; c.issued = QK.sh; c.basis = bsTxt(QK.bs, QK.per); c.src = '세무조정 주식평가 탭 숫자로 먼저(가정 : 세무조정, 부동산 시가 평가 없이 자본총계 = 순자산)'; c.holders = []; c.shWho = ''; c.coName = ''; c.evalDate = ''; put(c); p.textContent = '넣었어요 — 고객 정보 1주 ' + won(QK.per); }; }
   ADD.push(function (t) {
     if (t !== 'stockbiz' || typeof TaxEngine === 'undefined' || $('jnQuick')) return; var root = $('pkRoot'); if (!root || !root.parentNode) return; css();
     var d = document.createElement('div'); d.innerHTML = quickHtml(QK); root.parentNode.insertBefore(d.firstChild, root);
