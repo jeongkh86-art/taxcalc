@@ -2435,7 +2435,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     else {
       var inp = '';
       if (s.t === 'd') inp = '<input type="date" data-pkwi="0" value="' + esc(v || '') + '">' + (uk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + uk + '」</div>' : '');
-      if (s.t === 'm') inp = '<div class="pk-wm"><input type="number" inputmode="decimal" min="0" step="any" data-pkwi="0" value="' + esc(v == null ? '' : isEok(s) ? manToEok(v) : v) + '" placeholder=""><span>' + (isEok(s) ? '억' : '만원') + '</span></div><div class="pk-we" id="pkWe">' + manTxt(v) + '</div>' + (uk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + uk + '」</div>' : '');   
+      if (s.t === 'm') inp = '<div class="pk-wm"><input type="text" inputmode="decimal" data-pkwi="0" value="' + esc(v == null ? '' : isEok(s) ? manToEok(v) : v) + '" placeholder=""><span>' + (isEok(s) ? '억' : '만원') + '</span></div><div class="pk-we" id="pkWe">' + manTxt(v) + '</div>' + (uk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + uk + '」</div>' : '');   
       if (s.t === 'n') inp = '<div class="pk-wm"><input type="number" inputmode="decimal" min="0" step="0.01" data-pkwi="0" value="' + esc(v == null ? '' : v) + '" placeholder=""><span>㎡</span></div>' + (uk ? '<div class="pk-wbl">빈칸으로 [다음] = 「' + uk + '」</div>' : '');
       h += '<div class="pk-wi">' + inp + '</div><div class="pk-wn"><button type="button" class="pk-go" data-pkwn="1">다음</button>' + (uk ? '<button type="button" class="pk-wz0" data-pkwu="1">' + uk + '</button>' : '') + '</div><div class="pk-wer" id="pkWer"></div>';
     }
@@ -2555,12 +2555,25 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       var ld = new Date(Date.UTC(y, m, 0)).getUTCDate(); if (d < 1 || d > ld) return y + '년 ' + m + '월에는 ' + d + '일이 없어요(' + ld + '일까지)' + tail; }
     if (g.length && g.length < 8) return '지금 ' + g.length + '자리예요 — 연도 4자리 + 월·일 2자리씩 8자리로 넣어 주세요(예 2012년 2월 2일 = 20120202)' + tail;
     return '날짜를 숫자 8자리로 넣어 주세요(예 20150302)' + tail; }
+  function korMan(x, eokF) {
+    x = String(x == null ? '' : x).replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/\s+/g, '');
+    if (x === '') return '';
+    if (/^[-\u2212\u2013]/.test(x)) return { neg: 1 };
+    var w = /원$/.test(x); x = x.replace(/원$/, '');
+    if (/^(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?$/.test(x) && x !== '' && x !== '.') { if (w) return Math.round(+x.replace(/,/g, '')) / 1e4; return eokF ? eokToMan(x.replace(/,/g, '')) : +x.replace(/,/g, ''); }
+    x = x.replace(/,/g, ''); if (!/^((\d*\.?\d+)?(조|억|만|천|백))+(\d*\.?\d+)?$/.test(x)) return NaN;
+    var t = 0, sec = 0, n = null, big = 0, re = /(\d*\.?\d+)|(조|억|만|천|백)/g, m, U = { '조': 1e12, '억': 1e8, '만': 1e4, '천': 1e3, '백': 1e2 };
+    while ((m = re.exec(x))) { if (m[1]) { n = +m[1]; continue; } var u = U[m[2]];
+      if (u < 1e4) { sec += (n == null ? 1 : n) * u; } else { t += (sec + (n == null ? (sec ? 0 : 1) : n)) * u; sec = 0; big = Math.max(big, u); } n = null; }
+    var rest = sec + (n || 0); if (rest) t += big >= 1e8 ? rest * 1e4 : rest;
+    return Math.round(t) / 1e4;
+  }
   function readIn() {
     var s = step(W.cur), uk = UNK(s), x = ($('pkWz').querySelector('[data-pkwi="0"]') || {}).value; x = x == null ? '' : String(x).trim();
     
     var f9 = $('pkWz').querySelector('[data-pkwi="0"]'), r9 = ''; try { r9 = f9 ? String(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(f9)).trim() : ''; } catch (e9) {}
     if (s.t === 'd' && x === '' && r9 !== '') return { err: dErr(r9) };
-    if (s.t === 'm' && isEok(s) && x !== '') { var mm = eokToMan(x); if (isNaN(mm)) return { err: '숫자로 넣어 주세요(억 · 예 1.29)' }; x = String(mm); }   
+    if (s.t === 'm' && x !== '') { var km = korMan(x, isEok(s)); if (km && km.neg) return { err: '0보다 큰 금액으로 넣어 주세요 — 빼기(−) 없이' }; if (typeof km !== 'number' || isNaN(km)) return { err: isEok(s) ? '숫자로 넣어 주세요(억 · 예 1.29 또는 1억 2,900만)' : '숫자로 넣어 주세요(만원 · 예 1500 또는 1천5백만)' }; x = String(km); }   
     if (s.t === 'd' && x === '' && uk) return { v: '' };   
     if (s.t === 'd') { if (!/^\d{4}-\d{2}-\d{2}$/.test(x)) return { err: '날짜를 숫자 8자리로 넣어 주세요(예 20261130)' + (uk ? '' : ' — 신고기한, 적용 세율(시행일) 판정에 꼭 필요해요') + '' };
       
@@ -2602,7 +2615,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     if (d.pkxp) { xp(!XP); var r0 = XP ? $('tabs') : $('pkRoot'); if (r0) r0.scrollIntoView({ block: 'start' }); return; }
     if (d.pkspx) { spxSet(d.pkspx, !SPXS[d.pkspx]); return; }
   });
-  document.addEventListener('input', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined) return; var s = step(W.cur); if (s && s.t === 'm' && $('pkWe')) $('pkWe').textContent = manTxt(isEok(s) ? eokToMan(t.value) : t.value); if ($('pkWer')) $('pkWer').textContent = ''; }, true);
+  document.addEventListener('input', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined) return; var s = step(W.cur); if (s && s.t === 'm' && $('pkWe')) $('pkWe').textContent = (function (r) { return typeof r === 'number' && !isNaN(r) ? manTxt(r) : ''; })(korMan(t.value, isEok(s))); if ($('pkWer')) $('pkWer').textContent = ''; }, true);
   
   document.addEventListener('beforeinput', function (e) { var t = e.target; if (!t || !t.dataset || t.dataset.pkwi === undefined || !e.data || e.data.indexOf(',') < 0) return; var s = step(W.cur); if (!s || s.t !== 'm' || !isEok(s)) return; e.preventDefault(); if ($('pkWer')) $('pkWer').textContent = '억 칸은 쉼표 없이 넣어 주세요 — 소수는 점(.)으로(예 5.5억)'; }, true);
   document.addEventListener('keydown', function (e) { var t = e.target; if (e.key !== 'Enter' || !t || !t.dataset || t.dataset.pkwi === undefined) return; e.preventDefault(); var b = $('pkWz').querySelector('[data-pkwn]'); if (b) b.click(); }, true);
@@ -2810,7 +2823,7 @@ if (typeof module !== 'undefined') module.exports = ACQ;
       for (var i = 0; i < L.length; i++) { var el = L[i]; if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || (el.id && document.querySelector('label[for="' + el.id + '"]')) || el.closest('label')) continue;
         var box = el.closest('#pkWz,#isvQ'), q = box && box.querySelector('.pk-wq'); if (q && q.textContent) el.setAttribute('aria-label', q.textContent.replace(/\s+/g, ' ').trim().slice(0, 100)); }
       var R = document.querySelectorAll('#isvR,#pkWz .pk-wr'); for (var j = 0; j < R.length; j++) if (!R[j].hasAttribute('aria-live')) R[j].setAttribute('aria-live', 'polite');
-      var ir = document.getElementById('isvR'), wr = document.querySelectorAll('#pkWz .pk-wr:not(.ng)'), at = ir && ir.children.length && !ir.querySelector('.err') ? ir : wr.length ? wr[wr.length - 1] : null;
+      var ir = document.getElementById('isvR'), wr = [].filter.call(document.querySelectorAll('#pkWz .pk-wr'), function (x) { var t = x.querySelector('.pk-wr1'); return !x.classList.contains('pk-wst') && !(x.classList.contains('ng') && t && /^(입력 확인|계산 못 함)/.test(t.textContent.trim())); }), at = ir && ir.children.length && !ir.querySelector('.err') ? ir : wr.length ? wr[wr.length - 1] : null;
       if (at && !(at.parentNode && at.parentNode.querySelector('.dmi-tail'))) { var tl = document.createElement('div'); tl.className = 'dmi-tail noprint'; tl.style.cssText = 'display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px 0';
         tl.innerHTML = '<button type="button" data-dmit="print" style="font:inherit;font-size:15px;padding:8px 14px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer">결과 인쇄 · PDF로 저장</button><button type="button" data-dmit="link" style="font:inherit;font-size:15px;padding:8px 14px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer">이 계산기 주소 복사</button>';
         if (at === ir) ir.appendChild(tl); else at.parentNode.insertBefore(tl, at.nextSibling); }
@@ -2855,10 +2868,12 @@ if (typeof module !== 'undefined') module.exports = ACQ;
     if (r.v != null) { el.value = r.v; numMsg(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); } else numMsg(el, r.err);
   }, true);
   window.addEventListener('beforeinput', function (e) {
-    var el = e.target; if (!el || el.tagName !== 'INPUT' || el.type !== 'number' || typeof e.data !== 'string' || e.inputType === 'insertFromPaste') return;
-    if (/[eE,+]/.test(e.data)) { e.preventDefault(); numMsg(el, e.data === ',' ? '쉼표 없이 숫자만 넣어 주세요(예 1234567)' : '숫자만 넣어 주세요(예 12.5)'); }
-    else numMsg(el, '');
+    var el = e.target; if (el && el.__cm && /^delete/.test(e.inputType || '')) { el.__cm = 0; numMsg(el, ''); }
+    if (!el || el.tagName !== 'INPUT' || el.type !== 'number' || typeof e.data !== 'string' || e.inputType === 'insertFromPaste') return;
+    if (/[eE,+]/.test(e.data)) { e.preventDefault(); if (e.data === ',' && el.value !== '') el.__cm = 1; numMsg(el, e.data === ',' ? '쉼표는 넣지 않았어요 — 지금 숫자가 맞는지 봐 주세요 · 소수점은 점(.)으로(예 1.5) · 천 단위 쉼표는 없어도 돼요' : '숫자만 넣어 주세요(예 12.5)'); }
+    else if (!el.__cm) numMsg(el, '');
   }, true);
+  window.addEventListener('input', function (e) { var el = e.target; if (el && el.__cm && el.tagName === 'INPUT' && el.value === '') { el.__cm = 0; numMsg(el, ''); } }, true);
   function start() {
     addCss(); scan(document.documentElement);
     try {
