@@ -128,7 +128,11 @@ html.fwait body{visibility:hidden}
   <details class="why"><summary>계산 방법, 가정</summary><ul class="lead">
     <li>세금 계산은 이 사이트 개별 세금 탭(취득세, 종부세·재산세, 양도세, 상속·증여세) 계산 엔진을 그대로 씀 · 이 화면에 새 계산식 없음</li>
     <li>시세 = 취득가액에서 해마다 「시세 상승률」만큼 오른다고 봄 · 공시가격(시가표준액) = 시세 × 「공시가격 비율」</li>
-    <li>보유세 = 해마다 6월 1일 공시가격으로 재산세·종부세 계산 · 지난 해도 2026년 세법으로 계산(그 해 실제 세법·공시가격과 다를 수 있음)</li>
+    <li>보유세 = 해마다 6월 1일 공시가격으로 재산세·종부세 계산</li>
+    <li>세법 = 단계마다 그 날짜(해)의 세법 · 2027년부터 = 「앞으로 해 세법」에서 고른 기준(기본 = 2026.12.2. 국회 통과 개정법, 공포 전 · 시행일대로)</li>
+    <li>개정법이 바꾸는 것 : 양도세(2027·2028년 조정지역 다주택 중과 낮춤, 2028년부터 장기보유특별공제 바뀜), 종부세(2027년분, 2028년분~ 세율·공제) · 취득세(지방세법)·상속세는 이번 개정에서 이 화면 항목이 바뀌지 않음</li>
+    <li>마지막 개정 뒤 해(2029년~) = 마지막으로 정해진 세법 그대로 씀</li>
+    <li>2026년 전 해(예 2016년 취득, 그 뒤 보유세) = 엔진에 지난 해 세율 표가 없어 2026년 세법으로 계산, 화면에 「표 없음」으로 표시 · 실제 낸 세금과 다를 수 있음</li>
     <li>양도 후 상속 = 부모가 팔고 양도세 낸 현금을 운용하다 상속 · 현금은 금융재산 상속공제 받음</li>
     <li>상속 후 양도 = 상속인이 법정상속분(배우자 1.5 : 자녀 1)대로 물려받아 뒤에 팖 · 상속인 취득가액 = 상속 평가액 · 세율 정할 보유기간 = 부모 취득일부터</li>
     <li>배우자 상속공제 = 법정상속분만큼 · 장례비 500만원</li>
@@ -164,6 +168,7 @@ html.fwait body{visibility:hidden}
       <div class="fld"><label for="kids">자녀 수</label><input id="kids" inputmode="numeric" value="2"></div>
       <div class="fld"><label for="other">그 밖 상속재산(억원)</label><input id="other" inputmode="decimal" value="10"></div>
       <div class="fld" data-k="house"><label for="hOther">상속인 각자 가진 다른 집</label><select id="hOther"><option value="0">없음</option><option value="1">1채</option><option value="2">2채</option></select></div>
+      <div class="fld"><label for="law">앞으로 해 세법(2027년~)</label><select id="law"><option value="reform">개정법 시행일대로(2026.12.2. 국회 통과)</option><option value="cur">현행법 그대로(개정 빼고)</option></select></div>
       <div class="fld"><label for="val">상속 평가</label><select id="val"><option value="mv">시가(매매사례가액 등)</option><option value="std">공시가격(시가 없을 때)</option></select></div>
     </div>
   </div>
@@ -6335,6 +6340,7 @@ var FLOW = (function () {
     S.r = Math.max(0, Math.min(20, n(raw.r, 2.5))) / 100;
     S.sc = Math.max(0, Math.min(10, n(raw.sc, 0.5))) / 100;
     S.landR = Math.max(0, Math.min(100, n(raw.landR, 70))) / 100;
+    S.law = raw.law === 'cur' ? 'cur' : 'reform';
     S.first = raw.first === 'inh' ? 'inh' : 'sale';
     S.T1 = addM(S.acqDate, Math.round(S.N * 12));
     S.T2 = addM(S.T1, Math.round(S.M * 12));
@@ -6343,44 +6349,50 @@ var FLOW = (function () {
 
   /* 6월 1일(보유세 과세기준일)마다 한 번 — 가진 기간 [from, to) 안 6월 1일 목록 */
   function jun1s(from, to) { var L = [], y = +from.slice(0, 4); for (; y <= +to.slice(0, 4); y++) { var d = y + '-06-01'; if (d >= from && d < to) L.push(d); } return L; }
-  function jbsYear(cy) { var on = false; try { on = !!JBS.lawOn(); } catch (e) { } return on ? Math.min(2030, Math.max(2026, cy)) : 2026; }
-
-  /* 보유세 한 해 — 사람 한 명, 지분 sh */
+  /* 해마다 그 해 세법 — 종부세·재산세 엔진 JBS.yearly 한 해씩(그 해 규칙 : 현행 2026, 통과안 2027년분, 2028년분~) · 2026년 전 해 = 엔진에 지난 해 표 없음 → 2026년 세법 */
+  function lawLab(S, y, kind) {
+    if (y < 2026) return '2026년 세법(' + y + '년 세법 표 없음)';
+    if (kind === 'inh') return y + '년 상속개시 · 현행 상증법(이번 개정은 가업상속만 바뀜)';
+    if (kind === 'acq') return y + '년 취득 · 현행 지방세법';
+    if (S.law === 'cur' || y < 2027) return y + '년 · 현행법' + (y > 2026 ? '(개정 빼고 계산)' : '');
+    return y + '년 · 개정법(2026.12.2. 국회 통과, 공포 전)';
+  }
   function holdOne(S, P, sh, cy, o) {
-    var yr = jbsYear(cy);
-    if (S.kind === 'house') { var r = JBS.calc0({ owner: '개인', one: !!o.one, houses: [{ price: P, share: sh }], age: o.age || 0, hold: o.hold || 0 }, yr); return { amt: fl(r.hold.total), jbs: fl(r.pay), prop: fl(r.hold.prop + r.hold.city + r.hold.edu), one: r.one }; }
-    var l = JBS.land({ sep: P * S.landR * sh, bldg: P * (1 - S.landR) * sh }, yr); return { amt: fl(l.hold), jbs: fl(l.pay || 0), prop: fl(l.hold - (l.pay || 0)), one: false };
+    var inp = S.kind === 'house' ? { owner: '개인', one: !!o.one, houses: [{ price: P, share: sh }], age: o.age || 0, hold: o.hold || 0, resid: o.resid || 0 } : { owner: '개인', houses: [], sep: P * S.landR * sh, bldg: P * (1 - S.landR) * sh };
+    var r = JBS.yearly(inp, { start: cy, years: 1, g: 0, gb: 0, mode: S.law, reformStart: 2027 }).rows[0];
+    return { amt: fl(r.total), jbs: fl((r.jbsPay || 0) + (r.agri || 0)), rule: cy < 2026 ? '2026년 세법(' + cy + '년 표 없음)' : (r.rule === 2026 ? (cy >= 2027 ? '현행법(' + (S.law === 'cur' ? '개정 빼고' : '2026년 규칙') + ')' : '현행법') : '개정법 ' + r.rule + '년분' + (r.rule === 2028 && cy > 2028 ? '~' : '')) };
   }
 
   function stAcq(S) {
     var A = { kind: S.kind === 'house' ? 'house' : 'land', cause: 'buy', owner: 'person', price: S.acq, std: fl(S.acq * S.ratio), mv: S.acq, share: 100, date: S.acqDate, cap: S.cap, adj: S.adj, area: S.area, nH: S.kind === 'house' ? S.pCnt - 1 : 0 };
     var o = ACQ.calc(A); if (o.err) return { err: '취득세 : ' + [].concat(o.err).join(', ') };
-    return { id: 'acq', tax: '취득세', who: '부모', when: S.acqDate, amt: t10(o), base: S.acq, inp: A, raw: o,
+    return { id: 'acq', tax: '취득세', who: '부모', when: S.acqDate, amt: t10(o), base: S.acq, inp: A, raw: o, law: lawLab(S, +S.acqDate.slice(0, 4), 'acq'),
       lines: ['취득가액 ' + eok(S.acq) + ' · ' + (S.kind === 'house' ? '주택 ' + S.pCnt + '채째' + (S.adj ? ' · 조정대상지역' : '') : '상가·건물 4%') , (o.why || []).slice(0, 2).join(' · ')].filter(Boolean) };
   }
   function stHoldP(S) {
     var L = jun1s(S.acqDate, S.T1), sum = 0, jb = 0, rows = [];
-    L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), h = holdOne(S, P, 1, +d.slice(0, 4), { one: S.pCnt === 1, age: Math.floor(S.age + t), hold: Math.floor(t) }); sum += h.amt; jb += h.jbs; rows.push({ d: d, P: P, amt: h.amt, jbs: h.jbs }); });
-    return { id: 'hold', tax: '보유세(재산세·종부세)', who: '부모', when: S.acqDate + ' ~ ' + S.T1, amt: sum, rows: rows,
+    L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), h = holdOne(S, P, 1, +d.slice(0, 4), { one: S.pCnt === 1, age: Math.floor(S.age + t), hold: Math.floor(t), resid: Math.floor(Math.min(t, S.res)) }); sum += h.amt; jb += h.jbs; rows.push({ d: d, P: P, amt: h.amt, jbs: h.jbs, rule: h.rule }); });
+    return { id: 'hold', tax: '보유세(재산세·종부세)', who: '부모', when: S.acqDate + ' ~ ' + S.T1, amt: sum, rows: rows, law: '해마다 그 해 세법(아래 표 「세법」 칸)',
       lines: [L.length + '번(해마다 6월 1일) · 공시가격 = 시세 × ' + Math.round(S.ratio * 100) + '%', '그중 종부세·농특세 ' + eok(jb) + (S.kind === 'house' ? (S.pCnt === 1 ? ' · 1세대 1주택(12억 공제, 나이·보유 세액공제)' : ' · ' + S.pCnt + '주택(이 집 몫만 계산)') : ' · 토지 ' + Math.round(S.landR * 100) + '%(별도합산), 나머지 건물')] };
   }
   function cgtIn(S, sale, acq, exp, acqDate, saleDate, cnt, resY, inh) {
     var X = { kind: S.kind === 'house' ? 'house' : 'land', sale: rd(sale), acq: rd(acq), exp: rd(exp), acqDate: acqDate, saleDate: saleDate, efile: true, unreg: false, transit: false };
     if (S.kind === 'house') { X.count = cnt; X.temp2 = false; X.resY = Math.floor(resY); X.resM = Math.round((resY % 1) * 12); X.adjSale = S.adj; X.adjAcq = S.adj && !inh && acqDate >= '2017-08-03'; X.whole = rd(sale); }
     if (inh) X.hold = { kind: 'inh', decAcqD: S.acqDate };
+    X.reform26 = S.law === 'reform'; X._noPassed = true;
     return X;
   }
   function stSaleP(S, acqTax) {
     var V = grow(S.acq, S.g, S.N), sc = fl(V * S.sc), X = cgtIn(S, V, S.acq, acqTax + sc, S.acqDate, S.T1, S.pCnt, S.res, false), o = HTX.calc(X);
     if (o.err && o.err.length) return { err: '양도세 : ' + [].concat(o.err).join(', ') };
     var r = o.res || {}, amt = cgtAmt(o);
-    return { id: 'sale', tax: '양도세', who: '부모', when: S.T1, amt: amt, sale: V, sc: sc, inp: X, raw: o,
+    return { id: 'sale', tax: '양도세', who: '부모', when: S.T1, amt: amt, law: lawLab(S, +S.T1.slice(0, 4), 'sale'), sale: V, sc: sc, inp: X, raw: o,
       lines: ['양도가액 ' + eok(V) + ' − 취득가액 ' + eok(S.acq) + ' − 필요경비 ' + eok(acqTax + sc), '필요경비 = 취득세 ' + eok(acqTax) + ' + 매도 비용 ' + eok(sc) + '(양도가액의 ' + (Math.round(S.sc * 1000) / 10) + '%)', cgtWhy(r), r.lt && r.lt.pct ? '장기보유특별공제 ' + r.lt.pct + '%' : ''].filter(Boolean) };
   }
   function shares(S) { var w = (S.spouse ? 1.5 : 0) + S.kids, L = []; if (S.spouse) L.push({ who: '배우자', sh: 1.5 / w }); for (var i = 0; i < S.kids; i++) L.push({ who: '자녀' + (S.kids > 1 ? i + 1 : ''), sh: 1 / w }); return L; }
   function stInh(S, estateAsset, fin, when, label) {
     var I = { estate: rd(estateAsset + S.other), debts: 0, spouse: S.spouse, financial: rd(fin), kids: S.kids, house: 0 }, o = IGTC.inherit(I);
-    return { id: 'inh', tax: '상속세', who: '상속인', when: when, amt: inhAmt(o), inp: I, raw: o,
+    return { id: 'inh', tax: '상속세', who: '상속인', when: when, amt: inhAmt(o), law: lawLab(S, +when.slice(0, 4), 'inh'), inp: I, raw: o,
       lines: [label + ' ' + eok(estateAsset) + (S.other ? ' + 그 밖 재산 ' + eok(S.other) : '') + ' = 상속재산 ' + eok(I.estate),
         '공제: ' + (o.lumpUsed ? '일괄 ' : '인적 ') + eok(o.personalDeduction || 0) + (o.spouseDeduction ? ' · 배우자 ' + eok(o.spouseDeduction) : '') + (o.financialDeduction ? ' · 금융재산 ' + eok(o.financialDeduction) : '') + ' · 신고세액공제 3% 반영'] };
   }
@@ -6402,15 +6414,15 @@ var FLOW = (function () {
       var SH = shares(S), stdT1 = fl(V1 * S.ratio), inA = 0, inRows = [];
       SH.forEach(function (h) { var A = { kind: S.kind === 'house' ? 'house' : 'land', cause: 'inh', owner: 'person', price: stdT1, std: stdT1, mv: stdT1, share: Math.round(h.sh * 1e6) / 1e4, date: S.T1, cap: S.cap, adj: S.adj, area: S.area, inhNone: S.kind === 'house' && (h.who === '배우자' ? S.pCnt === 1 : S.hOther === 0) }, o = ACQ.calc(A); if (o.err) { err = err || '상속 취득세 : ' + [].concat(o.err).join(', '); return; } var x = t10(o); inA += x; inRows.push({ who: h.who, sh: h.sh, amt: x, lo: !!A.inhNone }); });
       if (err) return { err: err };
-      st.push({ id: 'inhAcq', tax: '상속 취득세', who: '상속인', when: S.T1, amt: inA, rows: inRows, std: stdT1, lines: ['시가표준액 ' + eok(stdT1) + ' × 법정상속분 · 상속 2.8%(+ 지방교육세 등)' + (S.kind === 'house' && inRows.some(function (r) { return r.lo; }) ? ' · 무주택 상속인 1주택 상속 특례 0.8%' : '')] });
-      var L = jun1s(S.T1, S.T2), hs = 0, hRows = [];
-      L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), y = 0; SH.forEach(function (h) { y += holdOne(S, P, h.sh, +d.slice(0, 4), { one: S.kind === 'house' && S.hOther === 0, age: 0, hold: Math.floor(yrsBetween(S.T1, d)) }).amt; }); hs += y; hRows.push({ d: d, P: P, amt: y }); });
-      st.push({ id: 'holdH', tax: '보유세(상속인)', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: hs, rows: hRows, lines: [L.length ? L.length + '번 · 각자 지분만큼 따로 계산' : '상속 뒤 6월 1일 전에 팖 → 없음'] });
+      st.push({ id: 'inhAcq', tax: '상속 취득세', who: '상속인', when: S.T1, amt: inA, law: lawLab(S, +S.T1.slice(0, 4), 'acq'), rows: inRows, std: stdT1, lines: ['시가표준액 ' + eok(stdT1) + ' × 법정상속분 · 상속 2.8%(+ 지방교육세 등)' + (S.kind === 'house' && inRows.some(function (r) { return r.lo; }) ? ' · 무주택 상속인 1주택 상속 특례 0.8%' : '')] });
+      var L = jun1s(S.T1, S.T2), hs = 0, hRows = [], rl = '';
+      L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), y = 0; SH.forEach(function (h) { var x = holdOne(S, P, h.sh, +d.slice(0, 4), { one: S.kind === 'house' && S.hOther === 0, age: 0, hold: Math.floor(yrsBetween(S.T1, d)) }); y += x.amt; rl = x.rule; }); hs += y; hRows.push({ d: d, P: P, amt: y, rule: rl }); });
+      st.push({ id: 'holdH', tax: '보유세(상속인)', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: hs, rows: hRows, law: L.length ? '해마다 그 해 세법(아래 표 「세법」 칸)' : '', lines: [L.length ? L.length + '번 · 각자 지분만큼 따로 계산' : '상속 뒤 6월 1일 전에 팖 → 없음'] });
       var cg = 0, cRows = [], acqB = val, sc2 = fl(V2 * S.sc);
       SH.forEach(function (h) { var X = cgtIn(S, V2 * h.sh, acqB * h.sh, ((inRows.filter(function (r) { return r.who === h.who; })[0] || {}).amt || 0) + sc2 * h.sh, S.T1, S.T2, 1 + S.hOther, 0, true), o = HTX.calc(X); if (o.err && o.err.length) { err = err || '상속인 양도세 : ' + [].concat(o.err).join(', '); return; } var x = cgtAmt(o); cg += x; cRows.push({ who: h.who, sh: h.sh, amt: x, raw: o, inp: X }); });
       if (err) return { err: err };
       var r0 = cRows[0] && cRows[0].raw.res || {};
-      st.push({ id: 'saleH', tax: '양도세(상속인)', who: '상속인', when: S.T2, amt: cg, rows: cRows, sale: V2, sc: sc2,
+      st.push({ id: 'saleH', tax: '양도세(상속인)', who: '상속인', when: S.T2, amt: cg, law: lawLab(S, +S.T2.slice(0, 4), 'sale'), rows: cRows, sale: V2, sc: sc2,
         lines: ['양도가액 ' + eok(V2) + ' − 취득가액 = 상속 평가액 ' + eok(acqB) + '(' + (S.val === 'std' ? '공시가격' : '시가') + ')', '필요경비 = 상속 취득세 + 매도 비용 ' + eok(sc2) + '(양도가액의 ' + (Math.round(S.sc * 1000) / 10) + '%) · 각자 지분대로', r0.exempt || (r0.nt && r0.nt.ok && r0.hi) ? cgtWhy(r0) : (r0.rate && r0.rate.n ? r0.rate.n + '(세율 정할 보유기간 = 부모 취득일부터)' : '')].filter(Boolean) });
       keep = V2 - sc2 - cg - inA - hs + S.other - ih.amt;
     }
@@ -6442,7 +6454,7 @@ var FLOW = (function () {
     return s + a.toLocaleString('ko-KR') + '원';
   }
   function val(id) { var e = $(id); return e.type === 'checkbox' ? e.checked : e.value; }
-  function raw() { var o = {}; ['kind', 'acq', 'acqDate', 'g', 'ratio', 'landR', 'area', 'cap', 'adj', 'pCnt', 'res', 'age', 'N', 'M', 'r', 'sc', 'spouse', 'kids', 'other', 'hOther', 'val'].forEach(function (k) { o[k] = val(k); }); return o; }
+  function raw() { var o = {}; ['kind', 'acq', 'acqDate', 'g', 'ratio', 'landR', 'area', 'cap', 'adj', 'pCnt', 'res', 'age', 'N', 'M', 'r', 'sc', 'spouse', 'kids', 'other', 'hOther', 'val', 'law'].forEach(function (k) { o[k] = val(k); }); return o; }
   function kindShow() { var k = $('kind').value; [].forEach.call(document.querySelectorAll('[data-k]'), function (e) { e.hidden = e.getAttribute('data-k') !== k; }); }
 
   function boxes(run) {
@@ -6484,9 +6496,9 @@ var FLOW = (function () {
     return L.filter(Boolean);
   }
   function subHtml(s, S, walk) {
-    var c = CALC[s.id], h = '<div class="sub"><h4><span>' + esc(s.tax) + '</span>' + (s.info ? '' : '<span class="am">' + won(s.amt) + '</span>') + '<small style="color:var(--ink3);font-weight:500">' + esc(s.who) + ' · ' + esc(s.when) + '</small></h4><ul>' + s.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
+    var c = CALC[s.id], h = '<div class="sub"><h4><span>' + esc(s.tax) + '</span>' + (s.info ? '' : '<span class="am">' + won(s.amt) + '</span>') + '<small style="color:var(--ink3);font-weight:500">' + esc(s.who) + ' · ' + esc(s.when) + '</small></h4><ul>' + s.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + (s.law ? '<li>세법 : ' + esc(s.law) + '</li>' : '') + '</ul>';
     if (s.rows && (s.id === 'inhAcq' || s.id === 'saleH')) h += '<table class="t"><thead><tr><th>상속인</th><th>지분</th><th>세금</th></tr></thead><tbody>' + s.rows.map(function (r) { return '<tr><td>' + esc(r.who) + '</td><td>' + Math.round(r.sh * 1000) / 10 + '%</td><td>' + won(r.amt) + '</td></tr>'; }).join('') + '</tbody></table>';
-    if (s.rows && (s.id === 'hold' || s.id === 'holdH') && s.rows.length && !walk) h += '<table class="t"><thead><tr><th>과세기준일</th><th>공시가격</th><th>보유세</th></tr></thead><tbody>' + s.rows.map(function (r) { return '<tr><td>' + r.d + '</td><td>' + won(r.P) + '</td><td>' + won(r.amt) + '</td></tr>'; }).join('') + '</tbody></table>';
+    if (s.rows && (s.id === 'hold' || s.id === 'holdH') && s.rows.length && !walk) h += '<table class="t"><thead><tr><th>과세기준일</th><th>세법</th><th>공시가격</th><th>보유세</th></tr></thead><tbody>' + s.rows.map(function (r) { return '<tr><td>' + r.d + '</td><td style="text-align:left">' + esc(r.rule || '') + '</td><td>' + won(r.P) + '</td><td>' + won(r.amt) + '</td></tr>'; }).join('') + '</tbody></table>';
     if (c) { var P = putList(s, S); if (P.length && !walk) h += '<div class="put"><b>' + c[1] + ' 계산기에 넣을 값</b><ul>' + P.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul></div>'; h += '<button type="button" class="lnk" data-tab="' + c[0] + '">' + c[1] + ' 계산기에서 따로 보기 →</button>'; }
     return h + '</div>';
   }
