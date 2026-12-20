@@ -377,15 +377,21 @@ var HTX = (function () {
   }
   
   function dayBefore(s) { var t = new Date(s + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); }
+  function periodEnd(a, y, k) { 
+    var Y = +a.slice(0, 4) + y, M = +a.slice(5, 7) + (k || 0), d = +a.slice(8, 10);
+    Y += Math.floor((M - 1) / 12); M = (M - 1) % 12 + 1;
+    var last = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+    if (d > last) return Y + '-' + pad(M) + '-' + pad(last);
+    return dayBefore(Y + '-' + pad(M) + '-' + pad(d));
+  }
   function fullYears(a, b) { 
     if (!a || !b || b < a) return 0;
-    var a0 = dayBefore(a), n = 0; while (addY(a0, n + 1) <= b) n++; return n;
+    var n = 0; while (n < 300 && periodEnd(a, n + 1, 0) <= b) n++; return n;
   }
   function span(a, b) { 
-    if (a && b && b >= a) a = dayBefore(a);
-    var y = 0; if (a && b && b >= a) while (addY(a, y + 1) <= b) y++;
-    var base = addY(a, y), m = 0;
-    while (true) { var nx = addMonth(base, m + 1); if (nx <= b) m++; else break; }
+    if (!(a && b && b >= a)) return { y: 0, m: 0 };
+    var y = 0; while (y < 300 && periodEnd(a, y + 1, 0) <= b) y++;
+    var m = 0; while (m < 11 && periodEnd(a, y, m + 1) <= b) m++;
     return { y: y, m: m };
   }
   function addMonth(s, k) {
@@ -3539,7 +3545,7 @@ var HTX = (function () {
       if (PRE.length) { RL = RL || { items: [], total: 0, nong: 0 }; RL.items = PRE.concat(RL.items); RL.nong = RL.items.reduce(function (s, x) { return s + (x.nong || 0); }, 0); }
       if (RL && (RL.total > 0 || RL.exInc || RL.defer || RL.exempt)) { o.relief = RL; if (RL.total > 0) { r.red = RL.total; r.nong = RL.nong; } else if (RL.nong > 0) r.nong = RL.nong;
         if (RL.defer) r.defer = RL.defer; if (RL.exInc) r.exInc = RL.exInc;
-        r.efile = I.efile ? Math.min(R.efile, Math.max(0, r.nat - (r.red || 0))) : 0; r.natPay = r.nat - (r.red || 0) - r.efile - (RL.defer || 0);
+        r.efile = I.efile ? Math.min(R.efile, Math.max(0, r.nat - (r.red || 0) - (RL.defer || 0))) : 0; r.natPay = Math.max(0, r.nat - (r.red || 0) - r.efile - (RL.defer || 0));
         var lm = I.relief.locMode || YS.locDefault(I.saleDate); RL.locMode = lm;   
         if (lm === 'same' && RL.total > 0) r.loc = Math.floor(r.loc * (r.nat - r.red) / r.nat);
         else if (lm === 'law' && RL.total > 0) { r.locRed = Math.floor(r.red / 10); r.loc = Math.max(0, r.loc - r.locRed); }
@@ -4488,6 +4494,7 @@ var JBS = (function () {
       else if (residSum > 0) { ded = 14 * EOK; dedWhy = '실거주 1주택 14억(§8①1호 개정)'; }
       else { ded = 12 * EOK; dedWhy = '비거주 1주택 12억(§8①1호 개정)'; }
     } else if (year === 2026 || inp.multi === '9억') { ded = 9 * EOK; dedWhy = '9억(§8①3호' + (year === 2026 ? ')' : ' · 현행법 비교용)'); }
+    else if (+inp.pubCorp > 0) { ded = 9 * EOK; dedWhy = '공익법인 등 9억(§8①3호 가목 개정)'; }
     else { ded = 4 * EOK + 5 * EOK * (sum ? residSum / sum : 0); dedWhy = '4억 + 5억 × 거주주택 공시가 비중(§8①4호 개정)'; }
 
     
@@ -5632,7 +5639,7 @@ var LIFE = (function () {
   var RATE = 0.03;   
   function pick(date) {   
     var ys = Object.keys(D.연도별 || {}).sort(), y = ys[ys.length - 1];
-    if (date) { var ok = ys.filter(function (k) { return D.연도별[k].공표일 <= String(date).slice(0, 10); }); if (ok.length) y = ok[ok.length - 1]; }
+    if (date) { var ok = ys.filter(function (k) { return D.연도별[k].공표일 <= String(date).slice(0, 10); }); y = ok.length ? ok[ok.length - 1] : ys[0]; }
     return { year: +y, t: D.연도별[y] };
   }
   function sexKey(s) { s = String(s || '').trim(); return /^(f|w|여|female|2)/i.test(s) ? '여' : /^(m|남|male|1)/i.test(s) ? '남' : null; }
@@ -6358,7 +6365,7 @@ var FLOW = (function () {
     return y + '년 · 개정법(2026.12.2. 국회 통과, 공포 전)';
   }
   function holdOne(S, P, sh, cy, o) {
-    var inp = S.kind === 'house' ? { owner: '개인', one: !!o.one, houses: [{ price: P, share: sh }], age: o.age || 0, hold: o.hold || 0, resid: o.resid || 0 } : { owner: '개인', houses: [], sep: P * S.landR * sh, bldg: P * (1 - S.landR) * sh };
+    var inp = S.kind === 'house' ? { owner: '개인', one: !!o.one, houses: [{ price: P, share: sh, resid: !!o.residing }], age: o.age || 0, hold: o.hold || 0, resid: o.resid || 0 } : { owner: '개인', houses: [], sep: P * S.landR * sh, bldg: P * (1 - S.landR) * sh };
     var r = JBS.yearly(inp, { start: cy, years: 1, g: 0, gb: 0, mode: S.law, reformStart: 2027 }).rows[0];
     return { amt: fl(r.total), jbs: fl((r.jbsPay || 0) + (r.agri || 0)), rule: cy < 2026 ? '2026년 세법(' + cy + '년 표 없음)' : (r.rule === 2026 ? (cy >= 2027 ? '현행법(' + (S.law === 'cur' ? '개정 빼고' : '2026년 규칙') + ')' : '현행법') : '개정법 ' + r.rule + '년분' + (r.rule === 2028 && cy > 2028 ? '~' : '')) };
   }
@@ -6371,13 +6378,13 @@ var FLOW = (function () {
   }
   function stHoldP(S) {
     var L = jun1s(S.acqDate, S.T1), sum = 0, jb = 0, rows = [];
-    L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), h = holdOne(S, P, 1, +d.slice(0, 4), { one: S.pCnt === 1, age: Math.floor(S.age + t), hold: Math.floor(t), resid: Math.floor(Math.min(t, S.res)) }); sum += h.amt; jb += h.jbs; rows.push({ d: d, P: P, amt: h.amt, jbs: h.jbs, rule: h.rule }); });
+    L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), h = holdOne(S, P, 1, +d.slice(0, 4), { one: S.pCnt === 1, age: Math.floor(S.age + t), hold: Math.floor(t), resid: Math.floor(Math.min(t, S.res)), residing: S.res > 0 && t <= S.res + 1e-9 }); sum += h.amt; jb += h.jbs; rows.push({ d: d, P: P, amt: h.amt, jbs: h.jbs, rule: h.rule }); });
     return { id: 'hold', tax: '보유세(재산세·종부세)', who: '부모', when: S.acqDate + ' ~ ' + S.T1, amt: sum, rows: rows, law: '해마다 그 해 세법(아래 표 「세법」 칸)',
       lines: [L.length + '번(해마다 6월 1일) · 공시가격 = 시세 × ' + Math.round(S.ratio * 100) + '%', '그중 종부세·농특세 ' + eok(jb) + (S.kind === 'house' ? (S.pCnt === 1 ? ' · 1세대 1주택(12억 공제, 나이·보유 세액공제)' : ' · ' + S.pCnt + '주택(이 집 몫만 계산)') : ' · 토지 ' + Math.round(S.landR * 100) + '%(별도합산), 나머지 건물')] };
   }
-  function cgtIn(S, sale, acq, exp, acqDate, saleDate, cnt, resY, inh) {
+  function cgtIn(S, sale, acq, exp, acqDate, saleDate, cnt, resY, inh, whole) {
     var X = { kind: S.kind === 'house' ? 'house' : 'land', sale: rd(sale), acq: rd(acq), exp: rd(exp), acqDate: acqDate, saleDate: saleDate, efile: true, unreg: false, transit: false };
-    if (S.kind === 'house') { X.count = cnt; X.temp2 = false; X.resY = Math.floor(resY); X.resM = Math.round((resY % 1) * 12); X.adjSale = S.adj; X.adjAcq = S.adj && !inh && acqDate >= '2017-08-03'; X.whole = rd(sale); }
+    if (S.kind === 'house') { X.count = cnt; X.temp2 = false; X.resY = Math.floor(resY); X.resM = Math.round((resY % 1) * 12); X.adjSale = S.adj; X.adjAcq = S.adj && !inh && acqDate >= '2017-08-03'; X.whole = rd(whole != null ? whole : sale); }
     if (inh) X.hold = { kind: 'inh', decAcqD: S.acqDate };
     X.reform26 = S.law === 'reform'; X._noPassed = true;
     return X;
@@ -6419,7 +6426,7 @@ var FLOW = (function () {
       L.forEach(function (d) { var t = yrsBetween(S.acqDate, d), P = fl(grow(S.acq, S.g, t) * S.ratio), y = 0; SH.forEach(function (h) { var x = holdOne(S, P, h.sh, +d.slice(0, 4), { one: S.kind === 'house' && S.hOther === 0, age: 0, hold: Math.floor(yrsBetween(S.T1, d)) }); y += x.amt; rl = x.rule; }); hs += y; hRows.push({ d: d, P: P, amt: y, rule: rl }); });
       st.push({ id: 'holdH', tax: '보유세(상속인)', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: hs, rows: hRows, law: L.length ? '해마다 그 해 세법(아래 표 「세법」 칸)' : '', lines: [L.length ? L.length + '번 · 각자 지분만큼 따로 계산' : '상속 뒤 6월 1일 전에 팖 → 없음'] });
       var cg = 0, cRows = [], acqB = val, sc2 = fl(V2 * S.sc);
-      SH.forEach(function (h) { var X = cgtIn(S, V2 * h.sh, acqB * h.sh, ((inRows.filter(function (r) { return r.who === h.who; })[0] || {}).amt || 0) + sc2 * h.sh, S.T1, S.T2, 1 + S.hOther, 0, true), o = HTX.calc(X); if (o.err && o.err.length) { err = err || '상속인 양도세 : ' + [].concat(o.err).join(', '); return; } var x = cgtAmt(o); cg += x; cRows.push({ who: h.who, sh: h.sh, amt: x, raw: o, inp: X }); });
+      SH.forEach(function (h) { var X = cgtIn(S, V2 * h.sh, acqB * h.sh, ((inRows.filter(function (r) { return r.who === h.who; })[0] || {}).amt || 0) + sc2 * h.sh, S.T1, S.T2, 1 + S.hOther, 0, true, V2), o = HTX.calc(X); if (o.err && o.err.length) { err = err || '상속인 양도세 : ' + [].concat(o.err).join(', '); return; } var x = cgtAmt(o); cg += x; cRows.push({ who: h.who, sh: h.sh, amt: x, raw: o, inp: X }); });
       if (err) return { err: err };
       var r0 = cRows[0] && cRows[0].raw.res || {};
       st.push({ id: 'saleH', tax: '양도세(상속인)', who: '상속인', when: S.T2, amt: cg, law: lawLab(S, +S.T2.slice(0, 4), 'sale'), rows: cRows, sale: V2, sc: sc2,

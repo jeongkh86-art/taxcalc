@@ -1310,15 +1310,21 @@ var HTX = (function () {
   }
   
   function dayBefore(s) { var t = new Date(s + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); }
+  function periodEnd(a, y, k) { 
+    var Y = +a.slice(0, 4) + y, M = +a.slice(5, 7) + (k || 0), d = +a.slice(8, 10);
+    Y += Math.floor((M - 1) / 12); M = (M - 1) % 12 + 1;
+    var last = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+    if (d > last) return Y + '-' + pad(M) + '-' + pad(last);
+    return dayBefore(Y + '-' + pad(M) + '-' + pad(d));
+  }
   function fullYears(a, b) { 
     if (!a || !b || b < a) return 0;
-    var a0 = dayBefore(a), n = 0; while (addY(a0, n + 1) <= b) n++; return n;
+    var n = 0; while (n < 300 && periodEnd(a, n + 1, 0) <= b) n++; return n;
   }
   function span(a, b) { 
-    if (a && b && b >= a) a = dayBefore(a);
-    var y = 0; if (a && b && b >= a) while (addY(a, y + 1) <= b) y++;
-    var base = addY(a, y), m = 0;
-    while (true) { var nx = addMonth(base, m + 1); if (nx <= b) m++; else break; }
+    if (!(a && b && b >= a)) return { y: 0, m: 0 };
+    var y = 0; while (y < 300 && periodEnd(a, y + 1, 0) <= b) y++;
+    var m = 0; while (m < 11 && periodEnd(a, y, m + 1) <= b) m++;
     return { y: y, m: m };
   }
   function addMonth(s, k) {
@@ -4493,7 +4499,7 @@ var HTX = (function () {
       if (PRE.length) { RL = RL || { items: [], total: 0, nong: 0 }; RL.items = PRE.concat(RL.items); RL.nong = RL.items.reduce(function (s, x) { return s + (x.nong || 0); }, 0); }
       if (RL && (RL.total > 0 || RL.exInc || RL.defer || RL.exempt)) { o.relief = RL; if (RL.total > 0) { r.red = RL.total; r.nong = RL.nong; } else if (RL.nong > 0) r.nong = RL.nong;
         if (RL.defer) r.defer = RL.defer; if (RL.exInc) r.exInc = RL.exInc;
-        r.efile = I.efile ? Math.min(R.efile, Math.max(0, r.nat - (r.red || 0))) : 0; r.natPay = r.nat - (r.red || 0) - r.efile - (RL.defer || 0);
+        r.efile = I.efile ? Math.min(R.efile, Math.max(0, r.nat - (r.red || 0) - (RL.defer || 0))) : 0; r.natPay = Math.max(0, r.nat - (r.red || 0) - r.efile - (RL.defer || 0));
         var lm = I.relief.locMode || YS.locDefault(I.saleDate); RL.locMode = lm;   
         if (lm === 'same' && RL.total > 0) r.loc = Math.floor(r.loc * (r.nat - r.red) / r.nat);
         else if (lm === 'law' && RL.total > 0) { r.locRed = Math.floor(r.red / 10); r.loc = Math.max(0, r.loc - r.locRed); }
@@ -5534,7 +5540,7 @@ var NRT = (function () {
         if (q.spouse) {
           var kids = Math.max(0, Math.round(n(q.children))), par = kids ? 0 : Math.max(0, Math.round(n(q.parents)));
           d.spShare = IGT.legalShares({ spouse: true, kids: kids, parents: par }).spouse;
-          d.spBase = Math.max(0, r.assets - r.pub - r.debt + r.prior);
+          d.spBeq = pos(q.bequestOther); d.spBase = Math.max(0, r.assets - r.pub - r.debt - d.spBeq + r.prior);
           d.spLegal = Math.max(0, Math.floor(d.spBase * d.spShare + 1e-6) - pos(q.spousePriorBase));   
           d.spLimitGiven = !!q.spouseLimit;
           d.spLimit = d.spLimitGiven ? pos(q.spouseLimit) : d.spLegal;
@@ -6016,7 +6022,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       tr(['+ 사전증여재산', W(a.prior), W(b.prior)]),
       tr(['= 상속세 과세가액', W(a.taxable), W(b.taxable)], 'sub'),
       tr(['− 상속공제(한도 적용)', W(a.ded.applied) + '<small>' + a.ded.list.filter(function (x) { return x[1]; }).map(function (x) { return x[0] + ' ' + E(x[1]); }).join(', ') + '</small>', W(b.ded.applied) + '<small>기초공제 2억만(배우자, 일괄, 금융, 동거주택 없음)</small>']),
-    ].concat(a.ded.spLimit != null ? [tr(['  배우자공제 한도(§19①1호)', W(Math.min(a.ded.spLimit, 3e9)) + '<small>' + (a.ded.spLimitGiven ? '입력한 한도' : '(상속재산 − 공과금, 채무 + 사전증여 ' + W(a.ded.spBase) + ') × 법정상속분 ' + (Math.round(a.ded.spShare * 10000) / 100) + '%') + ', 30억 중 작은 것 · 실제 받은 금액이 5억 미만이면 5억</small>', '없음(§19① 「거주자의 사망」)'])] : []).concat([
+    ].concat(a.ded.spLimit != null ? [tr(['  배우자공제 한도(§19①1호)', W(Math.min(a.ded.spLimit, 3e9)) + '<small>' + (a.ded.spLimitGiven ? '입력한 한도' : '(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 사전증여 ' + W(a.ded.spBase) + ') × 법정상속분 ' + (Math.round(a.ded.spShare * 10000) / 100) + '%') + ', 30억 중 작은 것 · 실제 받은 금액이 5억 미만이면 5억</small>', '없음(§19① 「거주자의 사망」)'])] : []).concat([
       tr(['− 감정평가수수료', W(a.appraisal), W(b.appraisal)]),
       tr(['= 과세표준', W(a.base), W(b.base)], 'sub'),
       tr(['산출세액', W(a.calc) + '<small>세율 ' + pct(a.rate) + '</small>', W(b.calc) + '<small>세율 ' + pct(b.rate) + '</small>']),
@@ -9207,7 +9213,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
           b.F('PERS', '  기초 + 그 밖 인적공제', '{$IBASIC}+{I:CHILD}*{$ICHILD}+{I:MINY}*{$IMINOR}+{I:OLD}*{$IELD}', null, { law: '§18, §20' });
           b.F('LUMP', '  일괄공제 비교(배우자 단독상속 = 일괄공제 안 됨)', 'IF(OR({I:SOLE}="예",AND({I:SP}="예",{I:CHILD}<=0,{I:PAR}<=0)),{PERS},MAX({PERS},{$ILUMP}))', x.ded.lump, { law: '§21②', d: '배우자 단독상속 = 「배우자 단독상속」 예, 또는 배우자 있고 자녀·직계존속 없음(엔진 NRT 자동 판정 · 2026-12-03 엑셀칸 ⚠58)' });
           if (!slGiven) {
-            b.F('SPBASE', '  배우자공제 한도 기초(상속재산 − 공과금, 채무 + 사전증여)', 'MAX(0,{ASSETS}-{PUB}-{DEBT}+{PRIOR})', x.ded.spBase != null ? x.ded.spBase : null, { law: '§19①1호 A·C, 영 §17①', d: '장례비는 안 뺌' });
+            b.F('SPBASE', '  배우자공제 한도 기초(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 사전증여)', 'MAX(0,{ASSETS}-{PUB}-{DEBT}-' + (x.ded.spBeq || 0) + '+{PRIOR})', x.ded.spBase != null ? x.ded.spBase : null, { law: '§19①1호 A·B·C, 영 §17①', d: '장례비는 안 뺌 · 유증분 = 「선순위 상속인 아닌 자에게 유증등 한 재산」 칸' });
             b.F('SPSH', '  배우자 법정상속분', 'IF(ROUND({I:CHILD},0)>0,{$SPLEGAL}/({$SPLEGAL}+ROUND({I:CHILD},0)),IF(ROUND({I:PAR},0)>0,{$SPLEGAL}/({$SPLEGAL}+ROUND({I:PAR},0)),1))', x.ded.spShare != null ? x.ded.spShare : null, { fmt: 'r', law: '민법 §1003①, §1009②' });
             b.F('SPLEG', '  배우자 법정상속분 한도(원 미만 버림)', 'MAX(0,INT({SPBASE}*{SPSH}+0.000001)-MAX(0,{I:SPE}))', x.ded.spLegal != null ? x.ded.spLegal : null, { law: '§19①1호' });
           }
