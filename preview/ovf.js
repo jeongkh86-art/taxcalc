@@ -22,7 +22,7 @@ function measure(win,pg,W){if(win.__pfe){rec(pg,'ERR',win.document.body,null,win
     else if(box&&s.display!=='inline'){const ox=Math.max(ar.left-l,r-ar.right);if(ox>MINP){rec(pg,'X',e,a,n.data,ox,W);hit=true}else{const oy=Math.max(ar.top-t,bt-ar.bottom);if(oy>3&&!sy){rec(pg,'Y',e,a,n.data,oy,W);hit=true}
       else if(a.tagName==='BUTTON'&&!hit&&(parseFloat(s.borderLeftWidth)>0||s.backgroundColor!=='rgba(0, 0, 0, 0)')){const g=Math.min(l-ar.left,ar.right-r);if(g<3)rec(pg,'TIGHT',e,a,a.textContent,3-g,W)}}}}
    if(s.position==='fixed'||s.position==='sticky')fix=true;if(s.position==='absolute'||s.position==='fixed')abs=true;if(sy&&a.scrollHeight>a.clientHeight+1){fix=true;hit=true}}
-  if(skip)continue;
+  if(skip||(e.closest('#sidePane')&&br(d.getElementById('sidePane')).left<0))continue;
   if(!scr&&(r>vw+1||l<-1)&&!hit&&!(fix&&(l>=vw-30||r<=0))&&!e.closest('#txMap'))rec(pg,'VP',e,null,n.data,Math.max(r-vw,-l),W);
   if(btn&&rs.length>1){const m=n.data.matchAll(/[가-힣A-Za-z0-9][가-힣A-Za-z0-9,.%]*/g);for(const x of m){if(x[0].length<2)continue;rg.setStart(n,x.index);rg.setEnd(n,x.index+x[0].length);const q=rg.getClientRects();let tp=null,brk=false;for(const y of q){if(y.width<0.5)continue;if(tp!==null&&Math.abs(y.top-tp)>4)brk=true;tp=tp===null?y.top:tp}if(brk)rec(pg,'BRK',e,btn,x[0]+'  ← '+btn.textContent.replace(/\s+/g,' ').trim().slice(0,60),1,W)}}
   if(!fix)for(const x of rs)leaf.push({e,l:x.left,r:x.right,t:x.top,b:x.bottom,s:n.data})}
