@@ -11043,7 +11043,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   function tag(k) { var z = ezFind(k); return z ? '<i class="bg-ez">' + esc(z[2]) + '</i>' : ''; }
 
   
-  var EX = { m: 'inh', re: 15, fin: 5, debt: 0, sp: true, kids: 2, prior: 0, rel: 'parent', minor: false, gre: 0, gfin: 3, gprior: 0 };
+  var EX = { m: 'inh', re: 15, fin: 5, debt: 0, sp: true, kids: 2, prior: 0, rel: 'parent', minor: false, gre: 0, gfin: 3, gprior: 0, yr: 0, inf: 2 };
   var S = JSON.parse(JSON.stringify(EX)); S.example = true;
   var TAB = 'ez', SNAP = null, timer = 0, FIRST = true;   
   var OWN = ['mode', 'i_est', 'i_fin', 'i_debt', 'i_sp', 'i_kids', 'i_prior', 'g_amt', 'g_rel', 'g_minor', 'g_prior'];
@@ -11079,6 +11079,34 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
 
   
+  /* 2026-12-23 시점·물가상승률 막대 — 오늘 입력(IGLAST.o)은 그대로 두고 복사본만 yr년 뒤 값으로 바꿔 같은 엔진으로 다시 계산(전문가 칸 값 안 바뀜)
+     재산(집·금융·동거주택·회사 주식 등) = 물가상승률만큼 복리로 오름 · 빚, 장례비, 공제, 세율 = 오늘 그대로 · 이미 준 재산 = 10년(그 밖 5년)이 지나 §13 합산에서 빠짐 */
+  var YRS = [0, 10, 20, 30];
+  function ylab(y) { return y ? y + '년 뒤' : '오늘'; }
+  function later(o, yr, inf) {
+    var g = Math.pow(1 + inf / 100, yr), n = JSON.parse(JSON.stringify(o)), up = function (x, k) { if (x && +x[k] > 0) x[k] = Math.round(+x[k] * g); };
+    ['estate', 'financial', 'house', 'spouseActual', 'bequestNonHeir', 'renounced', 'skipEstate'].forEach(function (k) { up(n, k); });
+    ['asset', 'spShares', 'heirOther'].forEach(function (k) { up(n.bizInh, k); });
+    n.prior = 0; n.priorTax = 0; n.spousePriorBase = 0; n.priorNonHeir = null; n.priorJoint = null; n.presumedCalc = null; n.reinherit = null;
+    ['priorBase', 'priorHeir', 'priorDed'].forEach(function (k) { delete n[k]; });
+    return n;
+  }
+  function when(R) {
+    var L = window.IGLAST;
+    if (S.m !== 'inh' || !S.yr || !R || R.kind !== 'inherit' || !L || L.fn !== 'inherit') return { R: R, o: L && L.o };
+    var o = later(L.o, S.yr, S.inf); return { R: window.IGTC.inherit(o), o: o, G0: R.grossEstate, P0: R.priorGifts || 0 };
+  }
+  function sim() {
+    var i = Math.max(0, YRS.indexOf(S.yr));
+    return '<div class="bg-sl"><div class="bg-slh"><label for="bgYr">언제 상속하나요</label><b id="bgYrV">' + ylab(S.yr) + '</b></div>' +
+      '<input type="range" id="bgYr" data-bgr="yr" min="0" max="3" step="1" value="' + i + '" style="--p:' + i / 3 * 100 + '%" aria-valuetext="' + ylab(S.yr) + '">' +
+      '<div class="bg-tk">' + YRS.map(function (y) { return '<button type="button" data-bgk="yr" data-bgv="' + y + '" aria-pressed="' + (S.yr === y) + '">' + ylab(y) + '</button>'; }).join('') + '</div></div>' +
+      '<div class="bg-sl"><div class="bg-slh"><label for="bgInf">물가상승률<small>재산이 해마다 오르는 비율</small></label><b id="bgInfV">' + S.inf + '%</b></div>' +
+      '<input type="range" id="bgInf" data-bgr="inf" min="0" max="10" step="0.5" value="' + S.inf + '" style="--p:' + S.inf * 10 + '%" aria-valuetext="' + S.inf + '%">' +
+      '<div class="bg-tk n" aria-hidden="true"><span>0%</span><span>5%</span><span>10%</span></div></div>';
+  }
+
+  
   function chips(key, L) { return '<div class="bg-chips" role="group">' + L.map(function (o) { return '<button type="button" class="bg-chip" data-bgk="' + key + '" data-bgv="' + esc(o[0]) + '" aria-pressed="' + (String(S[key]) === String(o[0])) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>'; }
   function money(key, lab, hint) {
     return '<label class="bg-f"><span class="bg-fl">' + esc(lab) + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span><span class="bg-in"><input type="text" inputmode="decimal" data-bgm="' + key + '" value="' + esc(String(Math.round(S[key] * 1e4) / 1e4)) + '"><b>억</b></span>' +
@@ -11100,20 +11128,20 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
 
   
-  function result(R) {
-    if (!R || (R.kind !== 'inherit' && R.kind !== 'gift')) return '<div class="bg-card"><p class="bg-note">결과를 못 만들었어요 — 전문가 탭에서 확인해 주세요</p></div>';
-    var inh = R.kind === 'inherit', o = (window.IGLAST && window.IGLAST.o) || {};
+  function result(R, F) {   /* F = when() — yr년 뒤면 R·o 가 그때 값 · 돌려주는 값 = [결과 상자, 나머지] */
+    if (!R || (R.kind !== 'inherit' && R.kind !== 'gift')) return ['', '<div class="bg-card"><p class="bg-note">결과를 못 만들었어요 — 전문가 탭에서 확인해 주세요</p></div>'];
+    var inh = R.kind === 'inherit', o = F.o || {}, yr = inh ? S.yr : 0;
     var G = inh ? R.grossEstate : R.grossGift, P = R.priorGifts || 0, TT = inh ? R.taxableEstate : R.taxableTotal, TB = R.taxBase;
     var tax = R.payable10 != null ? R.payable10 : R.payableTax, minus = Math.max(0, G + P - TT), ded = Math.max(0, TT - TB);
     var debt = inh ? (R.debts || 0) : (+o.debt || 0), hand = Math.max(0, G - debt - tax), who = inh ? '가족' : '받는 분', tn = inh ? '상속세' : '증여세';
-    var h = '<div class="bg-hero"><div class="bg-h0">' + tn + ' 결과</div><div class="bg-h1"><span>' + tn + ' <b>' + ek(tax) + '</b></span><span>' + who + ' 손에 <b>' + ek(hand) + '</b></span></div>' +
-      '<div class="bg-h2">' + (tax > 0 ? '재산 ' + ek(G) + ' 중 ' + (Math.round(tax / Math.max(G, 1) * 1000) / 10) + '%가 세금이에요 · ' + won(tax) : '공제가 더 커서 낼 세금이 없어요') + '</div></div>';
+    var hero = '<div class="bg-hero"><div class="bg-h0">' + (yr ? ylab(yr) + ' ' : '') + tn + ' 결과</div><div class="bg-h1"><span>' + tn + ' <b>' + ek(tax) + '</b></span><span>' + who + ' 손에 <b>' + ek(hand) + '</b></span></div>' +
+      '<div class="bg-h2">' + (tax > 0 ? '재산 ' + (yr && S.inf ? ek(F.G0) + ' → ' : '') + ek(G) + ' 중 ' + (Math.round(tax / Math.max(G, 1) * 1000) / 10) + '%가 세금이에요 · ' + won(tax) : '공제가 더 커서 낼 세금이 없어요') + '</div></div>', h = '';
     
     var W = Math.max(G, 1), pc = function (v) { return Math.max(0, Math.min(100, v / W * 100)); };
     h += '<div class="bg-card"><h3>재산이 어디로 가나요</h3><div class="bg-stack">' +
       (hand > 0 ? '<i class="s-hand" style="width:' + pc(hand) + '%"></i>' : '') + (tax > 0 ? '<i class="s-tax" style="width:' + Math.max(pc(Math.min(tax, G)), 0.8) + '%"></i>' : '') + (debt > 0 ? '<i class="s-debt" style="width:' + pc(Math.min(debt, G)) + '%"></i>' : '') + '</div>' +
       '<ul class="bg-lg"><li><i class="s-hand"></i>' + who + ' 손에 <b>' + ek(hand) + '</b></li><li><i class="s-tax"></i>' + tn + ' <b>' + ek(tax) + '</b></li>' + (debt > 0 ? '<li><i class="s-debt"></i>빚 갚기 <b>' + ek(debt) + '</b></li>' : '') + '</ul>' +
-      (P > 0 ? '<p class="bg-note">10년 안에 미리 준 ' + ek(P) + '은 이미 건너간 재산이라 이 막대에 없어요(세금 계산에는 더해요)</p>' : '') + '</div>';
+      (P > 0 ? '<p class="bg-note">10년 안에 미리 준 ' + ek(P) + '은 이미 건너간 재산이라 이 막대에 없어요(세금 계산에는 더해요)</p>' : F.P0 > 0 ? '<p class="bg-note">미리 준 ' + ek(F.P0) + '은 10년이 지나 상속세에 더하지 않아요</p>' : '') + '</div>';
     
     var M = Math.max(G + P, 1), q = function (v) { return Math.max(0, Math.min(100, v / M * 100)); };
     var dn = [], seen = false;
@@ -11132,7 +11160,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       return '<tr' + (l.big ? ' class="big"' : '') + '><th scope="row">' + esc(l.k.trim()) + tag(l.k) + (l.sub ? '<small>' + esc(l.sub) + '</small>' : '') + '</th><td><b class="bg-v">' + v + '</b>' + (l.law ? '<small>' + esc(l.law) + '</small>' : '') + '</td></tr>'; }).join('');
     var ck = []; try { ck = window.IGUI.checks(R) || []; } catch (e) {}
     var asm = [];
-    if (inh) { if (R.funeralAssumed) asm.push('장례비 = 최소 500만원으로 봄'); asm.push('예금·주식·보험 = 금융 빚 없는 순금융재산으로 봄'); if (S.sp) asm.push('배우자가 실제 받는 몫 = 법정상속분으로 봄'); if (P > 0) asm.push('미리 준 재산 때 낸 증여세 = 0으로 봄(넣으면 세금이 줄어요 — 전문가 탭)'); }
+    if (inh) { if (R.funeralAssumed) asm.push('장례비 = 최소 500만원으로 봄'); asm.push('예금·주식·보험 = 금융 빚 없는 순금융재산으로 봄'); if (S.sp) asm.push('배우자가 실제 받는 몫 = 법정상속분으로 봄'); if (P > 0) asm.push('미리 준 재산 때 낸 증여세 = 0으로 봄(넣으면 세금이 줄어요 — 전문가 탭)');
+      if (yr) asm.push('재산 = 해마다 ' + S.inf + '%씩 오름(집, 예금, 주식 모두 같게)', '빚, 장례비, 가족, 공제, 세율 = 오늘 그대로'); }
     else { asm.push('넘겨받는 빚 = 없음'); if (S.gprior > 0) asm.push('10년 안 받은 것 때 낸 증여세 = 계산해서 뺌(엔진 기본)'); }
     var xn = extraCount(); if (xn) { asm.unshift('전문가 탭에서 넣은 다른 값 ' + xn + '개도 계산에 들어가 있어요'); h = h.replace('<div class="bg-card"><h3>재산이', '<div class="bg-band mine bg-xn"><b>전문가 탭에서 넣은 다른 값 ' + xn + '개</b>도 이 결과에 들어가 있어요<button type="button" class="bg-lnk" data-bgtab="xp">전문가 탭에서 보기</button></div><div class="bg-card"><h3>재산이'); }
     h += '<details class="bg-det"><summary>자세히 — 계산 단계, 용어 풀이, 근거 조문</summary><div class="bg-detb">' +
@@ -11141,12 +11170,25 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       '<h4>이렇게 보고 계산했어요</h4><ul class="bg-tm">' + asm.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
       (ck.length ? '<h4>확인할 것</h4><ul class="bg-tm">' + ck.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') +
       '<p class="bg-note">가업상속, 동거주택, 장애인, 세대생략, 엑셀 받기 등은 <button type="button" class="bg-lnk" data-bgtab="xp">전문가 탭</button>에서 · 근거 = 상속세 및 증여세법(조문 번호는 표 오른쪽)</p></div></details>';
-    return h;
+    return [hero, h];
   }
 
   
   function drawForm() { $('bgForm').innerHTML = form(); }
-  function drawOut() { var R = push(); $('bgOut').innerHTML = result(R); var b = $('bgBand'); if (b) b.className = 'bg-band' + (S.example ? '' : ' mine'), b.innerHTML = S.example ? '<b>예시 값이에요</b> — 내 숫자로 바꾸면 바로 다시 계산돼요' : '<b>내 숫자로 계산했어요</b><button type="button" class="bg-lnk" data-bgex="1">예시 값 다시 넣기</button>'; }
+  /* keep = 막대를 끄는 중 — 막대 자신은 다시 그리지 않음(손이 떨어짐) · 펼친 「자세히」는 그대로 */
+  function drawOut(keep) {
+    var F = when(push()), H = result(F.R, F), dt = document.querySelector('#bgRest .bg-det'), op = dt && dt.open, sm = $('bgSim'), inh = S.m === 'inh' && !!H[0];
+    $('bgHero').innerHTML = H[0]; $('bgRest').innerHTML = H[1]; if (op && (dt = document.querySelector('#bgRest .bg-det'))) dt.open = true;
+    sm.hidden = !inh; if (inh && keep !== true) sm.innerHTML = sim();
+    band();
+  }
+  function slide(t) {
+    var k = t.dataset.bgr, v = +t.value, y = k === 'yr'; S[k] = y ? YRS[v] : v; var tx = y ? ylab(S.yr) : v + '%';
+    t.style.setProperty('--p', (y ? v / 3 : v / 10) * 100 + '%'); t.setAttribute('aria-valuetext', tx); $(y ? 'bgYrV' : 'bgInfV').textContent = tx;
+    if (y) [].forEach.call(document.querySelectorAll('#bgSim .bg-tk button'), function (b) { b.setAttribute('aria-pressed', String(+b.dataset.bgv === S.yr)); });
+    drawOut(true);
+  }
+  function band() { var b = $('bgBand'); if (b) b.className = 'bg-band' + (S.example ? '' : ' mine'), b.innerHTML = S.example ? '<b>예시 값이에요</b> — 내 숫자로 바꾸면 바로 다시 계산돼요' : '<b>내 숫자로 계산했어요</b><button type="button" class="bg-lnk" data-bgex="1">예시 값 다시 넣기</button>'; }
   function tab(t) {
     TAB = t; document.body.classList.toggle('bg-ezon', t === 'ez');
     [].forEach.call(document.querySelectorAll('#bgTabs button'), function (b) { b.setAttribute('aria-selected', String(b.dataset.bgtab === t)); });
@@ -11161,7 +11203,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     var bar = document.createElement('div'); bar.id = 'bgTabs'; bar.setAttribute('role', 'tablist');
     bar.innerHTML = '<button type="button" role="tab" data-bgtab="ez" aria-selected="true">초보<small>칸 7개, 그림으로</small></button><button type="button" role="tab" data-bgtab="xp" aria-selected="false">전문가<small>모든 칸, 질문형</small></button>';
     var root = document.createElement('div'); root.id = 'bgRoot';
-    root.innerHTML = '<div class="bg-band" id="bgBand"></div><div class="bg-card bg-form" id="bgForm"></div><div id="bgOut"></div>';
+    root.innerHTML = '<div class="bg-band" id="bgBand"></div><div class="bg-card bg-form" id="bgForm"></div><div id="bgOut"><div id="bgHero" aria-live="polite"></div><div class="bg-card" id="bgSim"></div><div id="bgRest"></div></div>';
     wrap.insertBefore(bar, at); wrap.insertBefore(root, at);
     document.body.classList.add('bg-on');
     SNAP = snap();
@@ -11173,16 +11215,18 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (t.dataset.bgtab) { tab(t.dataset.bgtab); var r = $('bgTabs'); if (r && r.getBoundingClientRect().top < 0) r.scrollIntoView({ block: 'start' }); return; }
     if (t.dataset.bgex) { var keep = S.m; S = JSON.parse(JSON.stringify(EX)); S.m = keep; S.example = true; drawForm(); drawOut(); return; }
     var k = t.dataset.bgk, v = t.dataset.bgv;
+    if (k === 'yr') { S.yr = +v; drawOut(); var f = document.querySelector('#bgSim [data-bgv="' + v + '"]'); if (f) f.focus({ preventScroll: true }); return; }
     S[k] = k === 'kids' ? +v : (v === 'true' ? true : v === 'false' ? false : v);
     if (k !== 'm') S.example = false;
     drawForm(); drawOut();
   });
   document.addEventListener('input', function (e) {
-    var t = e.target; if (!t || !t.dataset || !t.dataset.bgm) return;
+    var t = e.target; if (t && t.dataset && t.dataset.bgr) { slide(t); return; }
+    if (!t || !t.dataset || !t.dataset.bgm) return;
     var k = t.dataset.bgm, x = num(t.value), w = document.querySelector('[data-bgw="' + k + '"]');
     if (isNaN(x)) { if (w) w.textContent = '숫자로 넣어 주세요(억 · 예 1.5)'; return; }
     S[k] = x; S.example = false; if (w) w.textContent = x > 0 ? '= ' + won(x * 1e8) : '';
-    clearTimeout(timer); timer = setTimeout(drawOut, 250);
+    clearTimeout(timer); timer = setTimeout(function () { drawOut(); }, 250);
   });
 
   var CSS = [
@@ -11223,6 +11267,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     '#bgRoot .bg-h0{font-size:var(--t-sub);color:rgba(255,255,255,.8);font-weight:700}',
     '#bgRoot .bg-h1{display:flex;flex-direction:column;gap:0;margin:4px 0 6px;font-size:var(--t-h3);font-weight:700;line-height:1.3}#bgRoot .bg-h1 b{font-size:var(--t-key);font-weight:800;letter-spacing:-.5px}#bgRoot .bg-dot{opacity:.6}',
     '#bgRoot .bg-h2{font-size:var(--t-sub);color:rgba(255,255,255,.86)}',
+    '#bgSim[hidden]{display:none}#bgSim .bg-sl+.bg-sl{margin-top:16px;padding-top:16px;box-shadow:inset 0 1px 0 rgba(31,58,104,.08)}',
+    '#bgSim .bg-slh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:var(--t-h3);font-weight:700}#bgSim .bg-slh small{display:inline-block;margin-left:8px;font-size:var(--t-sub);font-weight:400;color:var(--gc-ink2)}#bgSim .bg-slh b{flex:0 0 auto;font-size:var(--t-h2);color:var(--gc-p);white-space:nowrap}',
+    '#bgSim input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;min-height:0;margin:0;padding:0;border:0;background:none;box-shadow:none;cursor:pointer;touch-action:pan-y}',
+    '#bgSim input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:999px;background:linear-gradient(90deg,var(--gc-p) var(--p,0%),var(--gc-c0) var(--p,0%));box-shadow:inset 0 1px 2px rgba(24,40,80,.18)}#bgSim input[type=range]::-moz-range-track{height:10px;border-radius:999px;background:linear-gradient(90deg,var(--gc-p) var(--p,0%),var(--gc-c0) var(--p,0%))}',
+    '#bgSim input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;margin-top:-10px;border-radius:50%;border:3px solid #fff;background:radial-gradient(circle at 35% 35%,var(--gc-c3),var(--gc-p) 70%);box-shadow:0 4px 12px -3px rgba(24,40,80,.55)}#bgSim input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;border:3px solid #fff;background:var(--gc-p);box-shadow:0 4px 12px -3px rgba(24,40,80,.55)}',
+    '#bgSim input[type=range]:focus-visible{outline:2px solid var(--gc-best);outline-offset:0;border-radius:12px}',
+    '#bgSim .bg-tk{display:flex;justify-content:space-between;font-size:var(--t-sub);color:var(--gc-ink2)}#bgSim .bg-tk button{width:auto!important;margin:0!important;min-height:44px;padding:0 4px;border:0;background:none;font:inherit;font-size:var(--t-body);color:var(--gc-ink2);cursor:pointer}#bgSim .bg-tk button[aria-pressed=true]{color:var(--gc-p);font-weight:700}',
     '#bgRoot .bg-stack{display:flex;height:34px;border-radius:12px;overflow:hidden;background:var(--gc-c0);box-shadow:inset 0 0 0 1px rgba(255,255,255,.9)}#bgRoot .bg-stack i{display:block;height:100%}',
     '#bgRoot .s-hand{background:var(--gc-c3)}#bgRoot .s-tax{background:var(--gc-p)}#bgRoot .s-debt{background:var(--gc-c6)}',
     '#bgRoot .bg-lg{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:var(--t-body)}#bgRoot .bg-lg i{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:6px;vertical-align:-1px}#bgRoot .bg-lg b{margin-left:4px}',
