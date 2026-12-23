@@ -6029,7 +6029,7 @@ if (__SEV_NODE) {
     var transferPrice = (itType === 'lowSale') ? market
                       : ((giftType === 'highSell') ? deal - giftValue : deal);
     var acqTotal = acq * sh;
-    var stt = ((itType === 'lowSale') ? market : deal) * (p.sttRate === undefined ? 0.0035 : num(p.sttRate)); 
+    var stt = ((itType === 'lowSale' || giftType === 'lowBuy') ? market : deal) * (p.sttRate === undefined ? 0.0035 : num(p.sttRate)); 
     var gain = Math.max(0, transferPrice - acqTotal - stt); 
     var basicDeduct = Math.min(Math.max(0, gain), 2500000);   
     var itBase = Math.max(0, gain - basicDeduct);
@@ -18123,6 +18123,7 @@ function FBDCAP(yrs){
 }
 function succOn(){ try{ return IGT.bizInhReformOn(localYmd(evalBaseDate())); }catch(e){ return false; } }   
 function succMin(){ return succOn()?IGT.R.bizInhReform.minYears:IGT.R.bizInh[0][0]; }
+function succLimTxt(){ return succOn()?'20년 이상 · 1년당 20억 · 최대 1,000억':'10년 300억 · 20년 400억 · 30년 600억'; }
 function succPM(){ return succOn()?IGT.R.bizInhReform.follow+'년':'5년'; }
 function FBDCAPW(yrs){ return FBDCAP(yrs)*1e8; }
 
@@ -23382,7 +23383,7 @@ function pvBuybackCore(r,sh,costTot){
   var price=sh*unit;
   var cost=(costTot>0)?costTot:sh*pvCostPS();
   var gain=Math.max(0,price-cost);
-  var cg=pvCapGainTax(gain), lo=Math.floor(cg*0.1), st=Math.floor(price*0.0035);
+  var st=Math.floor(price*0.0035), cg=pvCapGainTax(gain-st), lo=Math.floor(cg*0.1);
   var need=cg+lo+st;
   var nBack=unit>0?Math.ceil(need/unit):0;
   return {unit:unit,N:N,sh:sh,price:price,cost:cost,gain:gain,cg:cg,lo:lo,st:st,
@@ -23497,8 +23498,8 @@ function pvAcquire(ratio,shares,perShare,basisPerShare){
   var sh=Math.round(shares*ratio);
   var price=sh*perShare;
   var gain=price-sh*(basisPerShare||0);
-  var cgt=pvCapGainTax(gain), local=Math.floor(cgt*0.10);
-  var stt=Math.floor(price*0.0035);              
+  var stt=Math.floor(price*0.0035);
+  var cgt=pvCapGainTax(gain-stt), local=Math.floor(cgt*0.10);              
   return {ratio:ratio,shares:sh,price:price,gain:gain,cgt:cgt,local:local,stt:stt,
     sellerNet:price-cgt-local-stt, exRate:pvExRate(ratio)};
 }
@@ -26069,9 +26070,9 @@ function pvGasu2Html(r,B){
   var total=r.finalValue*r.effectiveShares, price=total*pct/100;
   var gain=Math.max(0,price-cost);
   
-  var base=Math.max(0,gain-2500000);
-  var tax=pvCapGainTax(gain);   
-  var local=tax*0.1, stt=price*0.0035;
+  var stt=price*0.0035, base=Math.max(0,gain-stt-2500000);
+  var tax=pvCapGainTax(gain-stt);   
+  var local=tax*0.1;
   var net=price-tax-local-stt;
   
   var ctl='<div class="pv-ctl noprint">'+
@@ -26095,7 +26096,7 @@ function pvGasu2Html(r,B){
      ['양도가액 (상증법 평가액)',f(price),'1주당 '+f(r.finalValue)+'원 × '+f(r.effectiveShares*pct/100)+'주'],
      ['취득가액',f(cost),costManual?'입력값 — 액면·유상취득가 합계'
         :('액면가 '+f(parV)+'원 × '+f(shTr)+'주 · 기본값 · 수정 가능')],
-     ['양도차익',f(gain),'기본공제 250만원 차감 후 과세'],
+     ['양도차익',f(gain),'증권거래세, 기본공제 250만원 차감 후 과세'],
      ['양도소득세',f(tax),'3억 이하 20% · 초과 25% (중소기업 대주주)'],
      ['지방소득세',f(local),'양도소득세의 10%'],
      ['증권거래세',f(stt),'양도가액 × 0.35%'],
@@ -27157,7 +27158,7 @@ var CK={
    rec:function(c){ return c.yrs===null?null:(c.yrs>=10); },
    sum:'생전에 저율로 지분을 이전함. 2027.7.1 개정 전후로 요건이 크게 달라지는 구간.',
    steps:['증여자 60세 이상·'+succMin()+'년 이상 계속 경영 확인','수증자 18세 이상 거주자·신고기한까지 가업종사 확인',
-     '경영기간별 과세가액 한도(300/400/600억) 내에서 실행액 결정','증여 후 3년 이내 대표이사 취임 일정 확정',
+     '경영기간별 과세가액 한도 안에서 실행액 결정','증여 후 3년 이내 대표이사 취임 일정 확정',
      '사후관리 '+succPM()+' 모니터링 체계 구축'],
    tax:'10억 공제 후 과세표준 120억 이하 10%, 초과분 20% · 한도 초과분은 일반세율 합산',
    law:'조특법 §30의6',
@@ -27168,8 +27169,8 @@ var CK={
 
   {id:'inh',g:0,n:'가업상속공제',
    rec:function(c){ return c.yrs===null?null:(c.yrs>=10); },
-   sum:'상속 단계에서 최대 600억을 과세가액에서 공제함. 사후관리 부담이 가장 큰 제도.',
-   steps:['경영기간별 한도 확인 (10년 300억 · 20년 400억 · 30년 600억)',
+   sum:'상속 단계에서 최대 600억(2027.7.1. 이후 1,000억)을 과세가액에서 공제함. 사후관리 부담이 가장 큰 제도.',
+   steps:['경영기간별 한도 확인 (10년 300억 · 20년 400억 · 30년 600억 / 2027.7.1. 이후 상속 = 20년 이상, 1년당 20억, 최대 1,000억)',
      '대표이사 재직요건 확인 (영위기간 50%↑ / 10년↑ / 소급 10년 중 5년↑ 중 택1)',
      '최대주주 지분 40%(상장 20%) 이상 10년 계속보유 검증','상속인 18세 이상·상속개시일 전 2년 이상 가업종사',
      '사업용자산비율 산정 및 제고'],
@@ -29134,8 +29135,8 @@ var CKSIM={
           : '')+
 
         '퇴직급여추계액은 순자산에서 차감되어 주가도 낮아짐'],
-      sale:['타법인 주식 양도대금 상계', Math.round(CGT.basicTax(Math.max(0,G-acq-2500000),gajiStockT()).tax*1.1)+G*0.0035,   
-        '양도소득세 과세표준 3억 이하 20%, 3억 초과분 25%(지방소득세 10% 별도 → 22%, 27.5%) · 기본공제 250만 · 증권거래세 0.35% · 취득가 액면 가정',
+      sale:['타법인 주식 양도대금 상계', Math.round(CGT.basicTax(Math.max(0,G-acq-G*0.0035-2500000),gajiStockT()).tax*1.1)+G*0.0035,   
+        '양도소득세 과세표준 3억 이하 20%, 3억 초과분 25%(지방소득세 10% 별도 → 22%, 27.5%) · 기본공제 250만 · 증권거래세 0.35%(양도차익에서도 뺌) · 취득가 액면 가정',
         '대표 보유 타법인 주식을 가지급금 법인(또는 자녀법인)에 시가 양도 · 상법 §342의2(자회사의 모회사 주식 취득 금지) 확인 · 취득 법인 주식등 비율 80% 초과 시 순자산 100% 하한'],
       reduce:['유상감자·이익소각 대가 상계', DIVT.tax(DIVT.amount(G,acq),gOti,{T:CKS.PAY_STEPS,year:gYr}).total, '의제배당(감자대가 − 취득가액 · 소득세법 §17②1호) 배당소득세 = 의제배당 엔진(2천만원까지 14% · 초과분 Gross-up '+Math.round(DIVT.guRate(gYr)*100)+'%('+gYr+'년 지급) · MAX[§62 1호, 2호] − §56 · 지방소득세 포함) · 다른 종합소득 과세표준 '+fmt(gOti,0)+'(한계세율 '+gM+'% 구간 시작 가정) · 자본감소로서 법인세 미과세 배당은 Gross-up 제외(§17③1호) [확인 필요]',
         '감자는 채권자보호절차(1개월 공고) · 소각은 배당가능이익 한도 · 대표만 소각하면 지분율이 떨어지고 균등 소각이면 효과 분산 · 자기주식 취득 후 1년 내 소각(개정 상법)']
@@ -29200,9 +29201,8 @@ var CKSIM={
     var sh=Math.round(r.effectiveShares*P.ratio);
     var price=r.finalValue*sh, acq=par*sh, gain=Math.max(0,price-acq);
     
-    var _cg=pvCapGainTax(gain), _lo=Math.floor(_cg*0.1);
+    var stt=price*0.0035, _cg=pvCapGainTax(gain-stt), _lo=Math.floor(_cg*0.1);
     var t20=Math.min(_cg,60000000)+Math.min(_lo,6000000), t25=(_cg+_lo)-t20;
-    var stt=price*0.0035;
     return CKS.tbl(['항목','금액','비고'],[
       ['양도 주식수', fmt(sh)+'주', '대상 지분율 '+P.pct+'%'],
       ['양도가액 (시가)', fmt(price,0), '1주당 '+fmt(r.finalValue,0)+'원 · §63 보충적평가액'],
@@ -29306,7 +29306,7 @@ var CKSIM={
       '비특수관계는 부인 대상이 아니므로 실제 대가로 양도세 산정 · '+
       '양도세 = (양도가액 − 취득가액 − 증권거래세 − 기본공제 250만원) × 20%(3억 초과분 25%) + 지방소득세 10% — <b>대주주 세율 전제</b>(소득세법 §104①11호가 · 소액주주면 중소기업 10% · 그 밖 20%, 중소기업 외 대주주 1년 미만 보유면 30%) · '+
       '취득가액은 액면가 '+fmt(par,0)+'원 가정 — 실제 취득가로 교체 필요 · '+
-      '증권거래세 0.35% 별도(양도비용으로 양도차익에서 뺌 · 특수관계인 저가양도면 시가액 기준) · 신고세액공제 3% 미반영(서식 기준) · '+
+      '증권거래세 0.35% 별도(양도비용으로 양도차익에서 뺌 · 저가양도로 증여세 과세나 부당행위계산 대상이면 시가 기준 · 증권거래세법 §7①2호 · 정당한 사유가 있는 비특수관계 거래면 대가 기준 [확인 필요]) · 신고세액공제 3% 미반영(서식 기준) · '+
       '<b>양수자 취득가액</b> — 저가양수 증여세 과세 시 대가 + 증여재산가액 / 미과세 시 대가 / 고가양수(특수관계) 시 시가 · '+
       '명의신탁 환원(명의개서)이 실질 입증 실패로 막히는 경우의 대안 경로이며, '+
       '거래 실질(대금 이체·계약서)이 없으면 §45의2 증여의제가 그대로 유지됨',
@@ -29377,7 +29377,7 @@ var CKSIM={
     var par=pvParValue();   
     var sh=Math.round(r.effectiveShares*P.ratio);
     var gain=Math.max(0,r.finalValue*sh-par*sh);
-    var tax=(function(){ var c=pvCapGainTax(gain); return c+Math.floor(c*0.1); })();   
+    var tax=(function(){ var c=pvCapGainTax(gain-r.finalValue*sh*0.0035); return c+Math.floor(c*0.1); })();   
     var capAmt=(P.yrs||0)*50000000;
     var K=KSIC.judge();
     var okYears=(P.yrs!==null&&P.yrs>=20), okBiz=(K.lv!=='out');
@@ -42942,10 +42942,10 @@ XSEC_BUILD['특정법인'] = { SHEET: '특정법인_검산', build: function (wb
   yy('price', '양도가액', function (c) { return '=' + c + Y.sh + '*' + u; }, { total: true, note: '양도 주식수 × 1주당 평가액' });
   yy('cost', '취득가액 · 총액', function (c) { return '=IF(' + A(rgc) + '>0,' + A(rgc) + ',' + c + Y.sh + '*' + A(rcps) + ')'; }, { note: '주당 취득가 × 양도주식수' });
   yy('gain', '양도차익', function (c) { return '=MAX(0,' + c + Y.price + '-' + c + Y.cost + ')'; });
-  yy('base', '양도소득 과세표준', function (c) { return '=MAX(0,' + c + Y.gain + '-2500000)'; }, { note: '기본공제 250만 (소득세법 §103)' });
+  yy('st', '증권거래세', function (c) { return '=ROUNDDOWN(' + c + Y.price + '*0.0035,0)'; }, { note: '양도가액 × 0.35% · 절사' });
+  yy('base', '양도소득 과세표준', function (c) { return '=MAX(0,' + c + Y.gain + '-' + c + Y.st + '-2500000)'; }, { note: '양도차익 − 증권거래세 − 기본공제 250만 (소득세법 §97, §103)' });
   yy('cg', '양도소득세', function (c) { return '=ROUNDDOWN(IF(' + c + Y.base + '<=300000000,' + c + Y.base + '*0.2,300000000*0.2+(' + c + Y.base + '-300000000)*0.25),0)'; }, { note: '비상장 중소기업 대주주 3억 이하 20% · 초과 25% · 원 미만 절사' });
   yy('lo', '지방소득세', function (c) { return '=ROUNDDOWN(' + c + Y.cg + '*0.1,0)'; }, { note: '양도소득세 × 10% · 절사' });
-  yy('st', '증권거래세', function (c) { return '=ROUNDDOWN(' + c + Y.price + '*0.0035,0)'; }, { note: '양도가액 × 0.35% · 절사' });
   yy('need', '부모 납부 세액 (즉시 현금 필요)', function (c) { return '=' + c + Y.cg + '+' + c + Y.lo + '+' + c + Y.st; }, { total: true });
   yy('nBack', '재양도 주식수 (자녀법인 → 모법인)', function (c) { return '=IF(' + u + '>0,ROUNDUP(' + c + Y.need + '/' + u + ',0),0)'; }, { fmt: NUM, note: '세액 ÷ 1주당 평가액 · 올림' });
   yy('back', '자기주식 매각대금 = 먼저 지급할 대금', function (c) { return '=' + c + Y.nBack + '*' + u; }, { total: true, note: '취득가 = 양도가 → 자녀법인 차익 0' });
@@ -43215,7 +43215,7 @@ $('xlsx').addEventListener('click',function(){
     var Lm={lim:0,yrs:null,age:0,ageOk:null,blockedByAge:false};
     try{ Lm=pvSuccLim(B); }catch(e){DIAG(e)}
     var rYRS=R(); ss.row(['경영기간 (년)', (Lm.yrs===null||Lm.yrs===undefined)?'':XI(Lm.yrs),
-      '10/20/30년 → 한도 300/400/600억 · 기산 근거 = '+(Lm.basisLabel||'—')+
+      succLimTxt()+' · 기산 근거 = '+(Lm.basisLabel||'—')+
       ((Lm.yrsOk===false)?(' · ★ '+succMin()+'년 미달 — 특례 적용 불가'+(Lm.yrsOkYear?' · '+Lm.yrsOkYear+'년 충족':'')):'')]);
     
     var rAGE=R(); ss.row(['증여자 만 나이', Lm.age>0?XI(Lm.age):'',
@@ -43225,7 +43225,7 @@ $('xlsx').addEventListener('click',function(){
     
     var rLIM=R(); ss.row(['특례·공제 한도',
       '=IF(B'+rYRS+'="",NA(),IF(AND(B'+rAGE+'<>"",B'+rAGE+'<60),0,'+
-        'IF(B'+rYRS+'>=30,600,IF(B'+rYRS+'>=20,400,IF(B'+rYRS+'>=10,300,0)))*100000000))',
+        (succOn()?'IF(B'+rYRS+'>=20,MIN(INT(B'+rYRS+')*20,1000),0)':'IF(B'+rYRS+'>=30,600,IF(B'+rYRS+'>=20,400,IF(B'+rYRS+'>=10,300,0)))')+'*100000000))',
       '조특법 §30의6 · 상증법 §18의2 · 60세 미만 또는 경영기간 '+succMin()+'년 미만이면 0']);
     var kidsN=2; try{ kidsN=Math.max(1,Math.min(9,Math.round(PV.state.kids||2))); }catch(e){ kidsN=2; }
     var rKID=R(); ss.row(['자녀 수 (특정법인 균등출자)', XI(kidsN), '§45의5 1억원 기준금액 판정 단위  [입력]']);
@@ -44153,7 +44153,7 @@ $('xlsx').addEventListener('click',function(){
       ac.row(['상여 상계','=B'+rGaji+'*0.495','가지급금 × 근로소득 최고구간 49.5%']);
       var acq0=0; try{ var sh0=r.finalValue>0?Math.ceil(Gx/r.finalValue):0; acq0=sh0*parX; }catch(e){DIAG(e)}
       var rAcq=RWac(); ac.row(['타법인주식 양도 — 취득가 (참조)',XE('=IF(B'+rUnit+'>0,ROUNDUP(B'+rGaji+'/B'+rUnit+',0),0)*B'+rParX,acq0),'액면가 × 양도 필요 주식수(가지급금÷1주평가액, 올림) — CKSIM.gaji와 동일 가정']);
-      var rGain=RWac(); ac.row(['양도차익 (기본공제 250만원 후)','=MAX(0,B'+rGaji+'-B'+rAcq+'-2500000)','가지급금(양도가 가정) − 취득가 − 양도소득 기본공제 250만원']);
+      var rGain=RWac(); ac.row(['양도차익 (증권거래세, 기본공제 250만원 후)','=MAX(0,B'+rGaji+'-B'+rAcq+'-B'+rGaji+'*0.0035-2500000)','가지급금(양도가 가정) − 취득가 − 증권거래세 − 양도소득 기본공제 250만원']);
       ac.row(['타법인주식 양도 상계',
         (function(){ var T=gajiStockT(), r1=KB('주식양도세율1',T[0][1],'대주주 주식 양도세율 — 과세표준 3억 이하','소득세법 §104①11호가목'), c1=KB('주식양도구간1',T[1][0],'대주주 주식 양도세 — 1구간 상한','소득세법 §104①11호가목'), r2=KB('주식양도세율2',T[1][1],'대주주 주식 양도세율 — 3억 초과분','소득세법 §104①11호가목');
           return '=ROUND(IF(B'+rGain+'<='+c1+',B'+rGain+'*'+r1+','+c1+'*'+r1+'+(B'+rGain+'-'+c1+')*'+r2+')*1.1,0)+B'+rGaji+'*0.0035'; })(),   
@@ -44611,10 +44611,10 @@ $('xlsx').addEventListener('click',function(){
     yy('price','양도가액',function(c){ return '='+c+Y.sh+'*'+u3; },'양도 주식수 × 1주당 평가액',null,true);
     yy('cost','취득가액 · 총액',function(c){ return '=IF($B$'+sGc+'>0,$B$'+sGc+','+c+Y.sh+'*$B$'+sCps+')'; },'주당 취득가 × 양도 주식수');
     yy('gain','양도차익',function(c){ return '=MAX(0,'+c+Y.price+'-'+c+Y.cost+')'; },'양도가액 − 취득가액');
-    yy('base','양도소득 과세표준',function(c){ return '=MAX(0,'+c+Y.gain+'-2500000)'; },'기본공제 250만 (소득세법 §103)');
+    yy('st','증권거래세',function(c){ return '=ROUNDDOWN('+c+Y.price+'*0.0035,0)'; },'양도가액 × 0.35% · 절사');
+    yy('base','양도소득 과세표준',function(c){ return '=MAX(0,'+c+Y.gain+'-'+c+Y.st+'-2500000)'; },'양도차익 − 증권거래세 − 기본공제 250만 (소득세법 §97, §103)');
     yy('cg','양도소득세',function(c){ return '=ROUNDDOWN(IF('+c+Y.base+'<=300000000,'+c+Y.base+'*0.2,300000000*0.2+('+c+Y.base+'-300000000)*0.25),0)'; },'중소기업 대주주 3억 이하 20% · 초과분 25% · 원 미만 절사 (소득세법 §104)');
     yy('lo','지방소득세',function(c){ return '=ROUNDDOWN('+c+Y.cg+'*0.1,0)'; },'양도소득세 × 10% · 절사');
-    yy('st','증권거래세',function(c){ return '=ROUNDDOWN('+c+Y.price+'*0.0035,0)'; },'양도가액 × 0.35% · 절사');
     yy('need','부모 납부 세액 계',function(c){ return '='+c+Y.cg+'+'+c+Y.lo+'+'+c+Y.st; },'즉시 현금 필요액',null,true);
     yy('nBack','재양도 주식수 (자기주식 매각)',function(c){ return '=IF('+u3+'>0,ROUNDUP('+c+Y.need+'/'+u3+',0),0)'; },'세액 ÷ 1주당 평가액 · 올림 · 취득가 = 양도가 → 자녀법인 차익 0');
     yy('back','자기주식 매각대금',function(c){ return '='+c+Y.nBack+'*'+u3; },'세액 충당 재원 = 먼저 지급할 대금');
@@ -47929,12 +47929,12 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           [CH.rh('경영기간 기산 근거',{align:'left'}),CH.d('법인 존속기간이 아니라 증여자가 그 가업을 경영한 기간',{align:'left'}),
            CH.c(mgmtStartYear()?mgmtStartYear()+'년~':'—'),CH.d(L.basisLabel||'—')],
           
-          [CH.rh('과세가액 한도',{align:'left'}),CH.d('10년 300억 · 20년 400억 · 30년 600억',{align:'left'}),
+          [CH.rh('과세가액 한도',{align:'left'}),CH.d(succLimTxt(),{align:'left'}),
            CH.c(L.lim?ek(L.lim):'0원'),CH.d(L.lim?'적용':'—')],
           [CH.rh('사업용자산비율',{align:'left'}),CH.d('가업자산상당액 = 평가액 × 비율',{align:'left'}),
            CH.c(ba3?(ba3.ratio===null?'미확정':pc(ba3.ratio,1)):'—'),
            CH.d(ba3&&ba3.ratio!==null?(ba3.ratio>=0.7?'양호 — 요건 충족 시 유효':'낮음'):'입력 요')],
-          [CH.rh('사후관리',{align:'left'}),CH.d('5년 — 가업 종사·대표이사·지분·업종 유지',{align:'left'}),CH.c('—'),CH.d('위반 시 추징')],   
+          [CH.rh('사후관리',{align:'left'}),CH.d(succPM()+' — 가업 종사·대표이사·지분·업종 유지',{align:'left'}),CH.c('—'),CH.d('위반 시 추징')],   
           [CH.em('종합 판정',{align:'left'}),CH.d('두 요건 동시 충족 필요',{align:'left'}),
            CH.c(G3.okYear?G3.okYear+'년':'확인 요'),CH.em('현 시점 적용 불가')]];
         content('Ⅳ. 가업승계 — 증여특례 적용 판정',
@@ -48050,9 +48050,9 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         [CH.rh('경영기간',{align:'left'}),CH.d(succMin()+'년 이상 계속 경영 — 증여자·피상속인 기준'),
          CH.c(L.yrs===null?'미확인':L.yrs+'년'),
          CH.d(L.yrs===null?'미검증 — 대표 취임연도 입력 요'
-           :(L.yrs>=10?('충족 · '+(L.basisLabel||''))
+           :(L.yrs>=succMin()?('충족 · '+(L.basisLabel||''))
              :('미달'+(L.yrsOkYear?' · '+L.yrsOkYear+'년 충족':'')+' · '+(L.basisLabel||''))))],
-        [CH.rh('과세가액 한도',{align:'left'}),CH.d('10년 300억 · 20년 400억 · 30년 600억'),
+        [CH.rh('과세가액 한도',{align:'left'}),CH.d(succLimTxt()),
          CH.c(L.lim?ek(L.lim):'0원'),CH.d(L.lim?'적용':'—')],
         [CH.rh('사업용자산비율',{align:'left'}),CH.d('가업자산상당액 = 평가액 × 비율'),
          CH.c(ba2?(ba2.ratio===null?'미확정':pc(ba2.ratio,1)):'—'),
@@ -48258,7 +48258,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           var pct2=(PV.state.g2Pct!==null&&PV.state.g2Pct!==undefined)?+PV.state.g2Pct:pvTgtPct(S.result,Bd);
           var tot2=S.result.finalValue*S.result.effectiveShares, price2=tot2*pct2/100;
           var cost2=+PV.state.g2Cost||0, gain2=Math.max(0,price2-cost2);
-          var cg=pvCapGainTax(gain2), lo2=Math.floor(cg*0.1), st2=Math.floor(price2*0.0035);
+          var st2=Math.floor(price2*0.0035), cg=pvCapGainTax(gain2-st2), lo2=Math.floor(cg*0.1);
           g2p={pct:pct2,price:price2,cg:cg,lo:lo2,st:st2,net:price2-cg-lo2-st2};
         }catch(e){DIAG(e)}
         
