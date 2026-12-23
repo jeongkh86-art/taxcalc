@@ -3344,7 +3344,7 @@ var HTX = (function () {
       var head = (x.ok ? '✓ ' : '✗ ') + x.law + ' — ';
       if (!x.ok) { F.push(head + '요건 미충족' + (x.steps && x.steps.length ? ' : ' + x.steps.filter(function (s) { return !s.ok; }).map(function (s) { return s.t + (s.why ? '(' + s.why + ')' : ''); }).join(', ') : '')); return; }
       if (x.kind === 'inc') F.push(head + '감면소득 ' + won0(x.part) + ' 과세대상소득금액에서 뺌 → 세액 ' + won0(x.red) + ' 줄어듦' + (x.nongFree ? ' · 농특세 비과세' + (x.freeWhy || '(농특세법 시행령 §4①1호)') : ' · 농어촌특별세 ' + won0(x.nong) + '(줄어든 세액 × 20% · 농특세법 §5①1호·③)') + (x.partWhy ? ' · ' + x.partWhy : ''));
-      else if (x.kind === 'defer') F.push(head + '이번 신고에 안 내는 세액 ' + won0(x.defer) + (x.partWhy ? ' · ' + x.partWhy : '') + (x.sched ? ' · ' + x.sched : '') + ' · 지방소득세 이연 [확인 필요]');
+      else if (x.kind === 'defer') F.push(head + '이번 신고에 안 내는 세액 ' + won0(x.defer) + (x.partWhy ? ' · ' + x.partWhy : '') + (x.sched ? ' · ' + x.sched : '') + (x.c === '31' || x.c === '32' ? ' · 지방소득세도 이월' : ' · 지방소득세 이연 [확인 필요]'));
       else if (x.kind === 'refund') F.push(head + '환급 ' + won0(x.refund || 0) + ' · ' + x.partWhy);
       else if (x.kind === 'exempt') F.push(head + '요건 충족');
       else { var gB = (x.g || []).indexOf('B') >= 0, newC = x.c && x.c !== '69' && x.c !== '77';
@@ -4544,8 +4544,15 @@ var HTX = (function () {
   var SP155 = { t2: 1, inh: 1, coinh: 1, care: 1, marry: 1, heritage: 1, rural: 1, unavoid: 1, rent: 1 };
   
   function passedTot(o) { if (!o || (o.err && o.err.length)) return null; if (o.multi && o.multi.total != null) return { total: o.multi.total, total10: o.multi.total10, natPay: o.multi.natPay, loc: o.multi.loc }; var r = o.res; return r ? { total: r.total || 0, total10: r.total10 != null ? r.total10 : r.total || 0, natPay: r.natPay || 0, loc: r.loc || 0 } : null; }
+  function demoTwo(I0, o) {
+    var T0 = I0 && I0.tm; if (!T0 || !T0.useChgD || !T0.useChgDemo || I0.kind !== 'house' || !o || (o.err && o.err.length)) return;
+    var T = Object.assign({}, T0); delete T.useChgD; delete T.useChgDemo;
+    var z = calcCore(Object.assign({}, I0, { kind: 'land', tm: T })), a = passedTot(o), b = passedTot(z), w = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; };
+    if (!a || !b || a.total === b.total) return; o.demoLand = b;
+    o.dual = ['⚠ 멸실 특약 두 값 — 주택 양도로 보면(이 계산) ' + w(a.total) + ' / 양도일 현재 집이 없어 토지 양도로 보면 ' + w(b.total) + ' · 기획재정부 해석(2022.12.20.)은 양도일 현황 기준이라 토지 쪽을 먼저 검토 [확인 필요]'].concat(o.dual || []);
+  }
   function calc(I0) {
-    var o = calcCore(I0);
+    var o = calcCore(I0); demoTwo(I0, o);
     if (!I0 || I0._noPassed || rfSet(I0) || lawOn() || !o || (o.err && o.err.length) || !(String(I0.saleDate || '') >= '2026-05-10')) return o;
     var p = calcCore(Object.assign({}, I0, { reform26: true })), a = passedTot(o), b = passedTot(p);
     if (!a || !b || a.total === b.total) return o;
@@ -4687,7 +4694,9 @@ var HTX = (function () {
         else if (lm === 'law' && RL.total > 0) { r.locRed = Math.floor(r.red / 10); r.loc = Math.max(0, r.loc - r.locRed); }
         if (RL.exempt) r.loc = 0;
         r.total = r.natPay + r.loc; o.split = splitPay(r.natPay);
-        if (RL.defer > 0 && !RL.exempt) { var dLoc = Math.min(r.loc, Math.floor(RL.defer / 10)); if (dLoc > 0) { r.locIfDefer = r.loc - dLoc; DU.push('⚠ 지방소득세(이월과세·과세이연분) : 지금 계산 = 전액 부과 ' + r.loc.toLocaleString('ko-KR') + '원(합계 ' + r.total.toLocaleString('ko-KR') + '원) / 양도소득세와 함께 이월·이연되면(지방세특례제한법 §120 등 · 조문 원문 미대조) ' + (r.loc - dLoc).toLocaleString('ko-KR') + '원(합계 ' + (r.natPay + r.loc - dLoc).toLocaleString('ko-KR') + '원) [확인 필요]'); } }
+        if (RL.defer > 0 && !RL.exempt) { var dfC = (RL.items || []).reduce(function (s, x) { return s + (x.ok && x.kind === 'defer' && (x.c === '31' || x.c === '32') ? x.defer || 0 : 0); }, 0), dfL = Math.min(r.loc, Math.floor(dfC / 10));
+          if (dfL > 0) { r.locDefer = dfL; r.loc -= dfL; r.total = r.natPay + r.loc; F.push('지방소득세 이월과세 ' + won0(dfL) + ' — 양도소득세와 같이 이번 신고에 안 냄(지방세특례제한법 §119, §120, §167의2② · 원문 확인) · 법인이 그 자산을 팔 때 법인지방소득세로 냄'); }
+          var dLoc = Math.min(r.loc, Math.floor((RL.defer - dfC) / 10)); if (dLoc > 0) { r.locIfDefer = r.loc - dLoc; DU.push('⚠ 지방소득세(과세이연분) : 지금 계산 = 전액 부과 ' + r.loc.toLocaleString('ko-KR') + '원(합계 ' + r.total.toLocaleString('ko-KR') + '원) / 양도소득세와 함께 이연되면(지방세특례제한법에 과세이연 조문이 따로 있는 경우) ' + (r.loc - dLoc).toLocaleString('ko-KR') + '원(합계 ' + (r.natPay + r.loc - dLoc).toLocaleString('ko-KR') + '원) [확인 필요]'); } }
         F = F.filter(function (x) { return !/^분할납부 가능 : /.test(String(x)); }); if (o.split) F.push('분할납부 가능 : 납부기한 지난 뒤 2개월 안에 ' + o.split.later.toLocaleString('ko-KR') + '원까지(소득세법 §112, 시행령 §175 · 감면·이연 뒤 세액 기준)'); }
       else if (RL) { o.relief = RL; if (RL.nong > 0) r.nong = RL.nong; }
       if (RL && RL.refund) F.push('조특법 §70의2 환급 예정 ' + won0(RL.refund) + '(이번 계산 세액과 별도)');
@@ -5759,7 +5768,7 @@ var NRT = (function () {
         if (r.taxable <= 500000000) { r.giftCreditNo5 = true; }
         else if (r.base > 0) {
           var gb = (q.giftBase === '' || q.giftBase == null) ? (r.giftBaseAssumed = true, Math.max(0, r.prior - pos(q.priorDed))) : pos(q.giftBase);
-          r.giftCreditCap = fl(r.calcAll * Math.min(1, gb / r.base));
+          r.giftCreditCap = fl(r.calc * Math.min(1, gb / r.base));
         }
       }
       r.giftCredit = Math.min(r.giftCreditIn, r.giftCreditCap, r.calcAll);
@@ -5768,7 +5777,7 @@ var NRT = (function () {
       r.foreignCredit = 0; r.foreignBaseAssumed = false;
       if (!non && pos(q.foreignInhTax) > 0 && r.base > 0) {
         var fb = (q.foreignBase === '' || q.foreignBase == null) ? (r.foreignBaseAssumed = true, pos(q.forn)) : pos(q.foreignBase);
-        var cap = fl(r.calcAll * Math.min(1, fb / r.base));
+        var cap = fl(r.calc * Math.min(1, fb / r.base));
         r.foreignCredit = Math.min(pos(q.foreignInhTax), cap, Math.max(0, r.calcAll - r.giftCredit));
       }
       r.report = fl((r.calcAll - r.giftCredit - r.foreignCredit) * IGT.R.report);
@@ -6224,7 +6233,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       (a.ded.spActualAssumed ? '<p class="law">가정 : 배우자가 법정상속분 한도만큼 실제로 받음(실제 받을 금액 칸 비움 · 상증 탭과 같은 가정 · 2026-12-03)</p>' : '') +
       (a.ded.soleAuto ? '<p class="law">배우자 단독상속(자녀, 부모 없음) → 일괄공제 안 됨, 기초 + 인적공제만(상증법 §21②)</p>' : '') +
       (a.foreignCredit && a.foreignBaseAssumed ? '<p class="law">가정 : 외국 상속세 과세표준을 비워 국외 상속재산 가액(' + W(q.forn) + ')으로 봄(영 §21①)</p>' : '') +
-      (a.foreignCredit && a.skip ? '<p class="law">[확인 필요] 외국납부세액공제 한도의 「상속세산출세액」에 세대생략 할증을 넣음(신고서 산출세액 계 기준)</p>' : '') +
+      (a.foreignCredit && a.skip ? '<p class="law">외국납부세액공제 한도의 「상속세산출세액」 = 세대생략 할증 전 금액(상증법 §26)</p>' : '') +
       law('· 과세 대상 : 거주자 = 모든 상속재산, 비거주자 = 국내에 있는 모든 상속재산(상증법 §3)<br>· 빼는 것 : 비거주자 = 그 재산 공과금, 그 재산을 담보로 한 채무, 국내사업장 장부 채무만(§14②) · 장례비 없음<br>· 사전증여 가산 : 비거주자는 국내 재산을 증여한 경우만(§13②)<br>· 공제 : 기초공제 2억은 둘 다(§18) · 배우자, 그 밖 인적, 일괄, 금융재산, 동거주택은 「거주자의 사망」만(§19~§23의2) · 가업·영농상속공제도 거주자만 · 공제 한도 §24 · 감정평가수수료 500만 한도(영 §20의3)<br>· 신고기한 : 피상속인이나 상속인이 외국에 주소 → 9개월(§67④)<br>· 영주귀국 후 국내에서 사망하면 거주자로 봄(영주귀국 확인서) · 국세청 「재미납세자가 알아야 할 한·미 세금상식(2026)」 p.265 사례(21억, 배우자 11억 · 자녀 5억씩) 산출세액 거주자 1.5억 / 비거주자 6억 = 이 엔진 값과 같음');
     $('o-inh').innerHTML = card('상속세 비교', h);
   }
