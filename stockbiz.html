@@ -1351,6 +1351,7 @@ var IGTC = (function () {
     var prior = num(o.prior), priorIn = prior;
     var priorBelowFloor = prior > 0 && prior < R.sumFloor;
     if (priorBelowFloor) prior = 0;
+    if (num(o.amount) > 0 && !(gross > 0)) prior = 0;   /* 빚이 재산값 이상 = 이번 증여재산 없음 → 합산할 것 없음 */
     var taxableTotal = gross + prior;
     var cap = dedCap(key, minor);
     
@@ -1376,7 +1377,7 @@ var IGTC = (function () {
     if (skip) {
       skipGross = Math.max(0, num(o.amount)) + priorGross;
       sRate = G.skipRate(minor, skipGross);
-      if (has(o.priorSurcharge)) priorSur = Math.max(0, num(o.priorSurcharge));
+      if (prior > 0 && has(o.priorSurcharge)) priorSur = Math.max(0, num(o.priorSurcharge));
       else if (prior > 0) {
         var uIn = (priorDedIn !== null) ? priorDedIn : capLeft;
         var psBase = Math.max(0, prior - Math.min(prior, uIn));
@@ -1516,7 +1517,7 @@ var IGTC = (function () {
     var fD = funeralAssumed ? R.inh.funeralMin : 0, fB = 0;
     if (funeralGiven) { fD = Math.min(R.inh.funeralMax, Math.max(R.inh.funeralMin, Math.max(0, num(o.funeral)))); fB = Math.min(R.inh.bonganMax, Math.max(0, num(o.bongan))); }
     var funeralDeduct = fD + fB;
-    var taxable = Math.max(0, gross - debts - funeralDeduct + prior);
+    var taxable = Math.max(0, gross - debts - funeralDeduct) + prior;
     var kids = Math.max(0, Math.round(num(o.kids))), parents = Math.max(0, Math.round(num(o.parents)));
     var childDed = kids * G.R.inh.child;
     var minorYrs = Math.max(0, Math.ceil(num(o.minorYears)));
@@ -2054,6 +2055,7 @@ if (__SEV_NODE) {
     
     var priorBelowFloor = prior > 0 && prior < 10000000;
     if (priorBelowFloor) prior = 0;
+    if (num(o.amount) > 0 && !(gross > 0)) prior = 0;   /* 빚이 재산값 이상 = 이번 증여재산 없음 → 합산할 것 없음 */
     var taxableTotal = gross + prior;
 
     var cap = CONST.GIFT_DEDUCT[p.relation] !== undefined
@@ -2173,7 +2175,7 @@ if (__SEV_NODE) {
       funeralBongan = Math.min(CONST.FUNERAL.bongan_max, Math.max(0, num(p.bonganCost)));
     }
     var funeralDeduct = funeralDirect + funeralBongan;
-    var taxableEstate = Math.max(0, gross - debts - funeralDeduct + prior);
+    var taxableEstate = Math.max(0, gross - debts - funeralDeduct) + prior;
 
     
     
@@ -8721,7 +8723,7 @@ var SEV = (function () {
       if (!e || !e.date || !(num(e.shares) > 0) || !(num(e.pricePerShare) > 0) || !end0) return;
       if (e.date > end0 && (!ev0 || e.date <= ev0)) {
         if (e.type === 'increase') postInc += num(e.shares) * num(e.pricePerShare);
-        else if (e.type === 'decrease' || e.type === 'cancel') postDec += num(e.shares) * num(e.pricePerShare);
+        else if ((e.type === 'decrease' || e.type === 'cancel') && !e.cashInPc) postDec += num(e.shares) * num(e.pricePerShare);
       }
     });
     var capIncV = has(ad.capInc) ? num(ad.capInc) : postInc, capDecV = has(sb.capDec) ? num(sb.capDec) : postDec;
@@ -11984,6 +11986,12 @@ var SEV = (function () {
     return out;
   }
   
+  function wipOut(fx, i) {   
+    var L = (fx && fx.raw) || [], n = ((fx && fx.periods) || []).length, v = 0; if (!Array.isArray(L)) L = String(L).split(/\r?\n/);
+    if (L.some(function (s) { return /분양|용지|주택|(완성|판매용|신축)건물/.test(String(s).split('|')[0].replace(/\s/g, '')); })) return 0;
+    L.forEach(function (s) { var c = String(s).split('|').map(function (x) { return x.replace(/[\s,]/g, ''); }); if (/^\(?미완성공사\)?$/.test(c[0]) && c.length - 1 === n && /^\d+$/.test(c[1 + i])) v += +c[1 + i]; });
+    return v;
+  }
   function cretopRead(fx, pages, file) {
     fx = fx || {}; var u = fx.unit || 1, D = fx.data || {}, per = fx.periods || [], M = fx.meta || {};
     var o = { kind: 'cretop', file: file || '', years: {}, corp: {}, holders: [], unit: u };
@@ -12000,7 +12008,8 @@ var SEV = (function () {
     } catch (e) { }
     
     o.bsAll = {};
-    per.forEach(function (e, i) { var y = {}; Object.keys(D).forEach(function (k) { var v = D[k] && D[k].values ? D[k].values[i] : null; if (v !== null && v !== undefined && isFinite(v)) y[k] = Math.round(v * u); }); o.bsAll[e] = y; });
+    per.forEach(function (e, i) { var y = {}; Object.keys(D).forEach(function (k) { var v = D[k] && D[k].values ? D[k].values[i] : null; if (v !== null && v !== undefined && isFinite(v)) y[k] = Math.round(v * u); }); o.bsAll[e] = y;
+      var wo = num(y.inventoryRE) > 0 ? wipOut(fx, i) * u : 0; if (wo > 0) { (o.wipOut = o.wipOut || {})[e] = wo; y.inventoryRE = Math.max(0, y.inventoryRE - wo); } });
     o.industry = (M.industry || '') + (M.industry2 ? ' ' + M.industry2 : '');
     var lastOf = function (k) { var v = D[k] && D[k].values; if (!v) return null; for (var i = v.length - 1; i >= 0; i--) if (v[i]) return v[i]; return null; };
     o.shares = lastOf('sharesIssued') || M.sharesFromShareholders || null;
@@ -12016,7 +12025,7 @@ var SEV = (function () {
     o.corpEn = M.nameEn || '';
     var T = pagesText(pages), m = /주요주주현황기준일자[:：]?(\d{4})-(\d{2})-(\d{2})/.exec(T);
     o.holdersDate = m ? ymdOf(m) : '';
-    o.corp = { name: (M.name || '').replace(/^\(주\)|^주식회사|\(주\)$/g, ''), bizNo: M.bizNo || '', ceo: M.ceo || '', startDate: M.foundedAt || '', size: M.isSME ? 'SME' : '', ceoBirth: M.ceoBirth || '' };
+    o.corp = { name: (M.name || '').replace(/^\(주\)|^주식회사|\(주\)$/g, ''), bizNo: M.bizNo || '', ceo: M.ceo || '', startDate: M.foundedAt || '', size: M.isSME ? 'SME' : /대기업/.test(M.corpSize || '') ? 'GENERAL' : /중견/.test(M.corpSize || '') ? 'MID' : '', ceoBirth: M.ceoBirth || '' };
     o.ok = !!(o.ends.length && o.years[o.ends[0]] && o.years[o.ends[0]].totalAssets);
     return o;
   }
@@ -12722,7 +12731,7 @@ var SEV = (function () {
         shortY.push(alt.slice(0, 7) + ' → ' + prev.slice(0, 7));
         want[k] = alt; for (var r = k + 1; r < want.length; r++) want[r] = (+want[r - 1].slice(0, 4) - 1) + want[r - 1].slice(4);
       }
-      if (shortY.length) chk.push('사업연도 변경 — 12개월이 안 되는 사업연도(' + shortY.join(', ') + ') : 직전 3개 사업연도 = 실제 결산일 ' + want.join(' · ') + ' (상증령 §56① 「사업연도」 · 법인세법 §6) · 1년 미만 사업연도의 순손익 1년 환산 여부 [확인 필요](상증통 63-56…13 은 사업연도 2개뿐인 법인 규정)');
+      if (shortY.length) chk.push('사업연도 변경 — 12개월이 안 되는 사업연도(' + shortY.join(', ') + ') : 직전 3개 사업연도 = 실제 결산일 ' + want.join(' · ') + ' (상증령 §56① 「사업연도」 · 법인세법 §6) · 1년 미만 사업연도의 순손익은 1년으로 환산(상증칙 §17의3②)');
     })();
     var TXY = inp.txYears || {};
     var SV = survOf(darts);   
@@ -12748,7 +12757,8 @@ var SEV = (function () {
       chk.push(e.slice(0, 4) + '년 세무조정계산서 없음 → ' + s.w + ' 법인세비용차감전순이익 ' + num(s.v.pretaxIncome).toLocaleString() + '원 − 법인세비용 ' + ctV.toLocaleString() + '원' + (ctBack ? '(줄 못 읽음 → 당기순이익 ' + num(s.v.netIncome).toLocaleString() + '원으로 역산)' : '') + '으로 순손익 대신 계산 · 세무조정 가감(기업업무추진비 한도초과 등) 반영 안 됨');
       
       var eqG = num(s.v.equityGain), eqL = num(s.v.equityLoss), eqD = num(s.v.equityDiv), base = num(s.v.pretaxIncome);
-      if (/^DART/.test(s.w) && (eqG || eqL)) {
+      if (/^크레탑/.test(s.w) && cre.bsAll && cre.bsAll[e]) { var crI = cre.bsAll[e]; eqG = num(crI.equityMethodGain); eqL = Math.abs(num(crI.equityMethodLoss)); eqD = 0; }   
+      if (eqG || eqL) {
         base = base - eqG + eqL + eqD;
         newSrc['income.' + i + '.taxIncome'] = s.w + ' — 법인세비용차감전순이익 − 지분법이익 + 지분법손실 + 지분법 배당금';
         chk.push(e.slice(0, 4) + '년 지분법 평가손익 = 각 사업연도소득 밖(법인세법 §42① · 상증령 §56④) → 법인세비용차감전순이익 ' + num(s.v.pretaxIncome).toLocaleString() + '원 − 지분법이익 ' + eqG.toLocaleString() + '원 + 지분법손실 ' + eqL.toLocaleString() + '원 + 지분법 피투자회사 배당금 ' + eqD.toLocaleString() + '원' + (s.v.equityDivPage ? '(p.' + s.v.equityDivPage + ' 지분법 평가내역 「배당」)' : '') + ' = ' + base.toLocaleString() + '원 · 세무조정계산서(별지15호 지분법 조정) 받으면 다시 계산 [확인 필요]');
@@ -12824,12 +12834,14 @@ var SEV = (function () {
     });
     
     (function () {
-      var y = (e0 && DY[e0]) || {}, RE = inp.asset.realEstate;
-      [['investRealEstate', '투자부동산', '토지'], ['invRELand', '재고 부동산 — 용지 등', '토지'], ['invREBldg', '재고 부동산 — 건물·주택', '건물'], ['invREWip', '재고 부동산 — 미완성공사(분양 회사)', '건물']].forEach(function (q) {
+      var crB = (e0 && !DY[e0] && !TXY[e0] && cre && cre.bsAll && cre.bsAll[e0]) || null;
+      var y = (e0 && DY[e0]) || crB || {}, RE = inp.asset.realEstate; if (crB && cre.wipOut && cre.wipOut[e0]) chk.push('미완성공사 ' + num(cre.wipOut[e0]).toLocaleString() + '원 — 분양 계정이 없어 도급 공사로 보고 부동산 비율에 안 넣음 · 분양할 건물이면 넣어야 함 [확인 필요]');
+      var frT = crB ? '크레탑' : 'DART', frF = crB ? cre.file : (DSRC[e0] ? DSRC[e0].file : '');
+      [['investRealEstate', '투자부동산', '토지'], ['inventoryRE', '재고 부동산(용지·미완성·완성주택 등)', '건물'], ['invRELand', '재고 부동산 — 용지 등', '토지'], ['invREBldg', '재고 부동산 — 건물·주택', '건물'], ['invREWip', '재고 부동산 — 미완성공사(분양 회사)', '건물']].forEach(function (q) {
         var v = num(y[q[0]]); if (!(v > 0)) return;
         if (RE.some(function (p) { return String(p.label || '').indexOf(q[1]) === 0 || (q[0] === 'investRealEstate' && /투자부동산/.test(p.label || '')); })) return;
-        RE.push({ kind: q[2], label: q[1] + ' (재무상태표 · DART)', addr: '', area: '', book: v, unitPrice: '', baseValue: '', market: '', rentValue: '', secured: '', planet: '' });
-        inp.src['asset.realEstate.' + (RE.length - 1) + '.book'] = 'DART ' + (DSRC[e0] ? DSRC[e0].file : '');
+        RE.push({ kind: q[2], label: q[1] + ' (재무상태표 · ' + frT + ')', addr: '', area: '', book: v, unitPrice: '', baseValue: '', market: '', rentValue: '', secured: '', planet: '' });
+        inp.src['asset.realEstate.' + (RE.length - 1) + '.book'] = frT + ' ' + frF;
         chk.push(q[1] + ' ' + v.toLocaleString() + '원을 부동산 줄에 넣음(재무상태표 장부가 · ' + (q[0] === 'investRealEstate' ? '소득령 §158④' : '소득법 §94①4호다 · 재고자산이어도 토지·건물') + ') — 기준시가·필지는 주석·등기부로 [확인 필요]');
       });
     })();
@@ -12845,9 +12857,9 @@ var SEV = (function () {
     })();
     
     (function () {
-      var y = (e0 && DY[e0]) || {}, eq = num(y.equityMethodInv), os = num(y.otherSecurities), stb = eq + os;
+      var crB = (e0 && !DY[e0] && !TXY[e0] && cre && cre.bsAll && cre.bsAll[e0]) || null, y = (e0 && DY[e0]) || crB || {}, eq = num(y.equityMethodInv), os = num(y.otherSecurities), stb = eq + os;
       if (!(stb > 0) || num((inp.ratio || {}).stockBook) > 0) return;
-      inp.ratio = inp.ratio || {}; inp.ratio.stockBook = stb; inp.src['ratio.stockBook'] = 'DART ' + (DSRC[e0] ? DSRC[e0].file : '') + ' 재무상태표';
+      inp.ratio = inp.ratio || {}; inp.ratio.stockBook = stb; inp.src['ratio.stockBook'] = (crB ? '크레탑 ' + cre.file : 'DART ' + (DSRC[e0] ? DSRC[e0].file : '')) + ' 재무상태표';
       var dx = exts.filter(function (x) { return x.kind === 'dart' && x.ok && x.ends && x.ends[0] === e0; })[0] || {}, L = (dx.invest || []).filter(function (q) { return q && q.name; });
       chk.push('보유 주식 장부가 ' + stb.toLocaleString() + '원(지분법·종속·관계기업 ' + eq.toLocaleString() + ' + 기타 증권 ' + os.toLocaleString() + ') — 상증법 평가액 미입력(장부가로 계산 · 주식 비율 상증령 §54④5호 분자) [확인 필요]');
       
@@ -13063,7 +13075,7 @@ var SEV = (function () {
     fill('startDate', '사업개시일 = 법인 설립일로 둠(사업자등록 개업일과 다르면 고침 · 3년 미만 판정 §54④2호)');
     
     (function () { var sd = darts.filter(function (x) { return x.corp && x.corp.split; })[0]; if (sd && !inp.corp.split) { inp.corp.split = JSON.parse(JSON.stringify(sd.corp.split)); inp.src['corp.split'] = 'DART ' + sd.file + ' — 분할 신설법인(' + sd.corp.split.parent + '에서 ' + sd.corp.split.kind + '분할 · 분할기일 ' + sd.corp.split.date + ')'; } })();
-    if (!inp.corp.size && cre && cre.corp.size) { inp.corp.size = cre.corp.size; chk.push('기업 규모 = 크레탑 「중소기업」 표시로 둠 · 조특령 §2 중소기업 판정 확인'); }
+    if (!inp.corp.size && cre && cre.corp.size) { inp.corp.size = cre.corp.size; chk.push(inp.corp.size === 'SME' ? '기업 규모 = 크레탑 「중소기업」 표시로 둠 · 조특령 §2 중소기업 판정 확인' : inp.corp.size === 'MID' ? '기업 규모 = 크레탑 「중견기업」 표시로 둠 · 직전 3년 평균 매출 5천억 미만이면 할증 제외(상증령 §53⑦)' : '기업 규모 = 크레탑 「대기업」 표시로 둠 → 최대주주등 할증 20%(상증법 §63③) · 중소기업, 평균 매출 5천억 미만 중견기업(상증령 §53⑥⑦)이면 규모를 바꾸면 할증이 빠짐 [확인 필요]'); }
     var st = row('설립일', { cretop: cre ? cre.corp.startDate || undefined : undefined, dart: (darts.filter(function (x) { return x.corp.startDate; })[0] || { corp: {} }).corp.startDate }, ['cretop', 'dart']);
     if (st) st.path = 'corp.startDate';
     if (st && st.diff) chk.push('설립일 크레탑 ' + st.cretop + ' / DART ' + st.dart + ' 다름');
@@ -13086,6 +13098,19 @@ var SEV = (function () {
         if (!row || !row.fromExt || row.yearStart || !row.yearEnd) return;
         var d = (Date.parse(row.yearEnd) - Date.parse(sd)) / 864e5 + 1;
         if (d > 0 && d < 365) { row.yearStart = sd; chk.push(String(row.yearEnd).slice(0, 4) + '년 = 1년 미만 사업연도(' + sd + ' ~ ' + row.yearEnd + ' · 설립일) → 순손익 연환산(상증칙 §17의3②)'); }
+      });
+    })();
+    
+    (function () {   
+      var IC = inp.income || [], E = Object.keys(all).concat(IC.map(function (q) { return (q && q.yearEnd) || ''; })).filter(function (e, i, a) { return /^\d{4}-\d{2}-\d{2}$/.test(e) && a.indexOf(e) === i; }).sort(), gap = function (k) { return k > 0 && E[k] ? Math.round((Date.parse(E[k]) - Date.parse(E[k - 1])) / 864e5) : 999; };
+      IC.slice(0, 3).forEach(function (row, i) {
+        if (!row || !row.fromExt || row.yearStart || !row.yearEnd) return;
+        var pe = E.filter(function (e) { return e < row.yearEnd; }).pop(); if (!pe) return;
+        var d = Math.round((Date.parse(row.yearEnd) - Date.parse(pe)) / 864e5); if (!(d > 0 && d < 365)) return;
+        var nx = IC[i + 1] || {}; if (!inp.corp.startDate && !has(nx.taxIncome)) return;   
+        var k0 = E.indexOf(row.yearEnd); if (gap(k0 - 1) + d <= 366 || (E[k0 + 1] && gap(k0 + 1) + d <= 366)) { chk.push(row.yearEnd.slice(0, 7) + ' 결산 = 1년 미만 사업연도인데 옆 사업연도와 합쳐 1년 이내 — 둘을 하나의 사업연도로 봄(국세청 해석) · 자동 계산 안 함, 지금은 환산 없이 그대로 [확인 필요]'); return; }
+        var ys = new Date(Date.parse(pe + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10); row.yearStart = ys;
+        chk.push(row.yearEnd.slice(0, 7) + ' 결산 = 1년 미만 사업연도(' + ys + ' ~ ' + row.yearEnd + ' · 앞 결산일 ' + pe + ' 다음날부터) → 순손익 연환산(상증칙 §17의3② 「사업연도가 1년 미만인 경우에는 1년으로 계산한 가액」)');
       });
     })();
     

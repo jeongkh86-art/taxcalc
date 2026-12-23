@@ -975,6 +975,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
   var won = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; };
   var man = function (v) { v = Math.round(v * 10) / 10; return v.toLocaleString('ko-KR') + '만원'; };
   var eok = function (v) { return (Math.round(v / 100) / 100).toLocaleString('ko-KR') + '억'; };
+  var landP = { a: null, b: null };   /* 공시가격 0으로 계산한 쪽 = 집 없이 땅, 건물만인 과세표준 */
   var house = { std: null, ratio: 0.43 };   
 
   
@@ -1092,7 +1093,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
     ['a_prop', 'b_prop', 'rentDep', 'rentMon', 'hLoan', 'cutPct', 'h_price', 'lb_price', 'rentLoan', 'retWage'].forEach(function (id) { $(id).value = 0; });
     $('relTo').value = 'up'; $('sibAge').checked = true;   
     $('a_dis').checked = false; $('b_dis').checked = false; $('penSOn').checked = false; $('supOK').value = '';
-    house = { std: null, ratio: 0.43 }; $('propHint').textContent = '';
+    house = { std: null, ratio: 0.43 }; landP = { a: null, b: null }; $('h_kind').value = 'one'; $('propHint').textContent = '';
     draw('a'); draw('b'); run();
   }
   $('clrAll').onclick = clearAll; $('clrAll2').onclick = clearAll;
@@ -1108,11 +1109,14 @@ if (typeof module !== 'undefined') module.exports = GBR;
     
     var pStd = house.std, pRatio = house.ratio || 0.43, pSrc = house.std != null ? 'f' : '', hl0 = +$('hLoan').value || 0, noHouse = !own0 && (dep > 0 || mon > 0);
     if (pStd == null && hl0 > 0 && hpr > 0) { var hs0 = GBR.houseStd(hpr, $('h_kind').value); pStd = hs0.std; pRatio = hs0.ratio; pSrc = 'h'; }
-    var pDir = pStd == null && hl0 > 0 && !noHouse ? (+$('a_prop').value || 0) + ($('p2prop').classList.contains('hide') ? 0 : (+$('b_prop').value || 0)) : null;
+    var pLand = false, pOf = function (k) { var v = +$(k + '_prop').value || 0; if (landP[k] != null && landP[k] === v) { pLand = true; return 0; } return v; };
+    var pDir = pStd == null && hl0 > 0 && !noHouse ? pOf('a') + ($('p2prop').classList.contains('hide') ? 0 : pOf('b')) : null;
+    var no0 = pLand && pDir === 0; if (no0) { pDir = null; pStd = 0; }
     var hLoanOk = !noHouse && !(pStd != null && +pStd > HSB * pRatio) && !(pDir != null && pDir > HSB * 0.45);
     LOANWHY = [];
     var cv = $('cutPct').value, cutBad = cv !== '' && (!isFinite(+cv) || +cv < 0 || +cv > 100);   
     if (!own0 && rl > 0 && !rentOk) LOANWHY.push('전세자금대출 공제 없음 — 임차 평가 ' + man(rentEv) + ' > 1억 8,000만원(소득세법 §52⑤ 기준시가 6억원 × 30% · 시행령 §42의2②2호)');
+    if (no0 && $('h_kind').value !== 'gen') LOANWHY.push('주택담보대출 공제 없음 : 주택 공시가격이 0원이라 뺄 집 과세표준이 없음(시행령 §42의2③1호) · 집 공시가격을 넣으면 계산');
     if (hl0 > 0 && noHouse) LOANWHY.push('주택담보대출 공제 없음 — 무주택(전월세) 세대 · 주택담보대출 공제는 집을 가진 1세대1주택자만(시행령 §42의2①1호)');   
     else if (hl0 > 0 && $('h_kind').value !== 'gen' && !hLoanOk && pDir != null) LOANWHY.push('주택담보대출 공제 없음 — 직접 넣은 재산세 과세표준 ' + man(pDir) + '을 그 주택 과세표준으로 봄 > 6억원 × 45% = ' + man(HSB * 0.45) + '(1세대1주택 공정시장가액비율 최고 · 시행령 §42의2②1호) · 토지, 건물이 섞여 있으면 「과세표준 계산해 넣기」로 주택만');   
     else if (hl0 > 0 && $('h_kind').value !== 'gen' && !hLoanOk) LOANWHY.push('주택담보대출 공제 없음 — 주택 과세표준 ' + man(+pStd) + ' > 6억원 × ' + Math.round(pRatio * 100) + '% = ' + man(HSB * pRatio) + '(시행령 §42의2②1호)');
@@ -1146,8 +1150,9 @@ if (typeof module !== 'undefined') module.exports = GBR;
   $('fillProp').onclick = function () {
     var hs = GBR.houseStd($('h_price').value, $('h_kind').value);
     var lb = (+$('lb_price').value || 0) * 0.7;
-    house = { std: hs.std, ratio: hs.ratio };
-    $($('calcTo').value + '_prop').value = Math.round(hs.std + lb);
+    var to = $('calcTo').value, pv = Math.round(hs.std + lb);
+    if (hs.std > 0) { house = { std: hs.std, ratio: hs.ratio, k: to }; landP[to] = null; } else { if (house.k === to) house = { std: null, ratio: 0.43 }; landP[to] = pv; }
+    $(to + '_prop').value = pv;
     $('propHint').textContent = '주택 ' + man(+$('h_price').value || 0) + ' × ' + Math.round(hs.ratio * 100) + '% = ' + man(hs.std) + ' · 토지·건물 × 70% = ' + man(lb) + ' → 과세표준 ' + man(hs.std + lb);
   };
 
@@ -1257,7 +1262,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
     var opt = { married: m !== 'emp' && $('married').checked && rel !== 'sp' && !sib, sib: sib, ageNo: sib && !$('sibAge').checked, rel: rel, sibWed: sibWed,
       supNo: m === 'dep' && ($('supOK').value === 'n' || sibWed), supUnk: m === 'dep' && $('supOK').value === '' && !sibWed };   
     var t = GBR.timing($('incYear').value), h = '';
-    window.GBRLAST = { personOf: person, m: m, a: a, b: b, opt: opt, h: hh(), rows: JSON.parse(JSON.stringify(rows)), penS: $('penSOn').checked, prop: { a: $('a_prop').value, b: $('b_prop').value }, dis: { a: $('a_dis').checked, b: $('b_dis').checked }, wageM: $('wageM').value, topWage: $('topWage').value, cmpShare: $('cmpShare').value, incYear: $('incYear').value };   
+    window.GBRLAST = { personOf: person, m: m, a: a, b: b, opt: opt, h: hh(), rows: JSON.parse(JSON.stringify(rows)), penS: $('penSOn').checked, prop: { a: $('a_prop').value, b: $('b_prop').value }, dis: { a: $('a_dis').checked, b: $('b_dis').checked }, wageM: $('wageM').value, topWage: $('topWage').value, cmpShare: $('cmpShare').value, retWage: +$('retWage').value || 0, incYear: $('incYear').value };   
     if (m === 'dep') {
       var d = GBR.dependent(a, b, opt);
       var lost = [];
@@ -1577,7 +1582,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
     ['a', 'b'].forEach(function (k) {
       UI.rows[k].length = 0;
       if (k === 'b' && !two) return;
-      var stp = (a[k + 'Stop'] || []).filter(function (id) { return stopList(a, k).indexOf(id) >= 0; });   
+      var stp = a.mode === 'cmp' ? [] : (a[k + 'Stop'] || []).filter(function (id) { return stopList(a, k).indexOf(id) >= 0; });   
       if (stp.length) D.push((k === 'a' ? (two ? '본인 ' : '') : '배우자 ') + '끊긴 소득 ' + stp.map(function (id) { return INCm[id][1]; }).join(', ') + ' → 소득월액 조정 신청(시행령 §41의2①)을 한 것으로 보고 0으로 계산 · 신청 안 하면 그 소득까지 들어가 보험료가 더 큼 · 조정 사유 세부 = 공단 정관 [확인 필요]');
       (a[k + 'Inc'] || []).forEach(function (id) { if (stp.indexOf(id) >= 0) return; if (id === 'rent') { var rr = rentFill(a, k, D); if (rr) UI.rows[k].push(rr); return; } UI.rows[k].push({ t: id, v: +a[k + 'Inc_' + id] || 0 }); });
       
@@ -1610,7 +1615,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
       if (GEN2(a)) D.push('본인, 배우자 각자 주택 → 세대 2주택으로 봄 → 두 집 모두 공정시장가액비율 60%(지방세법 시행령 §109①), 주택담보대출 공제 없음(건보법 시행령 §42의2①1호)');
       else if (ANYGEN(a)) D.push('1세대 1주택 아님 → 주택담보대출 공제 없음(건보법 시행령 §42의2①1호 「1세대1주택자」만)');
       if (+a[hSide + 'Hp'] > 0) $('h_kind').value = hKind(a, hSide);
-      var hp = +a.aHp || +a.bHp || 0; $('h_price').value = OWN(a) ? hp : 0;   
+      var hp = +a.aHp || (two && +a.bHp) || 0; $('h_price').value = OWN(a) ? hp : 0;   
       if (RENT(a)) { $('rentDep').value = +a.rentDep || 0; $('rentMon').value = +a.rentMon || 0; $('rentLoan').value = +a.rentLoan || 0;
         if (+a.rentDep > 0 && a.rentLoan === '') D.push('전세자금대출 모름 → 공제 0(보험료가 많은 쪽)'); }
       $('retWage').value = a.mode === 'reg' && a.ret === 'y' ? +a.retWage || 0 : 0;   
@@ -2798,6 +2803,38 @@ if (typeof module !== 'undefined') module.exports = GBR;
     });
   }
   
+  function volBlock(M, X, G, L, a, b, two, h, r) {   /* 임의계속가입 비교 = 화면 카드와 같은 계산 */
+    var T10 = function (x) { return Math.floor(x / 10) * 10; }, ap = Object.assign({}, a, { wage: 0 }), e = G.employee(L.retWage, ap), cut = T10(e.wagePrem * 0.5), ltc = T10(cut * G.R.ltcRatio), spOK = true, sp = null;
+    M.block('V', '임의계속가입(퇴직 뒤 36개월까지) · 본인', function (k) {
+      k.IN('RETW', '퇴직 전 12개월 평균 월 급여(만원)', num(L.retWage), { fmt: 'm', law: '법 §110③' });
+      k.IN('CUTR', '경감율', 0.5, { fmt: 'r', law: '보험료 경감고시 §9' });
+      k.F('W', '보수월액(원)', 'MAX(0,{RETW})*10000', e.wage, {});
+      k.F('WP', '보수월액보험료(상한·하한, 10원 미만 버림)', 'INT(MIN({$CAPW},MAX({$FLOOR},{W}*{$RATE}))/10)*10', e.wagePrem, { law: '시행령 §44①, 고시' });
+      k.F('WC', '  전액 본인 − 경감', 'INT({WP}*(1-{CUTR})/10)*10', cut, { law: '법 §110⑤' });
+      k.F('WL', '  장기요양', 'INT({WC}*{$LTC}/10)*10', ltc, {});
+      k.F('S', '보수 외 소득 합계(만원 · 그만둔 회사 급여 뺌)', '{A:FULL}+{A:PEN}', e.extraTotal, { fmt: 'm', law: '시행령 §41④' });
+      k.F('EXM', '보수 외 소득월액(원)', 'IF({S}>{$EXTRACUT},({S}-{$EXTRACUT})*10000/12*(({A:FULL}+{A:PEN}*{$HALFR})/{S}),0)', e.extraM, { law: '시행규칙 §44②' });
+      k.F('EP', '소득월액보험료(10원 미만 버림)', 'IF({S}>{$EXTRACUT},INT(MIN({$CAPO},{EXM}*{$RATE})/10)*10,0)', e.extraPrem, { law: '시행령 §44①' });
+      k.F('EL', '  장기요양', 'INT({EP}*{$LTC}/10)*10', e.extraLtc, {});
+      k.F('SELF', '= 본인 월 보험료', '{WC}+{WL}+{EP}+{EL}', cut + ltc + e.extraPrem + e.extraLtc, { big: 1 });
+    });
+    var fh = '', fl = '', vh = cut + e.extraPrem, vl = ltc + e.extraLtc;
+    if (two) {
+      spOK = G.dependent(b, null, { married: false }).aOK; sp = G.regional([b], h);
+      M.block('VP', '임의계속가입 · 배우자 피부양자 판정', function (k) {
+        k.F('BBUSOK', '배우자 사업소득 요건', 'IF({B:BUS}<=0,"예",IF(AND(OR(AND({B:REG}="아니요",{B:RENT}="아니요"),{B:DIS}="예"),{B:BUS}<={$DEPBUS}),"예","아니요"))', null, { fmt: 't' });
+        k.F('BOK', '배우자 피부양자 유지', 'IF(AND({B:TOT}<={$DEPINC},{BBUSOK}="예",OR({B:PROPN}<={$DEPP1},AND({B:PROPN}<={$DEPP2},{B:TOT}<={$DEPINC2}))),"예","아니요")', X.YN(spOK), { fmt: 't', law: '별표 1의2' });
+      });
+      regBlock(M, X, G, 'VB', '임의계속가입 · 배우자 탈락 시 지역 보험료', [['B', null]], h, sp);
+      fh = '+IF({VP:BOK}="예",0,{VB:HEALTH})'; fl = '+IF({VP:BOK}="예",0,{VB:LTCP})';
+      if (!spOK) { vh += sp.health; vl += sp.ltc; }
+    }
+    M.sum('VOLH', '임의계속가입 건강보험료' + (two ? '(부부 세대)' : ''), '{V:WC}+{V:EP}' + fh, vh);
+    M.sum('VOLL', '임의계속가입 장기요양', '{V:WL}+{V:EL}' + fl, vl);
+    M.sum('VOL', '임의계속가입 월 합계', '{T:VOLH}+{T:VOLL}', vh + vl);
+    M.sum('VOLB', '지역과 임의계속 중 적은 쪽', 'IF({T:VOL}={T:MONTH},"같음",IF({T:VOL}<{T:MONTH},"임의계속가입","지역가입"))', vh + vl === r.month ? '같음' : vh + vl < r.month ? '임의계속가입' : '지역가입', { fmt: 't' });
+    M.info.why.push('임의계속가입 월 ' + (vh + vl).toLocaleString('ko-KR') + '원 ↔ 지역 월 ' + r.month.toLocaleString('ko-KR') + '원');
+  }
   function empBlock(M, X, G, id, label, inc, wageT, e, busCut) {
     M.block(id, label, function (b) {
       b.F('W', '보수월액(원)', 'MAX(0,' + wageT + ')*10000', e.wage, { law: '시행령 §33' });
@@ -2869,6 +2906,7 @@ if (typeof module !== 'undefined') module.exports = GBR;
       M.sum('HEALTH', '  건강보험료', '{R:HEALTH}', r.health);
       M.sum('LTC', '  장기요양', '{R:LTCP}', r.ltc);
       M.info.why.push('지역가입자 ' + r.grade + '등급');
+      if (num(L.retWage) > 0) volBlock(M, X, G, L, a, b, two, h, r);
     } else if (m === 'emp') {
       var e = G.employee(L.wageM, a);
       M.block('W', '직장가입자 입력', function (k) { k.IN('WAGEM', '보수월액(월 급여 · 만원)', num(L.wageM), { fmt: 'm', law: '시행령 §33' }); });
@@ -2976,7 +3014,9 @@ if (typeof module !== 'undefined') module.exports = GBR;
     var S1 = root.SUM1, g = function (re) { return S1.pick(M, re); }, c = function (x) { return S1.cell(R, x); }, o = function (x, lab) { return x ? { lab: lab, f: R(x.id), v: x.v, sfx: '' } : null; };
     sp.cmp = []; sp.flow = []; sp.total = null; sp.off = []; sp.cols = ['월 보험료']; sp.head = '항목';
     if (L.m === 'dep') { var d = g(/^탈락 시/); sp.rows = d ? [{ n: '피부양자 탈락 시 지역 보험료(장기요양 포함)', c: [c(d)] }] : []; }
-    else if (L.m === 'reg') { sp.rows = [{ n: '건강보험료', c: [c(g(/^건강보험료$/))] }, { n: '장기요양보험료', c: [c(g(/^장기요양$/))] }]; sp.total = { n: '월 보험료 합계', c: [c(g(/^월 보험료/))] }; sp.off = [o(g(/^연 보험료/), '연 보험료')]; }
+    else if (L.m === 'reg') { sp.rows = [{ n: '건강보험료', c: [c(g(/^건강보험료$/))] }, { n: '장기요양보험료', c: [c(g(/^장기요양$/))] }]; sp.total = { n: '월 보험료 합계', c: [c(g(/^월 보험료/))] }; sp.off = [o(g(/^연 보험료/), '연 보험료')];
+      var vo = g(/^임의계속가입 월 합계/), vw = g(/^지역과 임의계속 중/);
+      if (vo) { sp.cols = ['지역가입자', '임의계속가입']; sp.rows[0].c.push(c(g(/^임의계속가입 건강보험료/))); sp.rows[1].c.push(c(g(/^임의계속가입 장기요양/))); sp.total.c.push(c(vo)); sp.off[0].lab = '지역가입자 연 보험료'; sp.win = { lab: '적은 쪽(월 보험료)', text: 1, f: R(vw.id), v: String(vw.v) }; } }
     else if (L.m === 'emp') { sp.rows = [{ n: '본인 부담(장기요양 포함)', c: [c(g(/^본인 월 부담/))] }]; sp.off = [o(g(/^연$/), '본인 연 부담'), o(g(/^회사 부담/), '회사 부담 보수월액보험료(장기요양 별도 · 월)')]; }
     else if (L.m === 'cmp') {
       sp.cols = ['월 보험료(세대)'];
