@@ -53,15 +53,15 @@
   /* t = 한 문단, cw = 글자 폭, W = 칸 폭, N = 최대 줄 수 → [[처음, 끝)…] */
   function core(t, cw, W, N) {
     var n = t.length, X = [0], i, k, j; for (i = 0; i < n; i++) X.push(X[i] + cw[i]);
-    var G = groups(t); G.forEach(function (g) { g.fit = X[g.e + 1] - X[g.s] <= W; g.sm = g.e - g.s <= 5 || /^[(\[][\d,.%~\s억만원년개월+−△-]*[)\]]$/.test(t.slice(g.s, g.e + 1)); });
+    var G = groups(t); G.forEach(function (g) { g.fit = X[g.e + 1] - X[g.s] <= W; g.mid = g.e - g.s <= 12 && /^\s?[가-힣A-Za-z\d]/.test(t.slice(g.e + 1)); g.sm = g.e - g.s <= 5 || /^[(\[][\d,.%~\s억만원년개월+−△-]*[)\]]$/.test(t.slice(g.s, g.e + 1)); });
     var inG = function (p) { var c = 0; G.forEach(function (g) { if (p > g.s && p <= g.e) c = Math.max(c, g.q ? (g.fit ? 18 : 6) : g.fit ? (g.e - g.s < 0.6 * n ? 32 : 14) : 5); }); return c; };
     var gAt = {}; G.forEach(function (g) { if (!g.q) gAt[g.s] = g; });
     var P = [{ a: 0, b: 0, c: 0 }], add = function (a, b, c) { P.push({ a: a, b: b, c: c + inG(b) }); };
     for (i = 1; i < n; i++) { var c = t[i], p = t[i - 1];
       if (c === ' ') { if (p === ' ') continue; var e = i; while (e < n && t[e] === ' ') e++; if (e >= n) break;
-        if (gAt[e]) add(i, e, gAt[e].sm ? 10 : OP.test(p) ? 9 : 1); else { var a = word(t, i, -1), b = word(t, e, 1); add(i, e, wc(a, b)); } i = e; continue; }
+        if (gAt[e]) add(i, e, gAt[e].sm ? 10 : OP.test(p) ? 9 : gAt[e].mid ? 8 : 1); else { var a = word(t, i, -1), b = word(t, e, 1); add(i, e, wc(a, b)); } i = e; continue; }
       if (p === ' ') continue;
-      if (gAt[i] && '([「→=+×'.indexOf(p) < 0) add(i, i, /[A-Za-z]/.test(p) ? 60 : gAt[i].sm ? 28 : /\d$/.test(p) ? 6 : 2);
+      if (gAt[i] && '([「→=+×'.indexOf(p) < 0) add(i, i, /[A-Za-z]/.test(p) ? 60 : gAt[i].sm ? 28 : /\d$/.test(p) ? 6 : gAt[i].mid ? 9 : 2);
       else if (p === ',' && !/\d/.test(c)) add(i, i, 1);
       else if (c === '→') add(i, i, 5); else if (/[→=+×÷·\/]/.test(p) && !/\d/.test(c)) add(i, i, 14); else if (p === '/' || p === '~') add(i, i, 40);
     }
