@@ -87,43 +87,55 @@
   function numish(t) { t = String(t || ''); return (t.length <= 26 && /\d/.test(t) && !/[가-힣]{3,}/.test(t.replace(/억원|만원|이하|초과|미만|해당없음|합계/g, ''))) || t === '—' || t === '-'; }
 
   
+  /* 동일 구분 칸 세로 병합, 가운데 정렬(2026-12-26 홍 「산출과정도 밑에 두칸 합병해서 가운데 정렬 전반적으로」) : 구분 열에서 아래 칸이 빈칸, 상동, 같은 글이면 위 칸과 병합 · 금액, 산식, 판정 열은 병합 안 함 */
+  var MGH = /^(?:장|구분|법령|적용 항목|발급기관|제출기한|증빙서류|근거 조문|전략|명의|시점|단계 구분|납세의무자|해당 전략|출처|신고, 납부기한|신고·납부기한)$/, MGB = /^(?:장|구분|전략|법령|명의)$/;
+  function mgPlan(sp, nc, txt) {
+    var hd = (sp.head || []).map(function (h) { return rp(txt(h)).trim(); }), P = { cols: {}, ctr: {}, g: {}, any: false, side: false, rows: sp.rows.map(function (r) { return r.slice(); }) }, brk = function (i) { return !!((sp.sum && (sp.sum[i] || sp.sum[i - 1])) || (sp.hi && (sp.hi[i] || sp.hi[i - 1])) || sp.rows[i].length !== nc || sp.rows[i - 1].length !== nc); };
+    for (var c = 0; c < nc; c++) { var on = (c === 0 && sp.merge) || (sp.head && (MGH.test(hd[c]) || (hd[c] === '세목' && hd[c + 1] === '납세의무자') || (hd[c] === '근거' && hd.indexOf('납세의무자') >= 0) || (c === 0 && nc === 2 && hd[0] === '항목' && hd[1] === '내용'))); if (!on) continue; if (hd.indexOf('납세의무자') >= 0 || hd[c] === '출처') P.ctr[c] = 1; var g = [0], hit = false;
+      for (var i = 1; i < P.rows.length; i++) { g[i] = i; if (brk(i)) continue; var a = rp(txt(P.rows[i - 1][c])).trim(), b = rp(txt(P.rows[i][c])).trim(), fl = !b && !!a && ((c === 0 && sp.merge) || MGB.test(hd[c])); if ((fl || b === '상동') && a) { P.rows[i][c] = P.rows[i - 1][c]; b = a; } if (a && a === b) { g[i] = g[i - 1]; hit = true; } }
+      if (hit) { P.cols[c] = 1; P.g[c] = g; P.any = true; if (c) P.side = true; } }
+    P.same = function (c, i, j) { return !!P.cols[c] && i >= 0 && j < P.rows.length && P.g[c][i] === P.g[c][j]; };
+    if (P.any && !P.side && P.cols[0]) { var n = -1, l = null; P.band = P.g[0].map(function (v) { if (v !== l) { n++; l = v; } return n % 2; }); } else P.band = P.rows.map(function (r, i) { return P.any ? 0 : i % 2; });
+    return P; }
   function table(K, w, sp) {
     var fs = sp.fs || 12.5, px = 0.09, py = sp.py != null ? sp.py : 0.055, lh = fs * 1.26 / 72, nc = (sp.head || sp.rows[0]).length;
     var fr = (sp.cols || []).map(function (c) { return (c && c.f) || 0; }), tot = 0; for (var i = 0; i < nc; i++) { if (!fr[i]) fr[i] = 1; tot += fr[i]; }
     var cw = fr.map(function (q) { return w * q / tot; }), al = [], cb = [];
     var txt = function (c) { return c && typeof c === 'object' ? c.t : c; };
+    var MG = mgPlan(sp, nc, txt); if (MG.any) { var sp0 = sp; sp = {}; for (var kz in sp0) sp[kz] = sp0[kz]; sp.rows = MG.rows; }
     for (var c = 0; c < nc; c++) { var cs = (sp.cols || [])[c] || {}; if (cs.al) { al[c] = cs.al; cb[c] = !!cs.b; continue; } if (c === 0) { al[c] = 'left'; cb[c] = true; continue; }
       var allNum = sp.rows.every(function (r) { return numish(txt(r[c])); }); al[c] = allNum ? 'right' : 'left'; cb[c] = allNum; }
+    for (c in MG.cols) al[c] = 'center'; for (c in MG.ctr) al[c] = 'center';
     /* 숫자 칸 = 금액이 두 줄로 안 갈라지게 글 칸에서 폭을 덜어 옴 */
     for (var tr = 0; tr < 2; tr++) { var nd = [], lack = 0, give = 0, fl = function (v) { return Math.max(0.8, v * 0.85); }; for (var c4 = 0; c4 < nc; c4++) { nd[c4] = 0; if (al[c4] !== 'right') { give += Math.max(0, cw[c4] - fl(cw[c4])); continue; } sp.rows.forEach(function (r) { var t4 = rp(txt(r[c4])); if (t4.length <= 14 && t4.indexOf('\n') < 0) nd[c4] = Math.max(nd[c4], K.w(t4, fs, true) + 2 * px + 0.01); }); if (nd[c4] > cw[c4]) lack += nd[c4] - cw[c4]; }
       if (!(lack > 0)) break; if (lack > give && !tr) { px = 0.05; continue; }
       if (give > 0) { var k4 = Math.min(1, give / lack), g4 = Math.min(1, lack / give); for (c4 = 0; c4 < nc; c4++) { if (al[c4] !== 'right') cw[c4] -= Math.max(0, cw[c4] - fl(cw[c4])) * g4; else if (nd[c4] > cw[c4]) cw[c4] += (nd[c4] - cw[c4]) * k4; } } break; }
     var rows = (sp.head ? [sp.head] : []).concat(sp.rows).map(function (r, ri) {
       var head = !!sp.head && ri === 0, bi = sp.head ? ri - 1 : ri, mx = 1, sum = !head && sp.sum && sp.sum[bi];
-      var cells = r.map(function (cl, c2) { var o = cl && typeof cl === 'object' ? cl : { t: cl }; var b = head || o.b || cb[c2] || !!sum || !!(sp.hi && sp.hi[bi]); var L = K.wrapM(rp(o.t), fs, b, cw[c2] - 2 * px);    mx = Math.max(mx, L.length); return { L: L, b: b, col: o.col }; });
+      var cells = r.map(function (cl, c2) { var o = cl && typeof cl === 'object' ? cl : { t: cl }; var b = head || o.b || cb[c2] || !!sum || !!(sp.hi && sp.hi[bi]); var L = K.wrapM(rp(o.t), fs, b, cw[c2] - 2 * px);    if (head || !MG.cols[c2] || (MG.g[c2][bi] === bi && !MG.same(c2, bi, bi + 1))) mx = Math.max(mx, L.length); return { L: L, b: b, col: o.col }; });
       return { cells: cells, head: head, hi: !head && sp.hi && sp.hi[bi], sum: sum, red: !head && sp.red && sp.red[bi], h: mx * lh + 2 * py + (head ? 0.02 : 0) };
     });
+    var hOff = sp.head ? 1 : 0, gHt = {}; Object.keys(MG.cols).forEach(function (c5) { var gh = gHt[c5] = {}; MG.g[c5].forEach(function (g0, i5) { gh[g0] = (gh[g0] || 0) + rows[i5 + hOff].h; }); Object.keys(gh).forEach(function (g0) { var nd5 = rows[+g0 + hOff].cells[c5].L.length * lh + 2 * py; if (nd5 > gh[g0] + 0.001) { var la = MG.g[c5].lastIndexOf(+g0); rows[la + hOff].h += nd5 - gh[g0]; } }); });
+    Object.keys(MG.cols).forEach(function (c5) { var gh = gHt[c5] = {}; MG.g[c5].forEach(function (g0, i5) { gh[g0] = (gh[g0] || 0) + rows[i5 + hOff].h; }); });
     var Ht = rows.reduce(function (a, r) { return a + r.h; }, 0);
     
-    var gEnd = {}, gH = {}, gS = {};
-    if (sp.merge) { var st = -1; rows.forEach(function (r, i) { if (r.head) return; var t0 = r.cells[0].L.join(''); var prev = i > 0 && !rows[i - 1].head ? rows[i - 1].cells[0].L.join('') : null; if (prev !== t0) st = i; gS[i] = st; gH[st] = (gH[st] || 0) + r.h; var nx = rows[i + 1]; if (!nx || nx.cells[0].L.join('') !== t0) gEnd[i] = 1; }); }
     return { h: Ht, tb: 1, nRows: sp.rows.length, sp: sp, draw: function (x, y) {
       var yy = y;
+      rows.forEach(function (r) { if (r.head) K.rect(x, yy, w, r.h, sp.headFill || RDC.ink); else if (r.hi || r.sum) K.rect(x, yy, w, r.h, RDC.hi); yy += r.h; }); yy = y;
       rows.forEach(function (r, ri) {
-        if (r.head) K.rect(x, yy, w, r.h, sp.headFill || RDC.ink); else if (r.hi || r.sum) K.rect(x, yy, w, r.h, RDC.hi);
         var xx = x;
         r.cells.forEach(function (cl, c3) {
           var a = r.head ? (al[c3] === 'right' ? 'right' : (al[c3] === 'center' ? 'center' : 'left')) : al[c3];
           var col = cl.col || (r.head ? RDC.w : (r.red && c3 > 0 ? RDC.em : (r.hi && c3 > 0 ? RDC.gold : (cl.b ? RDC.ink : RDC.body))));
           var tx0 = a === 'right' ? xx + cw[c3] - px : (a === 'center' ? xx + cw[c3] / 2 : xx + px);
-          if (sp.merge && !r.head && c3 === 0) { if (gS[ri] === ri) K.tl(cl.L, tx0, yy + (gH[ri] - cl.L.length * lh) / 2, fs, cl.b, col, a, lh); xx += cw[c3]; return; }
+          if (!r.head && MG.cols[c3]) { var rb = ri - hOff; if (MG.g[c3][rb] === rb) K.tl(cl.L, tx0, yy + (gHt[c3][rb] - cl.L.length * lh) / 2, fs, cl.b, col, a, lh); xx += cw[c3]; return; }
           K.tl(cl.L, tx0, yy + (r.h - cl.L.length * lh) / 2, fs, cl.b, col, a, lh); xx += cw[c3];
         });
-        if (!r.head) K.line(sp.merge && !gEnd[ri] ? x + cw[0] : x, yy + r.h, x + w, yy + r.h, RDC.line, 0.75);
+        if (!r.head) { var x5 = x, x6 = null; for (var c6 = 0; c6 <= nc; c6++) { if (c6 < nc && !MG.same(c6, ri - hOff, ri - hOff + 1)) { if (x6 == null) x6 = x5; } else if (x6 != null) { K.line(x6, yy + r.h, x5, yy + r.h, RDC.line, 0.75); x6 = null; } x5 += cw[c6] || 0; } }
         yy += r.h;
       });
       if (sp.box != null) { var by = y, bk = sp.box + (sp.head ? 1 : 0); for (var q = 0; q < bk && q < rows.length; q++) by += rows[q].h; if (rows[bk]) K.rect(x, by, w, rows[bk].h, null, RDC.red, 2.2); }
-    }, rowsCut: function (k) { if (k < 1 || k >= sp.rows.length) return null; var a = {}, b = {}; for (var z in sp) { a[z] = sp[z]; b[z] = sp[z]; } a.rows = sp.rows.slice(0, k); b.rows = sp.rows.slice(k);
+    }, cutOk: function (k) { for (var c7 in MG.cols) if (MG.same(c7, k - 1, k)) return false; return true; }, rowsCut: function (k) { if (k < 1 || k >= sp.rows.length) return null; var a = {}, b = {}; for (var z in sp) { a[z] = sp[z]; b[z] = sp[z]; } a.rows = sp.rows.slice(0, k); b.rows = sp.rows.slice(k);
         var sh = function (o, off) { if (!o) return o; var n = {}; for (var q in o) { var j = +q - off; if (j >= 0) n[j] = o[q]; } return n; }; ['hi', 'sum', 'red'].forEach(function (f) { b[f] = sh(sp[f], k); }); if (sp.box != null) { a.box = sp.box < k ? sp.box : null; b.box = sp.box >= k ? sp.box - k : null; } return [table(K, w, a), table(K, w, b)]; } };
   }
   
@@ -446,7 +458,7 @@
       if (b.fit && y + b.h > BOT + 0.005) { var f1 = b.fit(BOT - y); if (y + f1.h <= BOT + 0.005) b = f1; else if (b.h > BOT - top - 0.45) b = b.fit(BOT - top - 0.45); }   
       if (y + b.h > BOT + 0.005) {
         if (b.rowsCut && b.nRows > 1) { var best = null, mn = b.nRows >= 6 ? 3 : 1;   
-          for (var k = b.nRows - mn; k >= mn; k--) { var two = b.rowsCut(k); if (two && y + two[0].h <= BOT) { best = two; break; } }
+          for (var k = b.nRows - mn; k >= mn; k--) { var two = b.rowsCut(k); if (two && y + two[0].h <= BOT) { best = two; if (b.cutOk && !b.cutOk(k)) for (var kk = k - 1; kk >= Math.max(mn, k - 4); kk--) if (b.cutOk(kk)) { k = kk; best = b.rowsCut(kk); break; } break; } }
           if (best && !(b.nRows < 6 && b.h <= BOT - top)) { cur.push({ b: best[0], y: y }); brk(); Q.unshift(best[1]); continue; } }
         
         var lt = cur.length ? cur[cur.length - 1] : null;
