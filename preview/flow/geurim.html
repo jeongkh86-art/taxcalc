@@ -2202,10 +2202,13 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   }
   /* 건강보험료(본인 부담 · 장기요양 포함) — 건강보험료 계산기 엔진(GBR) · 근로소득 있으면 직장(보수월액 + 소득월액), 없으면 지역 */
   function nhis(o, L, ex) {
-    if (!(o.wage + o.bus + o.pen + o.fin + (o.oth || 0) > 0) || typeof GBR === 'undefined') return null;
+    if (typeof GBR === 'undefined') return null;
+    var inc0 = !(o.wage + o.bus + o.pen + o.fin + (o.oth || 0) > 0), hy = Math.max(2026, +String(D0).slice(0, 4) || 2026); GBR.setYear(Math.min(2027, hy));   /* 보유 연도 요율, 2027년 이후 1주택 과세표준 비율 60% */
     var nh = L.filter(function (x) { return x.r && isHouse(x.a); }).length + (ex || 0), prop = 0;
-    L.forEach(function (x) { if (!x.r || !isRE(x.a.t) || x.a.t === 'right') return; var p = pubOf(x.a) * E8 * x.r / 1e4; prop += isHouse(x.a) ? GBR.houseStd(p, nh === 1 ? 'one' : 'multi').std : p * 0.7; });
+    L.forEach(function (x) { if (!x.r || !isRE(x.a.t) || x.a.t === 'right') return; var p = pubOf(x.a) * E8 * x.r / 1e4; prop += isHouse(x.a) ? GBR.houseStd(p, nh === 1 ? 'one' : 'multi', hy).std : p * 0.7; });
     var p = { int: o.fin / 1e4, div: 0, bus: o.bus / 1e4, oth: (o.oth || 0) / 1e4, pen: o.pen / 1e4, prop: Math.round(prop) };
+    /* 소득 0원 : 피부양자 판정, 재산세 과세표준 9억원 초과 시 지역가입자 재산보험료(국민건강보험법 §5②, §69⑤, 시행규칙 별표 1의2) */
+    if (inc0) { try { if (!(prop > 0) || GBR.dependent(p).aOK) return null; } catch (e) { return null; } }
     try { if (o.wage > 0) return GBR.employee(o.wage / 12 / 1e4, p).selfMonth * 12; return GBR.regional([Object.assign({ wage: 0 }, p)], { ownHouse: true }).year; } catch (e) { return null; }
   }
   /* 사람 한 명의 한 해 : 재산·보유세·소득·세금 */
@@ -2465,12 +2468,12 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   var CGD = null; /* 분할 이전 회차의 양도일(자금출처 회차) · 평소 = 첫 이전일 */
   function cgtOf(a, sale, acqPart, ratio, gm, fee) {   /* gm = 양도일 현재 시가 상승 배수(분할 이전 회차) */
     var r = myR(a), V = valOf(a) * E8 * r, acq = ((a.ap != null && a.ap !== '' ? +a.ap : +a.conv || 0) * E8 * r) * (ratio == null ? 1 : ratio), ad = adIso(a.ad) || '2015-01-15';
-    var X = { kind: a.t === 'house' ? 'house' : 'land', sale: Math.round(sale), acq: Math.round(acq), exp: 0, acqDate: ad, saleDate: CGD || D0, efile: true, unreg: false, transit: false, _noPassed: true };
-    if (isStock(a.t)) { X = { kind: 'stock', sale: Math.round(sale), acq: Math.round(acq), exp: Math.round(fee || 0),   /* 양도비 = 증권거래세(소득세법 §97①3호, 영 §163⑤1호) */ acqDate: ad, saleDate: CGD || D0, efile: true, _noPassed: true, sec: stkSec(a) }; if (acqPart) X.uf = Object.assign({ listed: a.t === 'list' }, acqPart); }
+    var X = { kind: a.t === 'house' ? 'house' : 'land', sale: Math.round(sale), acq: Math.round(acq), exp: 0, acqDate: ad, saleDate: CGD || D0, efile: false, unreg: false, transit: false, _noPassed: true };
+    if (isStock(a.t)) { X = { kind: 'stock', sale: Math.round(sale), acq: Math.round(acq), exp: Math.round(fee || 0),   /* 양도비 = 증권거래세(소득세법 §97①3호, 영 §163⑤1호) */ acqDate: ad, saleDate: CGD || D0, efile: false, _noPassed: true, sec: stkSec(a) }; if (acqPart) X.uf = Object.assign({ listed: a.t === 'list' }, acqPart); }
     if (a.t === 'house') { X.count = houseCnt(); X.temp2 = false; X.resY = resOf(a); X.resM = 0; if (S.rx8 === 'N') X.rx8 = 'N'; X.adjSale = !!a.adj; X.adjAcq = false; X.whole = Math.round(valOf(a) * E8 * (gm || 1)); X.related = true;   /* 양수인 = 직계존비속, 배우자, 가족법인 → 장기거주주택 기본공제 2,500만원 배제(소득세법 §103① 단서) */ }   /* 2026-12-23 그림판세금고침 : 양도일 조정대상지역 = 재산 카드 「조정대상지역」(다주택 중과·장특 배제 §104⑦·§95② 판정) · 고가주택 판정 = 지분·채무 비율과 상관없이 주택 전체 가액(영 §160① · 부담부증여 채무분·일부 양도도 같음) */
     if (acqPart && !X.uf) X.uf = acqPart;
     var h = HTX.calc(X), s = h && h.res ? h.res : {}; if (s.heavy && s.heavy.on && s.heavy.alt) HV8 = Math.max(+HV8 || 0, +s.heavy.alt.add || 20); var  tot = s.total10 != null ? s.total10 : (s.natPay || 0) + (s.loc || 0) + (s.nong || 0);
-    LCG = { hh: a.t === 'house' && X.count !== houseN(GV()) ? { n: X.count, own: houseN(GV()) } : null, hv: a.t === 'house' && !!X.adjSale && X.count >= 2 && (X.saleDate || '') >= '2027-01-01', uf: !!(h && (h.flags || []).some(function (f) { return /^✓ 저가양도 부당행위/.test(f); })), tot: tot, li: s.loss ? +s.lossInc || 0 : s.income || 0, k: s.loss ? s.lossK || 'b' : s.rate && s.rate.k || 'b', d: X.saleDate, nat: s.nat || 0, income: s.income || 0, ded: s.ded || 0, pct: s.rate && s.rate.pct || 0, stock: isStock(a.t), rate: s.rate && s.rate.n || '' };
+    LCG = { hh: a.t === 'house' && X.count !== houseN(GV()) ? { n: X.count, own: houseN(GV()) } : null, hv: a.t === 'house' && !!X.adjSale && X.count >= 2 && (X.saleDate || '') >= '2027-01-01', uf: !!(h && (h.flags || []).some(function (f) { return /^✓ 저가양도 부당행위/.test(f); })), tot: tot, li: s.loss ? +s.lossInc || 0 : s.income || 0, k: s.loss ? s.lossK || 'b' : s.rate && s.rate.k || 'b', alt: HTX.altK ? HTX.altK(s) : undefined, d: X.saleDate, nat: s.nat || 0, income: s.income || 0, ded: s.ded || 0, pct: s.rate && s.rate.pct || 0, stock: isStock(a.t), rate: s.rate && s.rate.n || '' };
     return tot;
   }
   /* 주식 양도 (2026-12-20 아빠 「비상장주식도 법인 증여나 양도가 가능한데」) — 양도세 엔진 HTX.calc kind stock 그대로
@@ -2483,7 +2486,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   /* 같은 해 양도 여러 건 : 양도차손 통산(소득세법 §102②, 시행령 §167의2①), 기본공제 연 1회(§103), 합산 과세표준 × 기본세율과 같은 호 과세표준 합산 세액 중 큰 금액(§104⑤, 기획재정부 재산세제과-536) = 양도세 엔진 HTX.multi */
   function cgSum(L, O) {
     if (L.length < 2) return 0;
-    var tot = L.reduce(function (t, x) { return t + x.tot; }, 0), M = HTX.multi(L.map(function (x, i) { return { name: '양도 ' + (i + 1), saleDate: x.d || D0, income: x.li, k: x.k }; }), L[0].d || D0), n10 = function (nat) { var np = nat - Math.min(HTX.R.efile, nat); return Math.floor(np / 10) * 10 + Math.floor(Math.floor(nat / 10) / 10) * 10; };
+    var tot = L.reduce(function (t, x) { return t + x.tot; }, 0), M = HTX.multi(L.map(function (x, i) { return { name: '양도 ' + (i + 1), saleDate: x.d || D0, income: x.li, k: x.k, alt: x.alt }; }), L[0].d || D0), n10 = function (nat) { return Math.floor(nat / 10) * 10 + Math.floor(Math.floor(nat / 10) / 10) * 10; };
     if (O) { O.loss = M.items.reduce(function (t, x) { return t + (x.lossCut || 0); }, 0); O.left = M.items.reduce(function (t, x) { return t + (x.lossLeft || 0); }, 0);
       var hv = {}; M.items.forEach(function (x) { if (x.k !== 'b' && x.base > 0) hv[x.k] = (hv[x.k] || 0) + 1; });
       if (Object.keys(hv).some(function (k) { return hv[k] > 1; })) { var e = M.items.reduce(function (t, x) { return t + (x.base > 0 ? HTX.multi([{ income: x.base + HTX.R.basicDed, k: x.k, saleDate: x.saleDate }], x.saleDate).m2 : 0); }, 0); O.each = n10(Math.max(M.m1, e)); O.same = n10(M.nat); } }
@@ -2660,7 +2663,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     var HH = CGL.filter(function (x) { return x.hh; })[0]; if (HH) L.push(gnm() + ' 양도소득세 1세대 주택 수 = ' + HH.hh.n + '주택(' + gnm() + ' ' + HH.hh.own + ' + 배우자 ' + (HH.hh.n - HH.hh.own) + ' · 소득세법 §88 6호 「거주자 및 그 배우자 … 가족단위」 · 1세대 1주택 비과세·다주택 중과 판정) · 가정 : 같이 사는 다른 세대원 주택 없음');
     if (CGL.some(function (x) { return x.hv; })) L.push('다주택 양도 중과 = 소득세법 §104⑦, 2027·2028 양도분 한시 완화 §104⑧(+5·10%p, 3주택 이상 +10·15%p) — 법률 제22151호 2026.12.22. 공포 · 시행 2027.1.1. · 확인 필요 — 「보유기간 등 대통령령으로 정하는 주택」 시행령 미정(보유 2년 이상 가정)');
     if (CGL.filter(function (x) { return x.stock; }).length > 1) L.push('확인 필요 · 동일 연도 주식 양도 2건 이상 : 주식 그룹 기본공제 250만원 1회(소득세법 §103) · 현재 건별 계산');
-    var cgO = {}, csum = cgSum(CGL.filter(function (x) { return !x.stock; }), cgO); if (cgO.loss) L.push(gnm() + ' 양도차손 통산 ' + W(cgO.loss) + '(소득세법 §102②, 시행령 §167의2①)' + (cgO.left ? ' · 미통산 양도차손 ' + W(cgO.left) + ' = 이월공제 없음' : '')); if (cgO.each && cgO.each !== cgO.same) L.push('⚠ 동일 세율 중과 자산 2건 이상 : 같은 호 과세표준 합산 ' + W(cgO.same) + '(적용, 소득세법 §104⑤2호, 기획재정부 재산세제과-536, 2018.6.19., 원문 미열람) / 자산별 각각 산출 시 ' + W(cgO.each)); if (csum) { var cnf = cgAll ? cgN / cgAll : 0; now += csum; cgN += csum * cnf; cgAll += csum; X.cgt += csum; X.cgsum = csum; L.push(gnm() + ' 같은 해 양도 ' + CGL.filter(function (x) { return !x.stock; }).length + '건 합산(소득세법 §104⑤, §102② · 기본공제, 전자신고세액공제 1회) ' + (csum < 0 ? '−' : '+') + W(Math.abs(csum))); }
+    var cgO = {}, csum = cgSum(CGL.filter(function (x) { return !x.stock; }), cgO); if (cgO.loss) L.push(gnm() + ' 양도차손 통산 ' + W(cgO.loss) + '(소득세법 §102②, 시행령 §167의2①)' + (cgO.left ? ' · 미통산 양도차손 ' + W(cgO.left) + ' = 이월공제 없음' : '')); if (cgO.each && cgO.each !== cgO.same) L.push('⚠ 동일 세율 중과 자산 2건 이상 : 같은 호 과세표준 합산 ' + W(cgO.same) + '(적용, 소득세법 §104⑤2호, 기획재정부 재산세제과-536, 2018.6.19., 원문 미열람) / 자산별 각각 산출 시 ' + W(cgO.each)); if (csum) { var cnf = cgAll ? cgN / cgAll : 0; now += csum; cgN += csum * cnf; cgAll += csum; X.cgt += csum; X.cgsum = csum; L.push(gnm() + ' 같은 해 양도 ' + CGL.filter(function (x) { return !x.stock; }).length + '건 합산(소득세법 §104⑤, §102② · 기본공제 1회, 전자신고세액공제 2만원 미반영 = 납세자 직접 전자신고 시 적용) ' + (csum < 0 ? '−' : '+') + W(Math.abs(csum))); }
     var PR = { amt: 0, base: 0, tax: 0, heir: 0, nhB: 0, nhT: 0 };
     /* 증여특례 : 자녀 둘 이상이 같은 날 받으면 1명이 모두 받은 것으로 보아 한 번 계산(10억 공제·한도 한 번) → 받은 가액 비율로 안분(조특령 §27의6②1호) · 엔진 IGTC.gift(special 'biz')
        요건 안 되는 수증자(18세 미만 등)는 일반 증여 · 한도·사업무관자산 밖 몫(over)은 그 수증자 일반 증여에 합쳐 한 번에 계산 */
@@ -2761,6 +2764,15 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     if (best.r && best.r !== R0) { best.r.X.split.full = tot(R0); best.r.X.split.alt = R0 && R0.X.split ? R0.X.split.alt : null; }
     return best.r;
   }
+  /* 분할 이전 기간의 증여자 건강보험료 = 회차별 잔여 지분으로 연도별 재산정(피부양자 재산 요건 9억원 판정 포함) · 반환 = 선형 배분액과의 차이(보유기간 합계) */
+  function hiFix(items, IT, rows, death, Ok, w) {
+    var g = GV(), ps = PS(g), h0 = ps.hi || 0; if (!(h0 > 0)) return { d: 0, est: 0 };
+    var all = items.map(function (it) { return it.a; }), at = function (c) { return PS(g, { skip: all, add: c > 0.0005 ? IT.map(function (it) { var q = it.f == null ? 1 : it.f; return { a: it.a, r: myR(it.a) * q * c, d: myR(it.a) * q * c, o: 1, rs: spouseOf(g) ? sh(it.a, spouseOf(g)) : 0, sa: spouseOf(g) ? ageOf(spouseOf(g)) || 0 : 0, sf: g < spouseOf(g) }; }) : [] }).hi || 0; };
+    var yr = function (d) { return Math.min(GY, Math.max(0, Math.round((new Date(d + 'T00:00:00Z') - new Date(D0 + 'T00:00:00Z')) / 31557600000 * 1000) / 1000)); }, R = rows.filter(function (r) { return r.date < death && r.f > 0.0005; }), cum = 0, z = at(0), sum = 0;
+    var y0 = R.length ? yr(R[0].date) : GY; if (y0 > 0) sum += y0 * (at(1) - z);
+    R.forEach(function (r, i) { cum += r.f; var y = (R[i + 1] ? yr(R[i + 1].date) : GY) - yr(r.date); if (y > 0) sum += y * (at(1 - cum) - z); });
+    var d = Math.round(sum - (h0 * GY - Ok.own.hi) * (1 - w)); return { d: d, est: Math.round((saveY({ after: ps.after - d / GY }) - saveY(ps)) * GY) };
+  }
   function splitAt(items, A, fp) {
     var KI = items.filter(function (it) { return it.side === 'kids' && String(it.k) !== 'kinh'; }); if (!KI.length) return null;
     var r0 = fp.rows[0]; if (fp.rows.length === 1 && fp.rem < 0.0005 && !(r0.intr > 0) && r0.per.every(function (q) { return q.f >= 0.9995; })) return null;
@@ -2782,18 +2794,18 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     });
     var q = Math.max(0, 1 - Fx), w = GY > 0 ? wy / GY : 0, B = Object.assign({}, A.B), P2 = Object.assign({}, A.PR || {}), OP = Ok.PR || {};
     KI.forEach(function (it) { var a = it.a, v = valOf(a) * E8 * myR(a) * q * (it.f == null ? 1 : it.f), cash = a.t === 'cash', g2 = cash ? v : v * GF; B.est += g2; reAdd(B, a, myR(a) * q * (it.f == null ? 1 : it.f) * GF); if (finA(a)) B.fin += g2; B.biz = addBiz(B.biz, a, g2); remAdd(B, a, myR(a) * q * (it.f == null ? 1 : it.f), g2, String(it.k) === 'burden'); if (String(it.k) === 'burden') B.debt += debtOf(a) * E8 * myR(a) * q * (it.f == null ? 1 : it.f); });
-    var ds = saveY(PS(GV())) - Ok.save; B.est += ds * GY * (1 - w); B.fin += ds * GY * (1 - w);
+    var ds = saveY(PS(GV())) - Ok.save, HF = hiFix(items, KI, fp.rows, death, Ok, w); B.est += ds * GY * (1 - w) + HF.est; B.fin += ds * GY * (1 - w) + HF.est;
     B.est += cashD - (Ok.cashN - Ok.cgAll); B.fin += finD - Math.max(0, Ok.cashN - Ok.cgN); B.est = Math.round(B.est); B.fin = Math.max(0, Math.round(B.fin)); B.debt = Math.round(B.debt);
     ['amt', 'base', 'tax', 'heir', 'nhB', 'nhT', 'spAmt', 'spTax', 'spa', 'spA', 'spB'].forEach(function (k) { P2[k] = (+P2[k] || 0) - (+OP[k] || 0) + (+PR[k] || 0); if (Math.abs(P2[k]) < 1) P2[k] = 0; });
     /* 가업상속공제 재산가액 중 특례 받은 주식 몫 = 회차마다 받은 특례분으로 다시 셈 */
     var bzA = (A.PR && A.PR.biz ? A.PR.biz.asset : 0) - (OP.biz ? OP.biz.asset : 0) + (PR.bzA || 0); if (bzA > 0.5) P2.biz = Object.assign({ date: addYD(D0, GY, 1) }, A.PR && A.PR.biz || {}, OP.biz || {}, { asset: Math.round(bzA), spa: PR.bzA || 0, years: Math.max((A.PR && A.PR.biz || {}).years || 0, PR.bzY || 0) }); else delete P2.biz;
     var IR = inhR(B, P2), ih = p10(IR), kw = own10(PS(GV())), own = {}, rcv = {}, Xn = Object.assign({}, A.X);
     Object.keys(A.own).forEach(function (k) { own[k] = A.own[k] + (kw[k] - Ok.own[k]) * (1 - w); });
-    Object.keys(A.rcv).forEach(function (k) { rcv[k] = A.rcv[k] - Ok.rcv[k] * (1 - w); });
+    own.hi += HF.d; Object.keys(A.rcv).forEach(function (k) { rcv[k] = A.rcv[k] - Ok.rcv[k] * (1 - w); });
     Xn.gift = A.X.gift - Ok.X.gift + X.gift; Xn.acq = A.X.acq - Ok.X.acq + X.acq; Xn.cgt = A.X.cgt - Ok.X.cgt + X.cgt; Xn.stx = Math.max(0, (A.X.stx || 0) - (Ok.X.stx || 0) + (X.stx || 0)); Xn.capD = X.capD || 0; Xn.gby = Object.keys(X.gby).map(function (n) { return [n, X.gby[n]]; }); Xn.yint = X.yint || 0; Xn.gdet = (A.X.gdet || []).filter(function (d) { return !(Ok.X.gdet || []).some(function (o) { return o.n === d.n; }); }).concat(GD);
     Xn.bded = IR.bizInhDeduction || 0; Xn.prior = P2.amt > 0 ? P2.amt : 0; Xn.pcred = Xn.prior ? IR.giftTaxCredit || 0 : 0; Xn.split = { n: ex.length, rem: q, rows: lines, det: det, death: death, skip: fp.rows.filter(function (r) { return r.date >= death && r.f > 0.0005; }).length };
-    var now2 = A.now - Ok.now + now, d10 = A.d10 - Ok.d10 * (1 - w), T0 = A.total - A.now - A.inh - A.d10;
-    var L = A.L.slice(); L.push('자금출처 분할 이전 반영 : ' + lines.join(' / ') + (q > 0.0005 ? ' · 상속개시(' + death.replace(/-/g, '.') + ') 전 미이전 지분 ' + Math.round(q * 1000) / 10 + '% = 상속재산에 남음' : '') + ' · 보유세·소득세·건보료 = 이전 지분 × 잔여 연수 비율');
+    var now2 = A.now - Ok.now + now, d10 = A.d10 - Ok.d10 * (1 - w) + HF.d, T0 = A.total - A.now - A.inh - A.d10;
+    var L = A.L.slice(); L.push('자금출처 분할 이전 반영 : ' + lines.join(' / ') + (q > 0.0005 ? ' · 상속개시(' + death.replace(/-/g, '.') + ') 전 미이전 지분 ' + Math.round(q * 1000) / 10 + '% = 상속재산에 남음' : '') + ' · 보유세·소득세 = 이전 지분 × 잔여 연수 비율, 증여자 건보료 = 연도별 잔여 지분 기준');
     return Object.assign({}, A, { IR: IR, now: now2, inh: ih, d10: d10, total: now2 + ih + d10 + T0, X: Xn, own: own, rcv: rcv, L: L, B: B, PR: P2, onceTotal: A.total, onceX: A.X, _fp: fp });
   }
   /* 수증분 1건 = { a, r 지분, d 채무 지분 } · 수증자 부부가 같은 주택을 함께 취득 = 배우자 수증 지분(rs)을 넘겨 각자 과세, 1인 신청(종부세법 §10의2) 비교 */
@@ -2806,7 +2818,9 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   function fundOf(id) { var f = (S.fund || {})[id] || {}; return { now: (+f.now || 0) * E8, yr: f.yr != null && f.yr !== '' ? +f.yr * 1e4 : null }; }
   /* 수증자 자금출처 자동 채우기(2026-12-22 홍님 「수증자로 선택하면 자녀, 자녀배우자 들은 자금출처 2억에 매년 5천만원. 손자녀들은 자금출처 1억으로 자동 세팅」 · 「덮어쓰지않고 빈칸 채워줘」)
      빈 칸만 채움 · 채운 칸 = f.af에 표시(화면 「자동」) · 직접 고치면 그 칸은 직접 입력 · 수증자에서 빼면 자동 칸만 지움 · 손자녀 매년 금액 = 비워 둠(소득 추정) · 불러온 옛 저장값(S.afOff) = 체크할 때만 */
-  function fundDef(id) { if (isCorpId(id)) return null; var g = GV(); if (id === g) return null; var r; try { r = relTo(id, g).rel; } catch (e) { return null; } if (r === 'child') return { now: 2, yr: 5000 }; if (r === 'grand') return { now: 1 }; var p = P().filter(function (x) { return x.id === id; })[0]; if (p && p.spOf && p.spOf !== g) { try { if (relTo(p.spOf, g).rel === 'child') return { now: 2, yr: 5000 }; } catch (e) {} } return null; }
+  /* 20세 미만 수증자 = 자금출처 기본값 0원(재산 취득자금 증여추정, 상증법 §45) · 직접 입력 시에만 유상이전 방안 산입 */
+  function minorF(id) { if (/^(me|sp|fa|mo)$/.test(id) || isCorpId(id)) return false; var a = null; try { a = ageOf(id); } catch (e) {} return a != null && a < 20; }
+  function fundDef(id) { if (isCorpId(id)) return null; var g = GV(); if (id === g) return null; if (minorF(id)) return { now: 0, yr: 0 }; var r; try { r = relTo(id, g).rel; } catch (e) { return null; } if (r === 'child') return { now: 2, yr: 5000 }; if (r === 'grand') return { now: 1 }; var p = P().filter(function (x) { return x.id === id; })[0]; if (p && p.spOf && p.spOf !== g) { try { if (relTo(p.spOf, g).rel === 'child') return { now: 2, yr: 5000 }; } catch (e) {} } return null; }
   function fundRcv() { var g = GV(), ex = {}; P().forEach(function (p) { ex[p.id] = 1; }); var L = Object.keys(S.recv || {}).filter(function (k) { return ex[k] && k !== g && !isCorpId(k); }); (S.fam.corps || []).forEach(function (c) { if (S.recv[c.id] == null) return; (c.own || []).forEach(function (o) { if (ex[o[0]] && o[0] !== g && L.indexOf(o[0]) < 0 && +o[1] > 0) L.push(o[0]); }); }); return L; }   /* 자녀법인 수증 = 그 주주도 자금출처 필요 */
   function syncFund(only) { if (S.afOff && !only) return; S.fund = S.fund || {}; var ids = fundRcv(), F = S.fund;
     var strip = function (id, keep) { var f = F[id]; if (!f || !f.af) return; f.af = f.af.filter(function (k) { if (keep && keep[k] != null && +f[k] === +keep[k]) return true; f[k] = null; return false; }); if (!f.af.length) delete f.af; if ((f.now == null || f.now === '') && (f.yr == null || f.yr === '') && !f.af && !f.nf) delete F[id]; };
@@ -3021,16 +3035,16 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     });
     var q = Math.max(0, 1 - Fx), w = GY > 0 ? wy / GY : 0, B = Object.assign({}, A.B), P2 = Object.assign({}, A.PR || {}), OP = Ok.PR || {};
     CI.forEach(function (it) { var a = it.a, v = valOf(a) * E8 * myR(a) * q * (it.f == null ? 1 : it.f), cash = a.t === 'cash', g2 = cash ? v : v * GF; B.est += g2; reAdd(B, a, myR(a) * q * (it.f == null ? 1 : it.f) * GF); if (finA(a)) B.fin += g2; B.biz = addBiz(B.biz, a, g2); remAdd(B, a, myR(a) * q * (it.f == null ? 1 : it.f), g2, String(it.k) === 'burden'); if (String(it.k) === 'burden') B.debt += debtOf(a) * E8 * myR(a) * q * (it.f == null ? 1 : it.f); });
-    var ds = saveY(PS(GV())) - Ok.save; B.est += ds * GY * (1 - w); B.fin += ds * GY * (1 - w);
+    var ds = saveY(PS(GV())) - Ok.save, HF = hiFix(items, CI, cp.rows, death, Ok, w); B.est += ds * GY * (1 - w) + HF.est; B.fin += ds * GY * (1 - w) + HF.est;
     B.est += cashD - (Ok.cashN - Ok.cgAll + (Ok.X.unpaid || 0)); B.fin += finD - Math.max(0, Ok.cashN - Ok.cgN); B.est = Math.round(B.est); B.fin = Math.max(0, Math.round(B.fin)); B.debt = Math.round(B.debt);
     var oa = GY < 5 ? (Ok.X.camt || 0) : 0; ['amt', 'base', 'nhB'].forEach(function (k) { P2[k] = (+P2[k] || 0) - oa + PA; if (Math.abs(P2[k]) < 1) P2[k] = 0; });
     var OH = Ok.X.cdIn ? Ok.X.cdeem : { amt: 0, base: 0, tax: 0 }; P2.amt += PH.amt - OH.amt; P2.heir = (+P2.heir || 0) + PH.amt - OH.amt; P2.base += PH.base - OH.base; P2.tax = (+P2.tax || 0) + PH.tax - OH.tax; ['spA', 'spB'].forEach(function (k) { P2[k] = (+P2[k] || 0) + (PH[k] || 0) - (OH[k] || 0); }); ['amt', 'heir', 'base', 'tax', 'spA', 'spB'].forEach(function (k) { if (Math.abs(P2[k]) < 1) P2[k] = 0; });
     var IR = inhR(B, P2), ih = p10(IR), kw = own10(PS(GV())), own = {}, rcv = {}, Xn = Object.assign({}, A.X);
     Object.keys(A.own).forEach(function (k) { own[k] = A.own[k] + (kw[k] - Ok.own[k]) * (1 - w); });
-    Object.keys(A.rcv).forEach(function (k) { rcv[k] = A.rcv[k] - Ok.rcv[k] * (1 - w); });
+    own.hi += HF.d; Object.keys(A.rcv).forEach(function (k) { rcv[k] = A.rcv[k] - Ok.rcv[k] * (1 - w); });
     ['acq', 'cgt', 'stx', 'ctax', 'cgift', 'cacq', 'cprice', 'unpaid', 'mbuy', 'yint'].forEach(function (k) { Xn[k] = (A.X[k] || 0) - (Ok.X[k] || 0) + (X[k] || 0); });
     Xn.cins = null; Xn.prior = P2.amt > 0 ? P2.amt : 0; Xn.pcred = Xn.prior ? IR.giftTaxCredit || 0 : 0; cp.det = det; cp.lines = lines; Xn.csplit = cp;
-    var now2 = A.now - Ok.now + now, d10 = A.d10 - Ok.d10 * (1 - w), T0 = A.total - A.now - A.inh - A.d10;
+    var now2 = A.now - Ok.now + now, d10 = A.d10 - Ok.d10 * (1 - w) + HF.d, T0 = A.total - A.now - A.inh - A.d10;
     var L = A.L.slice(); L.push('자녀법인 자금출처 분할 이전 반영(' + (cp.FB ? nameOf(cp.FB) + ' 기준' : '주주 전원 자기 자금출처 안') + ') : ' + lines.join(' / ') + (q > 0.0005 ? ' · 상속개시(' + death.replace(/-/g, '.') + ') 전 미이전 지분 ' + Math.round(q * 1000) / 10 + '% = 상속재산에 남음' : '') + ' · 보유세·법인세 = 이전 지분 × 잔여 연수 비율');
     return Object.assign({}, A, { IR: IR, now: now2, inh: ih, d10: d10, total: now2 + ih + d10 + T0, X: Xn, own: own, rcv: rcv, L: L, B: B, PR: P2, onceTotal: A.total, onceX: A.X });
   }
@@ -3657,7 +3671,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   var SGB = false;
   function sgPdf(k, kind, m, b) {
     if (SGB) return; SGB = true; var say = function (t) { if (m) m.textContent = t; }; if (b) b.disabled = true; say('보고서 만드는 중…');
-    return (window.GMRP ? Promise.resolve() : new Promise(function (ok, no) { var x = document.createElement('script'); x.src = 'geurim-report.js?v=180aaa1a'; x.onload = ok; x.onerror = function () { no(new Error('보고서 모듈 불러오기 실패')); }; document.head.appendChild(x); }))
+    return (window.GMRP ? Promise.resolve() : new Promise(function (ok, no) { var x = document.createElement('script'); x.src = 'geurim-report.js?v=90112463'; x.onload = ok; x.onerror = function () { no(new Error('보고서 모듈 불러오기 실패')); }; document.head.appendChild(x); }))
       .then(function () { return window.GMRP.make(kind, { style: window.__GMRPSTYLE ? window.__GMRPSTYLE() : 'web', model: sgModel(k) }); })
       .then(function (o) { window.GMRP.save(o); say('저장 완료 · ' + o.name + (o.info && o.info.over && o.info.over.length ? ' · ⚠ ' + o.info.over.join(', ') + '쪽 넘침' : '')); return o; }, function (e) { say('생성 불가 : ' + (e && e.message || e)); })
       .then(function (o) { SGB = false; if (b) b.disabled = false; return o; });
@@ -4299,7 +4313,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     function go(kind) {
       if (stOn('hold') && !stOn('inh') && !stOn('nb')) { if (kind === 'xlsx') { msg.textContent = '보유 부동산 처분 비교 = PDF·PPT 제공'; return; } sgPdf('bld', kind, msg); return; }
       if (busy) return; busy = true; var t0 = Date.now(), sty = style(), lab = { pdf: 'PDF', pptx: 'PPT', xlsx: '엑셀' }[kind] + (kind !== 'xlsx' ? (sty === 'web' ? '(웹 디자인)' : '(크레탑 양식)') : ''); msg.textContent = lab + ' 만드는 중…';
-      (window.GMRP ? Promise.resolve() : loadJs('geurim-report.js?v=180aaa1a')).then(function () { return window.GMRP.make(kind, { apx: !!(ap && ap.checked), style: sty }); })
+      (window.GMRP ? Promise.resolve() : loadJs('geurim-report.js?v=90112463')).then(function () { return window.GMRP.make(kind, { apx: !!(ap && ap.checked), style: sty }); })
         .then(function (o) { window.GMRP.save(o); msg.textContent = lab + ' 받음 — ' + o.name + ' (' + Math.round((Date.now() - t0) / 100) / 10 + '초)' + (o.info && o.info.over && o.info.over.length ? ' · ⚠ ' + o.info.over.join(', ') + '쪽 넘침' : ''); },
           function (e) { msg.textContent = lab + ' 생성 불가 : ' + (e && e.message || e); }).then(function () { busy = false; });
     }
@@ -5109,7 +5123,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   function oneLine(txt) { return '<p class="pv-one">' + txt + '</p>'; }
   /* 시험 손잡이(화면에는 안 보임) */
   /* ---------- 보고서(PDF·PPT·엑셀) 자료 — 화면과 같은 함수 값 그대로, 새 계산 없음(2026-12-20 아빠 「응」 · 일꾼 그림판크레탑덱 · 그리기 = geurim-report.js) ---------- */
-  function rpInh(r) { var L = (r.lines || []).map(function (l) { return { k: String(l.k || ''), v: l.v, rate: !!l.rate, law: l.law || '' }; }); if (r.acqInh > 0) L.push({ k: '+ 상속인 부동산 취득세', v: r.acqInh, rate: false, law: '지방세법 §11①1호' }); return { tax: p10(r), acqInh: r.acqInh || 0, gross: r.grossEstate || 0, debts: r.debts || 0, prior: r.priorGifts || 0, taxable: r.taxableEstate || 0, ded: r.totalDeduction || 0, base: r.taxBase || 0, rate: r.marginalRate || 0, calc: r.calculatedTax || 0, gcred: r.giftTaxCredit || 0, rcred: r.reportCredit || 0, lines: L }; }
+  function rpInh(r) { var L = (r.lines || []).map(function (l) { return { k: String(l.k || ''), v: l.v, rate: !!l.rate, law: l.law || '' }; }); if (r.acqInh > 0) L.push({ k: '상속 취득세(상속인 부동산, 별도 신고납부)', v: r.acqInh, rate: false, law: '지방세법 §11①1호' }); return { tax: p10(r), pay: r.payable10 != null ? r.payable10 : r.payableTax || 0, acqInh: r.acqInh || 0, gross: r.grossEstate || 0, debts: r.debts || 0, prior: r.priorGifts || 0, taxable: r.taxableEstate || 0, ded: r.totalDeduction || 0, base: r.taxBase || 0, rate: r.marginalRate || 0, calc: r.calculatedTax || 0, gcred: r.giftTaxCredit || 0, rcred: r.reportCredit || 0, lines: L }; }
   function rpWay(w, b0, KW) {
     var nd = (w.X && w.X.need || []).map(function (n) { return { n: n.n, gift: n.gift, acq: n.acq, cash: n.cash, debt: n.debt, need: n.need }; });
     return { jnt: !!(w.own && w.own.jnt), key: w.key, name: w.base ? '현상유지' : w.key === 'plan' ? '이 플랜' : optName(w.key), base: !!w.base, ref: !!w.ref, side: w.base || w.key === 'plan' ? '' : (String(w.key).split('|')[1] || ''), total: w.total, now: w.now || 0, inh: w.inh, hold: hold10(w), diff: w.total - b0,
@@ -5158,6 +5172,9 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     if (HS.length) ad('다주택 중과 가산율', S.rx8 === 'N' ? '소득세법 §104⑦ 본칙 +20%p, 3주택 이상 +30%p' : '소득세법 §104⑧ 한시 완화(보유 2년 이상, 정부 발표 기준), 대상 주택 시행령 미공포');
     (function () { var z = (((M && M.plan && M.plan.ways)) || []).filter(function (w) { return w.capD; })[0], f = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; }; if (z) ad('수도권 소재 여부', '과밀억제권역 외 주택, 시가표준액 1억원 초과 2억원 이하 = 수도권 외 지역 전제 취득세 ' + f(z.acq) + ', 수도권 소재 시 ' + f(z.acq + z.capD) + '(지방세법 시행령 §28의2 1호 가목, 나목)'); })();
     ad('부담부증여 채무분 취득세', '채무부담액 = 유상취득 세율, 시가인정액 − 채무부담액 = 증여취득 세율(지방세법 §7⑫, 채무 인수 사실 증명 전제)' + (function () { var z = ((M && M.plan && M.plan.ways) || []).filter(function (w) { return w.bdG > 0; })[0], f = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; }; return z ? ', 부담부증여 취득세 ' + f(z.bdU) + ', 채무 인수 사실 미증명 시 증여취득 세액 ' + f(z.bdG) + (z.bdM ? ', 증여취득 의제(§7⑪4호 각 목 외의 부분 단서, 차액 3억원 또는 30% 이상) 적용 시 세액 동일. 의제 배제 근거 = 행정안전부 회신(2026. 5. 26.) 언론 보도, 회신 원문 미열람' : '') : ''; })());
+    ad('양도소득세 전자신고세액공제', '2만원 미반영(납세자 직접 전자신고 시 적용, 조특법 §104의8①)');
+    ad('건강보험료', '2027년 요율 기준 전 보유기간 적용, 소득 0원 구성원 = 재산세 과세표준 9억원 초과 시 피부양자 제외, 지역보험료 반영(국민건강보험법 §5②, §69⑤), 1세대 1주택 과세표준 = 공시가격의 60%(43~45% 특례 2026년분 한정, 지방세법 시행령 §109①2호)');
+    (function () { var m = Object.keys(S.recv || {}).filter(function (k) { return S.recv[k] > 0 && minorF(k) && fundAuto(k, 'now'); }); if (m.length) ad('미성년 수증자 자금출처', m.map(nameOf).join(', ') + ' 자금출처 미입력 = 0원(20세 미만, 상증법 §45 재산 취득자금 증여추정), 유상이전 방안 순위 제외'); })();
     CS.slice(0, 1).forEach(function (a) { var b = bizOf(a), qt = function (v) { return v === 'Y' ? '충족' : v === 'N' ? '미충족(공제·특례 배제)' : '미확인(충족 전제)'; }; if (b.sz === 'big') return;
       ad('가업 요건', (b.sz === 'mid' ? '중견기업' : '중소기업') + ', 경영기간 ' + b.yrs + '년, 증여자 ' + (b.age || 60) + '세 이상, 사업용자산 비율 ' + Math.round(b.ratio * 100) + '%, 가업상속공제 ' + (bizInhOn(a) ? '적용' : '미적용(참고 표시)'));
       var x0 = '2027.7.1. 이후 상속개시분, 증여분 업종 요건 ' + qt(b.ind) + ', 심사위원회 인정 기술·노하우 요건 ' + qt(b.tech) + ', 모두 충족 필요(상증법 §18의2①1호 다목, 라목)';
@@ -5227,7 +5244,7 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     M.hv8 = HV8; try { M.pre0 = stOn('inh') && !sgIn() ? preL(M) : null; } catch (e) { M.pre0 = null; } M.bizFol = 0; S.assets.forEach(function (a) { if (a.t !== 'co' || !myR(a)) return; try { M.bizFol = Math.max(M.bizFol, IGT.bizInhRule(inhYrs(bizOf(a)), addYD(D0, GY, 1)).follow || 0); } catch (e) {} });
     return M;
   }
-  window.__GM = { ver: 26, rep: 'geurim-report.js?v=180aaa1a', sg: { ans: sgAns, asset: sgAsset, calc: sgCalc, load: sgLoad, model: sgModel, last: SGE, run: sgRun, pdf: sgPdf }, perBusy: function () { return PERW || PERQ.length > 0; }, report: rpModel, strat: stGet, W: W, S: function () { return S; }, draw: draw, route: route, routeB: routeB, allWays: allWays, fundPlan: fundPlan, inhTax: inhTax, base10: base10, setGiver: setGiver, heirKids: heirKids, keepWay: keepWay, grownB: grownB, PS: PS, inhR: inhR, spArg: spArg, bizOf: bizOf, relOf: relOf, naOf: naOf, lowLine: lowLine, optName: optName, holders: holders, corpTo: corpTo, kidsTo: kidsTo, stkSec: stkSec, D0: D0, GY: function () { return GY; }, GF: function () { return GF; } };
+  window.__GM = { ver: 26, rep: 'geurim-report.js?v=90112463', sg: { ans: sgAns, asset: sgAsset, calc: sgCalc, load: sgLoad, model: sgModel, last: SGE, run: sgRun, pdf: sgPdf }, perBusy: function () { return PERW || PERQ.length > 0; }, report: rpModel, strat: stGet, W: W, S: function () { return S; }, draw: draw, route: route, routeB: routeB, allWays: allWays, fundPlan: fundPlan, inhTax: inhTax, base10: base10, setGiver: setGiver, heirKids: heirKids, keepWay: keepWay, grownB: grownB, PS: PS, inhR: inhR, spArg: spArg, bizOf: bizOf, relOf: relOf, naOf: naOf, lowLine: lowLine, optName: optName, holders: holders, corpTo: corpTo, kidsTo: kidsTo, stkSec: stkSec, D0: D0, GY: function () { return GY; }, GF: function () { return GF; } };
   window.__startFlow = function () { ENG = window.__engineNote || { ok: true }; if (ENG.ok === false) { var sb0 = $('pkRoot'), nb0 = document.createElement('div'); nb0.className = 'pv-warn'; nb0.setAttribute('role', 'status'); nb0.textContent = '계산 엔진 연결 실패, 저장본' + (ENG.asOf ? '(' + String(ENG.asOf).replace(/-/g, '. ') + '. 기준)' : '') + '으로 계산 · 새로고침 시 재연결'; if (sb0) sb0.insertBefore(nb0, sb0.firstChild); } try { draw(); } catch (e) { $('pvOut').innerHTML = '<section class="gm-sec"><div class="gm-hint">계산 중 문제 : ' + esc(e.message) + '</div></section>'; } };
   draw();
 })();
