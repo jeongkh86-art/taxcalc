@@ -620,7 +620,7 @@ button.sm{font-size:16px!important}
 .fld input:not([type=checkbox]),.fld select,.ymd input{border-color:var(--pd-line2)!important;border-radius:var(--pd-r-ctl)!important}
 .calc button,button[data-run]{border-radius:var(--pd-r-ctl)!important}
 }</style>
-<script defer src="lib/rpsty.js?v=f657a6af"></script><script defer src="lib/xpterm.js?v=2d7a9032" data-lite="1"></script><style id="pubLook">
+<script defer src="lib/rpsty.js?v=87bb1917"></script><script defer src="lib/xpterm.js?v=2d7a9032" data-lite="1"></script><style id="pubLook">
 /* 2026-12-23 전체 디자인 = 상속·증여세 초보 탭 — 옅은 하늘빛 바탕, 흰 유리 상자, 남색 그라데이션 단추 · 화면만(@media screen), 계산과 인쇄·PDF·PPT·엑셀은 그대로 · 고칠 때 = 모든 계산기의 pubLook 을 같게 */
 @media screen{
 :root{--gc-p:#1F3A68;--gc-p-hi:#2C4C82;--gc-p-dk:#16294A;--gc-c3:#7FA3D6;--gc-c0:#DCE6F4;
@@ -1056,6 +1056,8 @@ if(d.body)go();else d.addEventListener('DOMContentLoaded',go);W.addEventListener
       <div class="fld"><label>그중 국내 재산 증여분 산출세액 <span class="dfl">비거주자 열 적용(§13②), 미입력 시 가액 비율 안분</span></label><input id="i_giftCreditDom" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>가산한 증여재산의 과세표준 <span class="dfl">§28② 한도, 미입력 = 사전증여 − 당시 공제액</span></label><input id="i_giftBase" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>그중 국내 재산 증여분 과세표준 <span class="dfl">비거주자 열 적용</span></label><input id="i_giftBaseDom" inputmode="decimal" placeholder="억"></div>
+      <div class="fld"><label>사전증여 중 배우자 수증분 과세표준 <span class="dfl">§19①1호, 배우자공제 한도 차감</span></label><input id="i_spPrior" inputmode="decimal" placeholder="억"></div>
+      <div class="fld"><label>사전증여 중 상속인 외의 자 수증분 가액 <span class="dfl">§19①1호, 배우자공제 한도 기초 제외</span></label><input id="i_priorNH" inputmode="decimal" placeholder="억"></div>
       <div class="fld"><label>장애인 기대여명 연수 합 <span class="dfl">상속인·동거가족 중 장애인 · §20①4호 · 1년당 1천만</span></label><input id="i_disabledYears" inputmode="numeric" placeholder="년"></div>
     </div>
     <label class="chk"><input type="checkbox" id="i_soleSpouse"> 배우자 단독상속(일괄공제 배제 · §21②)</label>
@@ -5946,7 +5948,7 @@ var NRT = (function () {
         if (q.spouse) {
           var kids = Math.max(0, Math.round(n(q.children))), par = kids ? 0 : Math.max(0, Math.round(n(q.parents)));
           d.spShare = IGT.legalShares({ spouse: true, kids: kids, parents: par }).spouse;
-          d.spBeq = pos(q.bequestOther); d.spBase = Math.max(0, r.assets - r.pub - r.debt - d.spBeq + r.prior);
+          d.spBeq = pos(q.bequestOther); d.spNH = Math.min(r.prior, pos(q.priorNonHeir)); d.spE = pos(q.spousePriorBase); d.spBase = Math.max(0, r.assets - r.pub - r.debt - d.spBeq + r.prior - d.spNH);
           d.spLegal = Math.max(0, Math.floor(d.spBase * d.spShare + 1e-6) - pos(q.spousePriorBase));   
           d.spLimitGiven = !!q.spouseLimit;
           d.spLimit = d.spLimitGiven ? pos(q.spouseLimit) : d.spLegal;
@@ -6024,8 +6026,9 @@ var NRT = (function () {
     return rel === 'spouse' ? G.spouse : rel === 'asc' ? G.adult : rel === 'ascMinor' ? G.minor : rel === 'desc' ? G.adult : rel === 'relative' ? G.relative : 0;
   }
   function giftCore(amount, q, dedOn, prior) {
-    var cap = dedOn ? giftDedCap(q.rel) : 0;
-    var ded = Math.min(Math.max(0, cap - pos(q.usedDed)), amount + prior);
+    var cap = dedOn ? giftDedCap(q.rel) : 0, small = prior > 0 && prior < 1e7 ? prior : 0;   /* 10년 이내 종전 증여 합계 1,000만원 미만 = 합산 배제(§47②), 그 증여에 쓴 증여재산공제만 차감 */
+    if (small) prior = 0; var usedS = pos(q.usedDed) + small;
+    var ded = Math.min(Math.max(0, cap - usedS), amount + prior);
     var mb = dedOn ? Math.min(pos(q.marriageBirth), IGT.R.giftDed.marriageBirth, Math.max(0, amount + prior - ded)) : 0;
     var base = fl(Math.max(0, amount + prior - ded - mb));
     if (IGT.belowMin(base)) base = 0;
@@ -6046,7 +6049,7 @@ var NRT = (function () {
     var fx = fxDom ? 0 : Math.min(pos(q.foreignTax), fxCap, Math.max(0, calc + sk - pre));
     var net = calc + sk - pre - fx;
     var rep = fl(net * IGT.R.report);
-    return { amount: amount, prior: prior, ded: ded, mb: mb, base: base, rate: t.rate, calc: calc, skip: sk, skipRate: sRate, skipGross: skipGross, priorSur: priorSur, priorSurAssumed: priorSurAssumed,
+    return { amount: amount, prior: prior, priorSmall: small, ded: ded, mb: mb, base: base, rate: t.rate, calc: calc, skip: sk, skipRate: sRate, skipGross: skipGross, priorSur: priorSur, priorSurAssumed: priorSurAssumed,
       pBase: pBase, preCap: preCap, pre: pre, foreign: fx, fxDom: fxDom, fxCap: fxCap, fxIn: pos(q.foreignTax), report: rep, pay: net - rep };
   }
   
@@ -6426,6 +6429,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       funeral: man('i_funeral') === '' ? 0 : man('i_funeral'), bongan: man('i_bongan') || 0, appraisal: man('i_appraisal') || 0,
       spouse: raw('i_spouse') === '1', spouseActual: raw('i_spouseActual') === '' ? '' : eok('i_spouseActual'), spouseLimit: raw('i_spouseLimit') === '' ? 0 : eok('i_spouseLimit'),
       soleSpouse: ok('i_soleSpouse'), children: v('i_children'), parents: v('i_parents'), minorYears: v('i_minorYears'), elderly: v('i_elderly'), finNet: eok('i_finNet'), house: eok('i_house'),
+      spousePriorBase: eok('i_spPrior'), priorNonHeir: eok('i_priorNH'),   /* §19①1호 : 배우자 사전증여 과세표준, 상속인 외의 자 증여분 */
       giftCredit: eok('i_giftCredit'), nonresHeir: ok('i_nonresHeir'),
       
       bequestOther: raw('i_bequestOther') === '' ? '' : eok('i_bequestOther'), waivedNext: raw('i_waivedNext') === '' ? '' : eok('i_waivedNext'), giftBase: raw('i_giftBase') === '' ? '' : eok('i_giftBase'), giftCreditDom: raw('i_giftCreditDom') === '' ? '' : eok('i_giftCreditDom'), priorDedDom: raw('i_priorDedDom') === '' ? '' : eok('i_priorDedDom'), giftBaseDom: raw('i_giftBaseDom') === '' ? '' : eok('i_giftBaseDom'),
@@ -6439,7 +6443,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       tr(['+ 사전증여재산', W(a.prior), W(b.prior)]),
       tr(['= 상속세 과세가액', W(a.taxable), W(b.taxable)], 'sub'),
       tr(['− 상속공제(한도 적용)', W(a.ded.applied) + '<small>' + a.ded.list.filter(function (x) { return x[1]; }).map(function (x) { return x[0] + ' ' + E(x[1]); }).join(', ') + '</small>', W(b.ded.applied) + '<small>기초공제 2억원만(배우자, 일괄, 금융재산, 동거주택 공제 배제)</small>']),
-    ].concat(a.ded.spLimit != null ? [tr(['  배우자공제 한도(§19①1호)', W(Math.min(a.ded.spLimit, 3e9)) + '<small>' + (a.ded.spLimitGiven ? '입력한 한도' : '(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 사전증여 ' + W(a.ded.spBase) + ') × 법정상속분 ' + (Math.round(a.ded.spShare * 10000) / 100) + '%') + ', 30억 중 작은 것 · 실제 받은 금액이 5억 미만이면 5억</small>', '없음(§19① 「거주자의 사망」)'])] : []).concat([
+    ].concat(a.ded.spLimit != null ? [tr(['  배우자공제 한도(§19①1호)', W(Math.min(a.ded.spLimit, 3e9)) + '<small>' + (a.ded.spLimitGiven ? '입력한 한도' : '(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 상속인 사전증여 ' + W(a.ded.spBase) + ') × 법정상속분 ' + (Math.round(a.ded.spShare * 10000) / 100) + '%' + (a.ded.spE > 0 ? ' − 배우자 사전증여 과세표준 ' + W(a.ded.spE) : '')) + ', 30억 중 작은 것 · 실제 받은 금액이 5억 미만이면 5억</small>', '없음(§19① 「거주자의 사망」)'])] : []).concat([
       tr(['− 감정평가수수료', W(a.appraisal), W(b.appraisal)]),
       tr(['= 과세표준', W(a.base), W(b.base)], 'sub'),
       tr(['산출세액', W(a.calc) + '<small>세율 ' + pct(a.rate) + '</small>', W(b.calc) + '<small>세율 ' + pct(b.rate) + '</small>']),
@@ -6453,7 +6457,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     var h = vs('피상속인 거주자', a.pay, '국내외 모든 재산', '피상속인 비거주자', b.pay, '국내 재산만') +
       '<p class="' + (r.diff > 0 ? 'err' : '') + '">비거주자일 때 ' + (r.diff >= 0 ? W(r.diff) + ' 증가' : W(-r.diff) + ' 감소') + '</p>' +
       table(['', '거주자 사망', '비거주자 사망'], rows) +
-      missBox('inh', [q.spouse && a.ded.spActualAssumed && '배우자 실제 상속재산가액(거주자) → 법정상속분 적용(공제 5억원~30억원)', !(q.priorDom || q.priorForn) && '사전증여(상속인 10년, 그 밖 5년) → 없음', (q.priorDom || q.priorForn) && !q.giftCredit && '사전증여 증여세 산출세액 → 증여세액공제 0원(§28)', (q.priorDom || q.priorForn) && raw('i_priorDed') === '' && '사전증여 당시 증여재산공제 → 0원 적용(상속공제 종합한도 감소, §24)', !(q.debtSec || q.debtBiz || q.debtOther) && '채무 → 0원(비거주자는 국내 재산 담보채무, 국내 사업장 채무만 차감)', q.forn > 0 && !q.foreignInhTax && '외국 납부 상속세액(거주자) → 외국납부세액공제 0원(§29)', raw('i_house') === '' && '동거주택 상속공제(거주자, 6억원 한도) → 0원', raw('i_finNet') === '' && '금융재산 상속공제(거주자, 2억원 한도) → 0원', '가업·영농상속공제(거주자만) → 칸 없음']) +
+      missBox('inh', [q.spouse && a.prior > 0 && !a.ded.spLimitGiven && raw('i_spPrior') === '' && '사전증여 중 배우자 수증분 → 없음(배우자 수증 시 해당 과세표준을 배우자공제 한도에서 차감, §19①1호)', q.spouse && a.prior > 0 && !a.ded.spLimitGiven && raw('i_priorNH') === '' && '사전증여 중 상속인 외의 자 수증분 → 없음(배우자공제 한도 기초 제외 대상, §19①1호)', q.spouse && a.ded.spActualAssumed && '배우자 실제 상속재산가액(거주자) → 법정상속분 적용(공제 5억원~30억원)', !(q.priorDom || q.priorForn) && '사전증여(상속인 10년, 그 밖 5년) → 없음', (q.priorDom || q.priorForn) && !q.giftCredit && '사전증여 증여세 산출세액 → 증여세액공제 0원(§28)', (q.priorDom || q.priorForn) && raw('i_priorDed') === '' && '사전증여 당시 증여재산공제 → 0원 적용(상속공제 종합한도 감소, §24)', !(q.debtSec || q.debtBiz || q.debtOther) && '채무 → 0원(비거주자는 국내 재산 담보채무, 국내 사업장 채무만 차감)', q.forn > 0 && !q.foreignInhTax && '외국 납부 상속세액(거주자) → 외국납부세액공제 0원(§29)', raw('i_house') === '' && '동거주택 상속공제(거주자, 6억원 한도) → 0원', raw('i_finNet') === '' && '금융재산 상속공제(거주자, 2억원 한도) → 0원', '가업·영농상속공제(거주자만) → 칸 없음']) +
       (a.ded.lim12 || b.ded.lim12 ? '<p class="law">상속공제 한도(§24) : 과세가액에서 ' + (a.ded.lim12Assumed ? '세대생략 상속인 몫(' + W(a.ded.lim12) + ' / 비거주자 ' + W(b.ded.lim12) + ')을 유증·상속포기분(1·2호)으로 가정(대습상속 = 세대생략 비율 미입력)' : '유증등·상속 포기분 ' + W(a.ded.lim12)) + ' 차감' + (a.ded.lim3 ? ' + 사전증여 과세표준 ' + W(a.ded.lim3) + '(3호)' : '') + ' → 한도 거주자 ' + W(a.ded.limit) + ' / 비거주자 ' + W(b.ded.limit) + '</p>' : '') +
       (a.giftBaseAssumed || b.giftBaseAssumed ? '<p class="law">가정 : §28② 한도의 증여재산 과세표준 = 사전증여 − 당시 공제액(미입력) · 수증자가 상속인·수유자면 각자 납부세액 기준 한도(§28② 후단) = 계산 제외 [확인 필요]</p>' : '') +
       (r.splitAlt ? '<p class="law">비거주자 열 증여세액공제 = 국내 재산 증여분만(상증법 §13②, §28) : 국내 증여분 산출세액 ' + W(b.giftCreditIn) + '(' + (b.giftSplitN.C ? '미입력, 증여재산가액 비율 안분' : '입력값 적용') + '), 증여재산공제 ' + W(b.priorDedU) + '(' + (b.giftSplitN.D ? '미입력, 증여재산가액 비율 안분' : '입력값 적용') + '), 증여세 과세표준 ' + (b.giftSplitN.B ? '증여재산가액 비율 안분' : '입력값 또는 공제 차감액 적용') + (b.giftSplitN.C ? ' · 산출세액 전액이 국내 증여분인 경우 ' + W(r.splitAlt.full) + ', 전액이 국외 증여분인 경우 ' + W(r.splitAlt.none) : '') + '</p>' : '') +
@@ -6471,7 +6475,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     if (!x) return [];
     if (x.exempt) return [tr(['납부할 세액', '0원 — ' + x.who], 'tot')];
     return [tr(['증여재산가액(대납분 포함)', W(x.amount) + (x.extra ? '<small>대납 증여세 ' + W(x.extra) + ' 포함</small>' : '')]),
-      tr(['+ 10년 합산', W(x.prior)]), tr(['− 증여재산공제', W(x.ded)]), tr(['− 혼인·출산 공제', W(x.mb)]),
+      tr(['+ 10년 합산', W(x.prior) + (x.priorSmall ? '<small>종전 증여 ' + W(x.priorSmall) + ', 합계 1,000만원 미만 합산 배제(§47②)</small>' : '')]), tr(['− 증여재산공제', W(x.ded)]), tr(['− 혼인·출산 공제', W(x.mb)]),
       tr(['= 과세표준', W(x.base)], 'sub'), tr(['산출세액', W(x.calc) + '<small>세율 ' + pct(x.rate) + '</small>']), tr(['+ 세대생략 할증', W(x.skip) + (x.skipRate ? '<small>' + Math.round(x.skipRate * 100) + '% · 판정 가액 ' + W(x.skipGross) + (x.prior > 0 ? '(10년 합산 포함 · 영 §46의3①)' : '(10년 합산 해당 없음)') + (x.priorSur ? ' · 종전 할증 ' + W(x.priorSur) + ' 차감' + (x.priorSurAssumed ? '(종전 증여 과세표준 기준 재계산, 가정)' : '') : '') + '</small>' : '')]),
       tr(['− 납부세액공제(§58)', W(x.pre) + (x.prior > 0 ? '<small>한도 ' + W(x.preCap) + '(§58②)</small>' : '')]), tr(['− 외국납부세액공제', W(x.foreign) + (x.fxDom ? '<small>국내 재산 = 공제 배제(상증법 §59, 국외 증여재산만)</small>' : x.fxIn > x.foreign && x.foreign === x.fxCap ? '<small>한도 = 산출세액 × 이번 증여가액 ÷ 과세표준(상증법 §59 · 상증령 §48) · 외국 과세표준 = 이번 증여가액 적용(가정), 입력 외국 납부세액 ' + W(x.fxIn) + '</small>' : '')]), tr(['− 신고세액공제 3%', W(x.report)]),
       tr(['납부할 세액', W(x.pay)], 'tot'), tr(['납세의무자', x.who + '<small>' + (x.payer || '') + '</small>'])];
@@ -7480,6 +7484,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       ['prxd', '[사전증여·혼재] 위 산출세액 중 국내 재산 증여분(비거주자 열 증여세액공제)', 'num', '억'],
       ['prb', '[사전증여] 사전증여 당시 증여재산공제 합계', 'num', '억'],
       ['prbd', '[사전증여·혼재] 위 증여재산공제 중 국내 재산 증여분', 'num', '억'],
+      ['prs', '[사전증여] 배우자 수증분 과세표준(배우자 상속공제 한도 차감)', 'num', '억'],
+      ['prn', '[사전증여] 상속인 외의 자 수증분 가액', 'num', '억'],
       ['fin', '순금융재산가액(금융재산 − 금융채무, 거주자만 공제)', 'num', '억'],
       ['hs', '동거주택 상속공제 대상 가액(10년 이상 동거 1세대 1주택, 거주자만 공제)', 'num', '억'],
       ['skp', '세대생략 상속인(대습상속 제외) 유무', [['없음', ''], ['있음, 성년', 'a'], ['있음, 미성년', 'm']]],
@@ -7488,7 +7494,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       go: function (a) { var mix = a.pri && +a.prf > 0 && +a.prd > 0; sv('i_dom', a.dom || ''); sv('i_forn', a.forn || ''); sv('i_debtSec', a.debt || ''); sv('i_debtBiz', a.dbz || ''); sv('i_pubDom', a.pbd || ''); sv('i_pubOther', a.pbo || ''); sv('i_appraisal', a.apr || ''); sv('i_bongan', a.bon || '');
         sv('i_spouse', a.sp || '1'); sv('i_children', a.kids || ''); sv('i_parents', a.par || ''); sv('i_elderly', a.old || ''); sv('i_minorYears', a.mny || ''); sv('i_nonresHeir', a.nrh === '1'); sv('i_spouseActual', a.spa || ''); sv('i_spouseLimit', a.spl || ''); sv('i_bequestOther', a.bqo || ''); sv('i_waivedNext', a.wvn || '');
         sv('i_funeral', a.fun == null ? '' : a.fun); sv('i_finNet', a.fin || ''); sv('i_house', a.hs || ''); sv('i_disabledYears', a.dis || ''); sv('i_skipShare', a.skp ? (a.skq || '') : ''); sv('i_skipMinor', a.skp === 'm'); sv('i_foreignInhTax', a.ftx || ''); sv('i_foreignBase', '');
-        sv('i_debtOther', a.dbo || ''); sv('i_priorDom', a.pri ? a.prd || '' : ''); sv('i_priorForn', a.pri ? a.prf || '' : ''); sv('i_giftCredit', a.pri ? a.prx || '' : ''); sv('i_priorDed', a.pri ? a.prb || '' : ''); sv('i_giftCreditDom', mix ? a.prxd || '' : ''); sv('i_priorDedDom', mix ? a.prbd || '' : ''); sv('i_giftBase', ''); sv('i_giftBaseDom', ''); return 'inh'; } },
+        sv('i_debtOther', a.dbo || ''); sv('i_priorDom', a.pri ? a.prd || '' : ''); sv('i_priorForn', a.pri ? a.prf || '' : ''); sv('i_giftCredit', a.pri ? a.prx || '' : ''); sv('i_priorDed', a.pri ? a.prb || '' : ''); sv('i_giftCreditDom', mix ? a.prxd || '' : ''); sv('i_priorDedDom', mix ? a.prbd || '' : ''); sv('i_giftBase', ''); sv('i_giftBaseDom', ''); sv('i_spPrior', a.pri ? a.prs || '' : ''); sv('i_priorNH', a.pri ? a.prn || '' : ''); return 'inh'; } },
     { g: '한국 세금', k: 'house', l: '국내 부동산 양도소득세', q: [
       ['kind', '양도 자산 종류', [['주택', 'house'], ['토지·건물(주택 외)', 'land'], ['비사업용 토지', 'nonbiz']]],
       ['sale', '양도가액', 'num', '억'], ['acq', '취득가액(증여·상속 취득 = 취득 당시 평가액)', 'num', '억'], ['ad', '취득일(증여 = 증여일, 상속 = 상속개시일)', 'date'], ['sd', '양도일', 'date'],
@@ -8011,6 +8017,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     i_giftCreditDom: ['위 산출세액 중 국내 재산 증여분', '', '비거주자 사망 = 국내 재산 증여분만 가산(§13②)하므로 공제도 국내 증여분 한정', 'o:증여재산가액 비율 안분액'],
     i_giftBase: ['가산한 사전증여의 과세표준', '4억원 증여, 공제 0원 = 4', '증여세액공제 한도 계산(§28②)', 'o:사전증여 − 당시 공제액'],
     i_giftBaseDom: ['위 과세표준 중 국내 재산 증여분', '', '비거주자 열 증여세액공제 한도 계산', 'o:증여재산가액 비율 안분액'],
+    i_spPrior: ['사전증여 중 배우자 수증분 과세표준', '20억원 증여, 공제 6억원 = 14', '배우자 상속공제 한도 차감(§19①1호)', 'o:0'],
+    i_priorNH: ['사전증여 중 상속인 외의 자 수증분 가액', '손자녀, 며느리, 사위 등', '배우자 상속공제 한도 기초 제외(§19①1호)', 'o:0'],
     i_bequestOther: ['선순위 상속인 아닌 자에 대한 유증·사인증여 재산가액', '', '상속공제 종합한도 차감(§24 1호)', 'o:0'],
     i_waivedNext: ['상속포기로 후순위 상속인이 받은 재산가액', '', '상속공제 종합한도 차감(§24 2호)', 'o:0'],
     i_disabledYears: ['장애인 상속인·동거가족 기대여명 연수 합계', '기대여명 20년 1명 = 20', '1년당 1,000만원 공제, 거주자만', 'o:0'],
@@ -8496,6 +8504,8 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
     i_giftCreditDom: '비거주자 열 = 국내 재산 증여분 산출세액만 공제(상증법 §13②, §28)',
     i_giftBase: '증여세액공제 한도 계산(상증법 §28②)',
     i_giftBaseDom: '비거주자 열 증여세액공제 한도 계산',
+    i_spPrior: '배우자 상속공제 한도 차감(상증법 §19①1호)',
+    i_priorNH: '배우자 상속공제 한도 기초 제외(상증법 §19①1호)',
     i_bequestOther: '상속공제 종합한도 차감(상증법 §24 1호)',
     i_waivedNext: '상속공제 종합한도 차감(상증법 §24 2호)',
     i_disabledYears: '장애인공제 = 기대여명 연수 × 1,000만원, 거주자만',
@@ -9766,6 +9776,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
       b.IN('PAR', '  자녀가 없을 때 직계존속 수', n(q.parents), { fmt: 'y', law: '민법 §1003①, §1009②, 상증법 §21②' });   
       if (slGiven) b.IN('SPLIM', '  배우자 법정상속분 한도', n(q.spouseLimit), { law: '§19①1호' });
       else b.IN('SPE', '  배우자 사전증여 과세표준', n(q.spousePriorBase), { law: '§19①1호 E' });
+      if (!slGiven) b.IN('PNH', '  상속인 외의 자 사전증여 가액', r.res.ded.spNH || 0, { law: '§19①1호 C' });
       b.IN('SOLE', '배우자 단독상속', YN(!!q.soleSpouse), { fmt: 't', law: '§21②' });
       b.IN('CHILD', '자녀 수', n(q.children), { fmt: 'y', law: '§20①1호' });
       b.IN('MINY', '미성년자 공제 연수 합', n(q.minorYears), { fmt: 'y', law: '§20①2호' });
@@ -9793,7 +9804,7 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
           b.F('PERS', '  기초 + 그 밖 인적공제', '{$IBASIC}+{I:CHILD}*{$ICHILD}+{I:MINY}*{$IMINOR}+{I:OLD}*{$IELD}' + (n(q.disabledYears) ? '+{I:DISY}*{$IMINOR}' : ''), null, { law: '§18, §20' });
           b.F('LUMP', '  일괄공제 비교(배우자 단독상속 = 일괄공제 배제)', 'IF(OR({I:SOLE}="예",AND({I:SP}="예",{I:CHILD}<=0,{I:PAR}<=0)),{PERS},MAX({PERS},{$ILUMP}))', x.ded.lump, { law: '§21②', d: '배우자 단독상속 = 「배우자 단독상속」 예, 또는 배우자 있고 자녀·직계존속 없음(엔진 NRT 자동 판정 · 2026-12-03 엑셀칸 ⚠58)' });
           if (!slGiven) {
-            b.F('SPBASE', '  배우자공제 한도 기초(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 사전증여)', 'MAX(0,{ASSETS}-{PUB}-{DEBT}-' + (x.ded.spBeq || 0) + '+{PRIOR})', x.ded.spBase != null ? x.ded.spBase : null, { law: '§19①1호 A·B·C, 영 §17①', d: '장례비용 미차감 · 유증분 = 「선순위 상속인 아닌 자의 유증등 재산」 칸' });
+            b.F('SPBASE', '  배우자공제 한도 기초(상속재산 − 공과금, 채무 − 상속인 아닌 수유자 유증분 + 상속인 사전증여)', 'MAX(0,{ASSETS}-{PUB}-{DEBT}-' + (x.ded.spBeq || 0) + '+{PRIOR}-MIN({PRIOR},{I:PNH}))', x.ded.spBase != null ? x.ded.spBase : null, { law: '§19①1호 A·B·C, 영 §17①', d: '장례비용 미차감 · 유증분 = 「선순위 상속인 아닌 자의 유증등 재산」 칸' });
             b.F('SPSH', '  배우자 법정상속분', 'IF(ROUND({I:CHILD},0)>0,{$SPLEGAL}/({$SPLEGAL}+ROUND({I:CHILD},0)),IF(ROUND({I:PAR},0)>0,{$SPLEGAL}/({$SPLEGAL}+ROUND({I:PAR},0)),1))', x.ded.spShare != null ? x.ded.spShare : null, { fmt: 'r', law: '민법 §1003①, §1009②' });
             b.F('SPLEG', '  배우자 법정상속분 한도(원 미만 버림)', 'MAX(0,INT({SPBASE}*{SPSH}+0.000001)-MAX(0,{I:SPE}))', x.ded.spLegal != null ? x.ded.spLegal : null, { law: '§19①1호' });
           }
@@ -9853,9 +9864,9 @@ var TREATY = [{"n": "가봉", "d": 15.0, "i": 10.0, "dt": "25% 이상 직접 소
           b.IN('EXTRA', '증여자 대납 증여세(신고 금액 · 아래 「검산」이 0 이 되는 값)', Math.round(x.extra || 0), { law: '§4의2⑥, 서면-2020-법령해석재산-5328' });
           b.F('AMT', '증여재산가액(증여재산 + 대납 증여세)', '{I:AMT}+{EXTRA}', x.amount, { law: '§4의2⑥' }); }
         else b.F('AMT', '증여재산가액', '{I:AMT}', x.amount, {});
-        b.F('PRIOR', '+ 10년 합산', priorOn ? '{I:PRIOR}' : '0', x.prior, { law: '§47②', d: priorOn ? '' : '종전 증여 = 상증법(국내 재산) 증여 → 국조법 증여와 합산 배제(조심 2026소1527)' });
+        b.F('PRIOR', '+ 10년 합산(종전 증여 합계 1,000만원 이상)', priorOn ? 'IF({I:PRIOR}>=10000000,{I:PRIOR},0)' : '0', x.prior, { law: '§47②', d: priorOn ? '' : '종전 증여 = 상증법(국내 재산) 증여 → 국조법 증여와 합산 배제(조심 2026소1527)' });
         b.F('CAP', '  증여재산공제 한도', dedOn ? capRef : '0', null, { law: '§53', d: dedOn ? '' : '비거주자 = 공제 없음(§53 「거주자가」)' });
-        b.F('DED', '− 증여재산공제', 'MIN(MAX(0,{CAP}-MAX(0,{I:USED})),{AMT}+{PRIOR})', x.ded, { law: '§53' });
+        b.F('DED', '− 증여재산공제', 'MIN(MAX(0,{CAP}-MAX(0,{I:USED})' + (x.priorSmall ? '-IF({I:PRIOR}<10000000,{I:PRIOR},0)' : '') + '),{AMT}+{PRIOR})', x.ded, { law: '§53' });
         b.F('MBD', '− 혼인·출산 공제', dedOn && id === 'A' ? 'MIN(MAX(0,{I:MB}),{$DMB},MAX(0,{AMT}+{PRIOR}-{DED}))' : '0', x.mb, { law: '§53의2' });
         b.F('BASE0', '  과세표준(원 미만 버림)', 'INT(MAX(0,{AMT}+{PRIOR}-{DED}-{MBD}))', null, { law: '§55' });
         b.F('BASE', '= 과세표준(50만원 미만 = 0)', 'IF(AND({BASE0}>0,{BASE0}<{$MINBASE}),0,{BASE0})', x.base, { law: '§55②' });
