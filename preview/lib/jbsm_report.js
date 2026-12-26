@@ -91,8 +91,9 @@
   var MGH = /^(?:장|구분|법령|적용 항목|발급기관|제출기한|증빙서류|근거 조문|전략|명의|시점|단계 구분|납세의무자|해당 전략|출처|신고, 납부기한|신고·납부기한)$/, MGB = /^(?:장|구분|전략|법령|명의)$/;
   function mgPlan(sp, nc, txt) {
     var hd = (sp.head || []).map(function (h) { return rp(txt(h)).trim(); }), P = { cols: {}, ctr: {}, g: {}, any: false, side: false, rows: sp.rows.map(function (r) { return r.slice(); }) }, brk = function (i) { return !!((sp.sum && (sp.sum[i] || sp.sum[i - 1])) || (sp.hi && (sp.hi[i] || sp.hi[i - 1])) || sp.rows[i].length !== nc || sp.rows[i - 1].length !== nc); };
+    var K0 = function (i) { return rp(txt(P.rows[i][0])).trim(); };
     for (var c = 0; c < nc; c++) { var on = (c === 0 && sp.merge) || (sp.head && (MGH.test(hd[c]) || (hd[c] === '세목' && hd[c + 1] === '납세의무자') || (hd[c] === '근거' && hd.indexOf('납세의무자') >= 0) || (c === 0 && nc === 2 && hd[0] === '항목' && hd[1] === '내용'))); if (!on) continue; if (hd.indexOf('납세의무자') >= 0 || hd[c] === '출처') P.ctr[c] = 1; var g = [0], hit = false;
-      for (var i = 1; i < P.rows.length; i++) { g[i] = i; if (brk(i)) continue; var a = rp(txt(P.rows[i - 1][c])).trim(), b = rp(txt(P.rows[i][c])).trim(), fl = !b && !!a && ((c === 0 && sp.merge) || MGB.test(hd[c])); if ((fl || b === '상동') && a) { P.rows[i][c] = P.rows[i - 1][c]; b = a; } if (a && a === b) { g[i] = g[i - 1]; hit = true; } }
+      for (var i = 1; i < P.rows.length; i++) { g[i] = i; if (brk(i)) continue; var a = rp(txt(P.rows[i - 1][c])).trim(), b = rp(txt(P.rows[i][c])).trim(), fl = !b && !!a && ((c === 0 && sp.merge) || MGB.test(hd[c])); if ((fl || b === '상동') && a) { P.rows[i][c] = P.rows[i - 1][c]; b = a; } if (a && a === b && (c === 0 || (K0(i) && K0(i) === K0(i - 1)))) { g[i] = g[i - 1]; hit = true; } }
       if (hit) { P.cols[c] = 1; P.g[c] = g; P.any = true; if (c) P.side = true; } }
     P.same = function (c, i, j) { return !!P.cols[c] && i >= 0 && j < P.rows.length && P.g[c][i] === P.g[c][j]; };
     if (P.any && !P.side && P.cols[0]) { var n = -1, l = null; P.band = P.g[0].map(function (v) { if (v !== l) { n++; l = v; } return n % 2; }); } else P.band = P.rows.map(function (r, i) { return P.any ? 0 : i % 2; });
