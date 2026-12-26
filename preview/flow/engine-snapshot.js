@@ -5417,7 +5417,8 @@ var IGTC = (function () {
     }
     var beforeCredit = calculated + surcharge;
     var prepaid = num(o.priorTax);
-    var pBase = Math.max(0, prior - Math.min(prior, (priorDedIn !== null ? priorDedIn : capLeft) + pMb));
+    var pd58 = priorDedIn === 0 && prior > 0 && taxableTotal > 0 ? Math.min(prior, dedGen * prior / taxableTotal) : null;    
+    var pBase = Math.max(0, prior - Math.min(prior, (pd58 !== null ? pd58 : priorDedIn !== null ? priorDedIn : capLeft) + pMb));
     var prepaidCap = taxBase > 0 ? calculated * Math.min(1, pBase / taxBase) : 0;
     var prepaidIn = prepaid > 0 ? prepaid : 0, prepaidCapped = false, prepaidAuto = false;
     if (prepaid > 0) { if (prepaid > prepaidCap) { prepaid = prepaidCap; prepaidCapped = true; } }
