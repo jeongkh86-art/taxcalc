@@ -27,7 +27,7 @@
   }
   var SYM = { '✗': '×', 'ℹ': '※', '└': '-', '▶': '→', '『': '「', '』': '」', '●': '•', '◎': '○', '□': '■', '％': '%', '✔': '✓', '❌': '×', '✅': '✓', '⬆': '↑', '⬇': '↓', ' ': ' ' };
   function tx(t) {
-    t = String(t == null ? '' : t);
+    t = String(t == null ? '' : t); if (root.__QTERM) t = root.__QTERM(t);   /* 2026-12-26 질문형 화면과 같은 용어 */
     t = t.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '').replace(/[️​]/g, '');
     t = t.replace(/[✗ℹ└▶『』●◎□％✔❌✅⬆⬇ ]/g, function (c) { return SYM[c] || c; });
     t = t.replace(/\s*—\s*정본 필요\(([^)]*)\)/g, ' — 가정(실제 가액 확인 대상 : $1)').replace(/정본 필요\s*=\s*/g, '가정, 확인 대상 = ').replace(/정본 필요/g, '가정(확인 대상)');
@@ -551,7 +551,9 @@
   
 
   /* ── 글자 정리(이 탭 = 문장을 처음부터 보고서체로 씀 → 바꿔 쓰기 목록 없이 기호만 정리) ── */
-  function rp(t) { t = tx(String(t == null ? '' : t).replace(/⚠\s*/g, '').replace(/ℹ\s*/g, '').replace(/◀/g, ''));
+  /* 남은 구어체 = 화면과 같은 보충 규칙(lib/xpterm.js) */ var XFC = {}; function xf(t) { var X = root.XPT; if (typeof t !== 'string' || !X || !X.rep) return t; var k = 's' + t; return k in XFC ? XFC[k] : (XFC[k] = X.rep(t)); }
+  function rp(t) { return xf(rpA(t)); }
+  function rpA(t) { t = tx(String(t == null ? '' : t).replace(/⚠\s*/g, '').replace(/ℹ\s*/g, '').replace(/◀/g, ''));
     t = t.replace(/(\d{1,3}(?:,\d{3}){2,})\s*원/g, function (m0, d) { var v = +d.replace(/,/g, ''); return v >= 1e8 ? ek(v) : m0; });
     return t.replace(/\s{2,}/g, ' ').trim(); }
   function lab(l) { return tx(String(l || '').replace(/<[^>]*>/g, '')); }
@@ -619,10 +621,10 @@
     var kids = (S.kids || []).length, gr = (S.grand || []).length;
     rows.push(['받는 사람', '자녀 ' + kids + '명' + (gr ? ', 손주 ' + gr + '명' : '') + (wk.length ? '(지분 ' + wk.map(function (v) { return v + '%'; }).join(', ') + ')' : ''), '배우자 ' + (S.spouse ? '있음' : '없음')]);
     if (pr.on) rows.push(['개인 명의 부동산', '시가 ' + ek(pr.value) + ', 대출·임대보증금 ' + ek(pr.debt || 0), '취득가액 ' + ek(pr.acq || 0) + ', 시가표준액 ' + ek(pr.std || 0) + (pr.acqDate ? ', 취득일 ' + pr.acqDate : '')]);
-    rows.push(['그 밖 재산', ek(S.other || 0), '상장주식, 회원권 등(현금 빼고) · 넘기지 않고 상속재산에 포함']);
+    rows.push(['그 밖 재산', ek(S.other || 0), '상장주식, 회원권 등(현금 제외) · 이전 대상 제외, 상속재산 산입']);
     rows.push(['부동산 상승률', '연 ' + (S.gProp || 0) + '%', '물가상승률 가정 · 증여 회차·상속 시점 시가에 반영']);
     rows.push(['상속 시점', yT(r, (r.plans || []).filter(function (p) { return p.key !== 'base'; })[0]), '마지막 증여 후 10년 경과 시점(사전증여 합산 제외)']);
-    rows.push(['자금출처(1인)', S.fundEach > 0 ? ek(S.fundEach) : '미입력', S.fundEach > 0 ? '받는 사람 각자 돈(상속재산 아님) · 10년마다 같은 금액 가정 · 가족법인 = 1인 × 주주 수' : '자금출처 한도 미적용']);
+    rows.push(['자금출처(1인)', S.fundEach > 0 ? ek(S.fundEach) : '미입력', S.fundEach > 0 ? '수증자 고유 자금(상속재산 제외) · 10년마다 동일 금액 가정 · 가족법인 = 1인 × 주주 수' : '자금출처 한도 미적용']);
     rows.push(['임대료', S.rentY > 0 ? '연 ' + ek(S.rentY) : '미입력', S.rentY > 0 ? '부동산 상승률만큼 증가 · 지분만큼 귀속 · 대출 이자율 연 ' + (Math.round((S.loanR || 0) * 1000) / 10) + '%' : '임대료 흐름 미반영']);
     rows.push(['현금(예금)', S.fatherCash > 0 ? ek(S.fatherCash) : '미입력', S.fatherCash > 0 ? '상속재산(그 밖 재산과 별도 · 금융재산공제 포함) · 현금 증여 = 이 현금에서 · 부모 양도세(부담부증여 대출분, 대금 미지급 양도) 먼저 냄, 모자라면 그 밖 재산 처분(가정)' : '부담부증여, 대금 미지급 양도 계산 제외']);
     rows.push(['현금 운용수익률', S.cashRt > 0 ? '연 ' + Math.round(S.cashRt * 1000) / 10 + '%(세전)' : '0%(미입력)', '현금 남은 몫, 임대료 잔액에 세후 복리(자녀·법인 22%, 부모 41.8%) · 그 밖 재산 제외']);
@@ -772,7 +774,7 @@
       '개인 자녀 임대소득도 22% 단순 가정 → 실제 종합소득세율과 차이 가능',
       '대출 이자·재산세·종부세 = 임대소득 비용으로 먼저 차감 후 세율 적용',
       S.cashRt > 0 ? '현금 운용수익 = 연 ' + Math.round(S.cashRt * 1000) / 10 + '%(세전) 세후 복리 반영 : 현금 남은 몫, 임대료 잔액만(그 밖 재산 제외)' : '현금 운용수익 미반영 : 현금, 임대료 잔액 = 이자 없이 액면',
-      '미반영 항목 : 법무·세무 수수료, 세금 낸 돈의 기회비용, 앞으로의 추가 세법 개정, 공시가격 변동',
+      '미반영 항목 : 법무·세무 수수료, 납부세액의 기회비용, 향후 세법 개정, 공시가격 변동',
       '본 자료 = 참고용, 실제 신고·실행 전 세무 검토 필수'];
     var ttl = function (t) { t = rp(t); var m = /^(.{2,26}?)\s*(?:=|→)\s*(.+)$/.exec(t), a = m ? m[1].replace(/\(.*?\)/g, '').trim() : ''; if (m && a.length <= 20 && !/\d{2,}/.test(a)) return [a, m[2]]; var h = t.split(/\s(?=[연\d(])/)[0]; if (h === t) return [/제외$/.test(t) ? '빠진 비용' : '기타', t]; return [h.length <= 22 ? h : t.slice(0, 12) + '…', t]; };   /* 번호 대신 항목 이름 */
     var asm = (r.assume || []).map(ttl), dfl = (r.defaults || []).map(ttl);
