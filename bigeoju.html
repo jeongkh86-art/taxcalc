@@ -620,7 +620,7 @@ button.sm{font-size:16px!important}
 .fld input:not([type=checkbox]),.fld select,.ymd input{border-color:var(--pd-line2)!important;border-radius:var(--pd-r-ctl)!important}
 .calc button,button[data-run]{border-radius:var(--pd-r-ctl)!important}
 }</style>
-<script defer src="lib/rpsty.js?v=73953fb5"></script><script defer src="lib/xpterm.js?v=03241e49" data-lite="1"></script><style id="pubLook">
+<script defer src="lib/rpsty.js?v=6ba7b1bc"></script><script defer src="lib/xpterm.js?v=03241e49" data-lite="1"></script><style id="pubLook">
 /* 2026-12-23 전체 디자인 = 상속·증여세 초보 탭 — 옅은 하늘빛 바탕, 흰 유리 상자, 남색 그라데이션 단추 · 화면만(@media screen), 계산과 인쇄·PDF·PPT·엑셀은 그대로 · 고칠 때 = 모든 계산기의 pubLook 을 같게 */
 @media screen{
 :root{--gc-p:#1F3A68;--gc-p-hi:#2C4C82;--gc-p-dk:#16294A;--gc-c3:#7FA3D6;--gc-c0:#DCE6F4;
@@ -1161,7 +1161,7 @@ if(d.body)go();else d.addEventListener('DOMContentLoaded',go);W.addEventListener
     <label class="chk"><input type="checkbox" id="h_prepaid"> 양도 전 신고·납부 또는 비과세 증명(원천징수 배제, §156⑮)</label>
     <label class="chk"><input type="checkbox" id="h_acqUnknown"> 매수 법인의 취득가액·양도비용 확인 불가 → 원천징수 = 양도가액 × 10%(§156①5호 본문)</label>
     <label class="chk"><input type="checkbox" id="h_related"> 매수인이 특수관계인(소득세법 §103① 단서, 거주자 기본공제 2,500만원 배제, 부당행위계산 = 양도소득세 화면)</label>
-    <label class="chk"><input type="checkbox" id="h_efile" checked> 본인 전자신고(홈택스), 전자신고세액공제 2만원(조특법 §104의8①, 영 §104의5②2호)</label>
+    <label class="chk"><input type="checkbox" id="h_efile"> 본인 전자신고(홈택스), 전자신고세액공제 2만원(조특법 §104의8①, 영 §104의5②2호)</label>
     <div class="fld" style="max-width:100%"><label>적용 세법(기본 = 양도일 현재 시행 세법)</label><select id="h_law"><option value="" selected>기본 : 양도일 시행 세법(2027년 이후 양도 = 개정 소득세법)</option><option value="reform">개정 소득세법 적용 : 중과 한시 완화(2027·2028), 장기거주 소득공제(2028~), 기본공제 2,500만원(2027~), 종전 법 세액 병기</option><option value="cur">현행법(종전)으로 계산</option></select></div>
     </div>
     <div class="calc"><button data-run="house">계산</button></div>
@@ -1956,6 +1956,8 @@ var HTX = (function () {
   
   var KIND = { b: { add: 0, n: '기본세율' }, nb: { add: 10, n: '비사업용 토지(+10%p)' }, nb20: { add: 20, n: '지정지역 비사업용 토지(+20%p)' }, nbR: { add: 20, n: '비사업용 토지(+20%p · 개정법)' }, h15: { add: 15, n: '중과 +15%p(개정법)' }, h5: { add: 5, n: '중과 +5%p(개정법)' }, h10: { add: 10, n: '중과 +10%p' }, h20: { add: 20, n: '중과 +20%p' }, h30: { add: 30, n: '중과 +30%p' },
     f40: { flat: 40, n: '단일 40%' }, f50: { flat: 50, n: '단일 50%' }, f60: { flat: 60, n: '단일 60%' }, f70: { flat: 70, n: '단일 70%' } };
+  /* 단독 산출 시 선택된 단일세율 외에 같은 자산에 적용되는 중과 세율 구분(소득세법 §104① 각 호 외의 부분 후단) */
+  function altK(v) { if (!v || v.loss || !v.rate || !/^f/.test(v.rate.k || '')) return undefined; var c = (v.cands || []).filter(function (z) { return /^(nb|h\d)/.test(z.k || ''); }).sort(function (a, b) { return (b.nat || 0) - (a.nat || 0); })[0]; return c ? c.k : undefined; }
   function multi(items, saleDate) {
     var TB = tableFor(saleDate);
     var L = items.map(function (x, i) { var v = Math.round(+x.income || 0); return Object.assign({ i: i }, x, { income0: v, income: v }); });
@@ -1985,6 +1987,13 @@ var HTX = (function () {
       var t = taxOf(b, kk, TB.t).nat; m2 += t;
       groups.push({ k: k, n: kk.n, names: G[k].map(function (x) { return x.name; }), base: b, nat: t });
     });
+    /* 단기 보유 비사업용 토지, 단기 보유 중과 주택 = 적용세율이 둘 이상인 자산 : 같은 호 자산과 과세표준을 합산하여 해당 호별 세율로 산출한 세액 중 큰 금액(소득세법 §104⑤2호 단서) */
+    if (L.some(function (x) { return x.alt && x.alt !== x.k && x.base > 0; })) {
+      var G3 = {}, m3 = 0, g3 = [];
+      L.forEach(function (x) { var k = x.alt && x.base > 0 ? x.alt : x.k; (G3[k] = G3[k] || []).push(x); });
+      Object.keys(G3).forEach(function (k) { var b = G3[k].reduce(function (s, x) { return s + x.base; }, 0), kk = KIND[k] || KIND.b, t = taxOf(b, kk, TB.t).nat; m3 += t; g3.push({ k: k, n: kk.n, names: G3[k].map(function (x) { return x.name; }), base: b, nat: t }); });
+      if (m3 > m2) { m2 = m3; groups = g3; L.forEach(function (x) { if (x.alt && x.alt !== x.k && x.base > 0) { x.kSolo = x.k; x.k = x.alt; } }); }
+    }
     var nat = Math.max(m1, m2);
     return { items: L, sumBase: sumBase, m1: m1, m2: m2, groups: groups, nat: nat, pick: m1 >= m2 ? 1 : 2, table: TB.y, sumInc: L.reduce(function (s, x) { return s + x.income; }, 0), sumDed: L.reduce(function (s, x) { return s + (x.ded || 0); }, 0) };
   }
@@ -2088,8 +2097,8 @@ var HTX = (function () {
     var others = (I.others || []).filter(function (o) { return o && +o.income !== 0 && isFinite(+o.income); });   
     if ((OL && OL.res) || (LX && LX.res) || (MX && MX.res) || (NX && NX.res) || others.length) {
       var r0 = out.res, lsI = function (v) { return v.loss ? (v.lossInc || 0) : (v.income || 0); }, lsK = function (v) { return v.loss ? (v.lossK || 'b') : ((v.rate && v.rate.k) || 'b'); };   /* 차손 = 음수로 통산 */
-      var its = [{ name: '이 자산', saleDate: I.saleDate, income: lsI(r0), gain0: r0.gain, k: lsK(r0), unreg: !!I.unreg, nat: r0.nat || 0, bdExtra: r0.bdReform ? Math.max(0, (r0.bdAmt || 0) - R.basicDed) : 0 }];
-      [[OL, '주택 부수토지 밖 땅', 'outLand'], [LX, '부수토지 배율 초과분', 'landX'], [MX, '겸용주택 주택 외 부분', 'mixed'], [NX, '비사업용 면적 부분', 'nbArea']].forEach(function (x) { if (x[0] && x[0].res) its.push({ name: x[1], split: x[2], saleDate: I.saleDate, income: lsI(x[0].res), gain0: x[0].res.gain, k: lsK(x[0].res), unreg: !!I.unreg, nat: x[0].res.nat || 0 }); });
+      var its = [{ name: '이 자산', saleDate: I.saleDate, income: lsI(r0), gain0: r0.gain, k: lsK(r0), alt: altK(r0), unreg: !!I.unreg, nat: r0.nat || 0, bdExtra: r0.bdReform ? Math.max(0, (r0.bdAmt || 0) - R.basicDed) : 0 }];
+      [[OL, '주택 부수토지 밖 땅', 'outLand'], [LX, '부수토지 배율 초과분', 'landX'], [MX, '겸용주택 주택 외 부분', 'mixed'], [NX, '비사업용 면적 부분', 'nbArea']].forEach(function (x) { if (x[0] && x[0].res) its.push({ name: x[1], split: x[2], saleDate: I.saleDate, income: lsI(x[0].res), gain0: x[0].res.gain, k: lsK(x[0].res), alt: altK(x[0].res), unreg: !!I.unreg, nat: x[0].res.nat || 0 }); });
       others.forEach(function (o, i) { its.push({ name: o.name || ('다른 양도 ' + (i + 1)), saleDate: o.saleDate || I.saleDate, income: Math.round(+o.income || 0), k: o.k || 'b', unreg: !!o.unreg }); });
       var M = multi(its, I.saleDate);
       M.efile = I.efile ? Math.min(R.efile, M.nat) : 0;
@@ -2737,7 +2746,7 @@ var HTX = (function () {
     
     var others = (I.others || []).filter(function (x) { return x && +x.income !== 0 && isFinite(+x.income); });   
     if (others.length && !res.exempt) {   /* 양도차손 = 음수로 통산(소득세법 §102②) */
-      var its = [{ name: '이 자산', saleDate: I.saleDate, income: res.loss ? (res.lossInc || 0) : (res.income || 0), k: (res.rate && res.rate.k) || 'b', unreg: !!I.unreg }];
+      var its = [{ name: '이 자산', saleDate: I.saleDate, income: res.loss ? (res.lossInc || 0) : (res.income || 0), k: (res.rate && res.rate.k) || 'b', alt: altK(res), unreg: !!I.unreg }];
       others.forEach(function (x, i) { its.push({ name: x.name || ('다른 양도 ' + (i + 1)), saleDate: x.saleDate || I.saleDate, income: Math.round(+x.income || 0), k: x.k || 'b', unreg: !!x.unreg }); });
       var MM = multi(its, I.saleDate); MM.efile = I.efile ? Math.min(R.efile, MM.nat) : 0; MM.natPay = MM.nat - MM.efile; MM.loc = Math.floor(MM.nat / 10); MM.total = MM.natPay + MM.loc; MM.split = splitPay(MM.natPay);
       out.multi = MM;
@@ -5074,7 +5083,7 @@ if (I._w0 && +I.whole > 0 && sl0 > 0 && I.sale !== sl0) I.whole = t !== 'highSel
     return S;
   };
 
-  return { R: R, calc: calc, calc0: calc0, ys: YS, help: function () { return YS.HELP; }, one: one, multi: multi, splitPay: splitPay, tableFor: tableFor, ltRate: ltRate, taxOf: taxOf, fullYears: fullYears, addY: addY, span: span, heavyInfo: heavyInfo,
+  return { R: R, calc: calc, calc0: calc0, ys: YS, help: function () { return YS.HELP; }, one: one, multi: multi, altK: altK, splitPay: splitPay, tableFor: tableFor, ltRate: ltRate, taxOf: taxOf, fullYears: fullYears, addY: addY, span: span, heavyInfo: heavyInfo,
     ltRateAt: ltRateAt, ltReform: ltReform, cvHold: cvHold, y26on: y26on, hiAt: hiAt, heavyCount: heavyCount, bk: BK, rd: RD, redevCalc: redevCalc, calcCore: calcCore, rf: rf, lawOn: lawOn, lawTag: lawTag };
 })();
 if (typeof module !== 'undefined') module.exports = HTX;

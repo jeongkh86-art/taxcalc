@@ -607,7 +607,7 @@ body .y4box .y4e{color:var(--pd-acc)!important}
 body #qfxBar button{border-color:var(--pd-acc)!important;color:var(--pd-acc)!important}
 #pubFoot{font-size:var(--pd-cap)!important;color:var(--pd-ink3)!important;border-top-color:var(--pd-line)!important}
 }</style>
-<script defer src="lib/rpsty.js?v=73953fb5"></script><script defer src="lib/xpterm.js?v=03241e49"></script><style id="pubLook">
+<script defer src="lib/rpsty.js?v=6ba7b1bc"></script><script defer src="lib/xpterm.js?v=03241e49"></script><style id="pubLook">
 /* 2026-12-23 전체 디자인 = 상속·증여세 초보 탭 — 옅은 하늘빛 바탕, 흰 유리 상자, 남색 그라데이션 단추 · 화면만(@media screen), 계산과 인쇄·PDF·PPT·엑셀은 그대로 · 고칠 때 = 모든 계산기의 pubLook 을 같게 */
 @media screen{
 :root{--gc-p:#1F3A68;--gc-p-hi:#2C4C82;--gc-p-dk:#16294A;--gc-c3:#7FA3D6;--gc-c0:#DCE6F4;
@@ -3152,6 +3152,8 @@ var HTX = (function () {
   
   var KIND = { b: { add: 0, n: '기본세율' }, nb: { add: 10, n: '비사업용 토지(+10%p)' }, nb20: { add: 20, n: '지정지역 비사업용 토지(+20%p)' }, nbR: { add: 20, n: '비사업용 토지(+20%p · 개정법)' }, h15: { add: 15, n: '중과 +15%p(개정법)' }, h5: { add: 5, n: '중과 +5%p(개정법)' }, h10: { add: 10, n: '중과 +10%p' }, h20: { add: 20, n: '중과 +20%p' }, h30: { add: 30, n: '중과 +30%p' },
     f40: { flat: 40, n: '단일 40%' }, f50: { flat: 50, n: '단일 50%' }, f60: { flat: 60, n: '단일 60%' }, f70: { flat: 70, n: '단일 70%' } };
+  /* 단독 산출 시 선택된 단일세율 외에 같은 자산에 적용되는 중과 세율 구분(소득세법 §104① 각 호 외의 부분 후단) */
+  function altK(v) { if (!v || v.loss || !v.rate || !/^f/.test(v.rate.k || '')) return undefined; var c = (v.cands || []).filter(function (z) { return /^(nb|h\d)/.test(z.k || ''); }).sort(function (a, b) { return (b.nat || 0) - (a.nat || 0); })[0]; return c ? c.k : undefined; }
   function multi(items, saleDate) {
     var TB = tableFor(saleDate);
     var L = items.map(function (x, i) { var v = Math.round(+x.income || 0); return Object.assign({ i: i }, x, { income0: v, income: v }); });
@@ -3181,6 +3183,13 @@ var HTX = (function () {
       var t = taxOf(b, kk, TB.t).nat; m2 += t;
       groups.push({ k: k, n: kk.n, names: G[k].map(function (x) { return x.name; }), base: b, nat: t });
     });
+    /* 단기 보유 비사업용 토지, 단기 보유 중과 주택 = 적용세율이 둘 이상인 자산 : 같은 호 자산과 과세표준을 합산하여 해당 호별 세율로 산출한 세액 중 큰 금액(소득세법 §104⑤2호 단서) */
+    if (L.some(function (x) { return x.alt && x.alt !== x.k && x.base > 0; })) {
+      var G3 = {}, m3 = 0, g3 = [];
+      L.forEach(function (x) { var k = x.alt && x.base > 0 ? x.alt : x.k; (G3[k] = G3[k] || []).push(x); });
+      Object.keys(G3).forEach(function (k) { var b = G3[k].reduce(function (s, x) { return s + x.base; }, 0), kk = KIND[k] || KIND.b, t = taxOf(b, kk, TB.t).nat; m3 += t; g3.push({ k: k, n: kk.n, names: G3[k].map(function (x) { return x.name; }), base: b, nat: t }); });
+      if (m3 > m2) { m2 = m3; groups = g3; L.forEach(function (x) { if (x.alt && x.alt !== x.k && x.base > 0) { x.kSolo = x.k; x.k = x.alt; } }); }
+    }
     var nat = Math.max(m1, m2);
     return { items: L, sumBase: sumBase, m1: m1, m2: m2, groups: groups, nat: nat, pick: m1 >= m2 ? 1 : 2, table: TB.y, sumInc: L.reduce(function (s, x) { return s + x.income; }, 0), sumDed: L.reduce(function (s, x) { return s + (x.ded || 0); }, 0) };
   }
@@ -3284,8 +3293,8 @@ var HTX = (function () {
     var others = (I.others || []).filter(function (o) { return o && +o.income !== 0 && isFinite(+o.income); });   
     if ((OL && OL.res) || (LX && LX.res) || (MX && MX.res) || (NX && NX.res) || others.length) {
       var r0 = out.res, lsI = function (v) { return v.loss ? (v.lossInc || 0) : (v.income || 0); }, lsK = function (v) { return v.loss ? (v.lossK || 'b') : ((v.rate && v.rate.k) || 'b'); };   /* 차손 = 음수로 통산 */
-      var its = [{ name: '이 자산', saleDate: I.saleDate, income: lsI(r0), gain0: r0.gain, k: lsK(r0), unreg: !!I.unreg, nat: r0.nat || 0, bdExtra: r0.bdReform ? Math.max(0, (r0.bdAmt || 0) - R.basicDed) : 0 }];
-      [[OL, '주택 부수토지 밖 땅', 'outLand'], [LX, '부수토지 배율 초과분', 'landX'], [MX, '겸용주택 주택 외 부분', 'mixed'], [NX, '비사업용 면적 부분', 'nbArea']].forEach(function (x) { if (x[0] && x[0].res) its.push({ name: x[1], split: x[2], saleDate: I.saleDate, income: lsI(x[0].res), gain0: x[0].res.gain, k: lsK(x[0].res), unreg: !!I.unreg, nat: x[0].res.nat || 0 }); });
+      var its = [{ name: '이 자산', saleDate: I.saleDate, income: lsI(r0), gain0: r0.gain, k: lsK(r0), alt: altK(r0), unreg: !!I.unreg, nat: r0.nat || 0, bdExtra: r0.bdReform ? Math.max(0, (r0.bdAmt || 0) - R.basicDed) : 0 }];
+      [[OL, '주택 부수토지 밖 땅', 'outLand'], [LX, '부수토지 배율 초과분', 'landX'], [MX, '겸용주택 주택 외 부분', 'mixed'], [NX, '비사업용 면적 부분', 'nbArea']].forEach(function (x) { if (x[0] && x[0].res) its.push({ name: x[1], split: x[2], saleDate: I.saleDate, income: lsI(x[0].res), gain0: x[0].res.gain, k: lsK(x[0].res), alt: altK(x[0].res), unreg: !!I.unreg, nat: x[0].res.nat || 0 }); });
       others.forEach(function (o, i) { its.push({ name: o.name || ('다른 양도 ' + (i + 1)), saleDate: o.saleDate || I.saleDate, income: Math.round(+o.income || 0), k: o.k || 'b', unreg: !!o.unreg }); });
       var M = multi(its, I.saleDate);
       M.efile = I.efile ? Math.min(R.efile, M.nat) : 0;
@@ -3933,7 +3942,7 @@ var HTX = (function () {
     
     var others = (I.others || []).filter(function (x) { return x && +x.income !== 0 && isFinite(+x.income); });   
     if (others.length && !res.exempt) {   /* 양도차손 = 음수로 통산(소득세법 §102②) */
-      var its = [{ name: '이 자산', saleDate: I.saleDate, income: res.loss ? (res.lossInc || 0) : (res.income || 0), k: (res.rate && res.rate.k) || 'b', unreg: !!I.unreg }];
+      var its = [{ name: '이 자산', saleDate: I.saleDate, income: res.loss ? (res.lossInc || 0) : (res.income || 0), k: (res.rate && res.rate.k) || 'b', alt: altK(res), unreg: !!I.unreg }];
       others.forEach(function (x, i) { its.push({ name: x.name || ('다른 양도 ' + (i + 1)), saleDate: x.saleDate || I.saleDate, income: Math.round(+x.income || 0), k: x.k || 'b', unreg: !!x.unreg }); });
       var MM = multi(its, I.saleDate); MM.efile = I.efile ? Math.min(R.efile, MM.nat) : 0; MM.natPay = MM.nat - MM.efile; MM.loc = Math.floor(MM.nat / 10); MM.total = MM.natPay + MM.loc; MM.split = splitPay(MM.natPay);
       out.multi = MM;
@@ -6270,7 +6279,7 @@ if (I._w0 && +I.whole > 0 && sl0 > 0 && I.sale !== sl0) I.whole = t !== 'highSel
     return S;
   };
 
-  return { R: R, calc: calc, calc0: calc0, ys: YS, help: function () { return YS.HELP; }, one: one, multi: multi, splitPay: splitPay, tableFor: tableFor, ltRate: ltRate, taxOf: taxOf, fullYears: fullYears, addY: addY, span: span, heavyInfo: heavyInfo,
+  return { R: R, calc: calc, calc0: calc0, ys: YS, help: function () { return YS.HELP; }, one: one, multi: multi, altK: altK, splitPay: splitPay, tableFor: tableFor, ltRate: ltRate, taxOf: taxOf, fullYears: fullYears, addY: addY, span: span, heavyInfo: heavyInfo,
     ltRateAt: ltRateAt, ltReform: ltReform, cvHold: cvHold, y26on: y26on, hiAt: hiAt, heavyCount: heavyCount, bk: BK, rd: RD, redevCalc: redevCalc, calcCore: calcCore, rf: rf, lawOn: lawOn, lawTag: lawTag };
 })();
 if (typeof module !== 'undefined') module.exports = HTX;
@@ -7463,12 +7472,12 @@ var ISV = (function () {
   function houseCGT(sale, acq, whole, pr, date) {
     if (!HX || !pr.house) return null;
     var res = Math.max(0, +pr.hRes || 0), X = { kind: 'house', sale: Math.round(sale), acq: Math.round(acq), exp: 0, acqDate: pr.acqDate, saleDate: date, count: pr.hCnt, temp2: pr.hCnt === 2 && !!pr.hTemp2,
-      resY: Math.floor(res), resM: Math.min(11, Math.round((res % 1) * 12)), adjSale: !!pr.hAdjS, adjAcq: !!pr.hAdjA && !(/^\d{4}-\d{2}-\d{2}$/.test(pr.acqDate || '') && pr.acqDate < '2017-08-03'),    whole: Math.round(whole), efile: true, unreg: false, transit: false };
+      resY: Math.floor(res), resM: Math.min(11, Math.round((res % 1) * 12)), adjSale: !!pr.hAdjS, adjAcq: !!pr.hAdjA && !(/^\d{4}-\d{2}-\d{2}$/.test(pr.acqDate || '') && pr.acqDate < '2017-08-03'),    whole: Math.round(whole), efile: false, unreg: false, transit: false };
     if (pr._law) X.reform26 = pr._law === 'passed';   
     var o = HX.calc(X); if (o.err && o.err.length) return { err: [].concat(o.err).join(', ') };
     var r = o.res || {}, nt = r.nt || {}, hv = r.heavy || {}, lt = r.lt || {}, w = [];
     if (pr.hAdjA && !X.adjAcq) w.push('2017.8.2. 이전 취득 → 거주요건 없음(시행령 §154① · 부칙 제28293호 §2②1호)');
-    if (r.efile) w.push('양도세 전자신고(세액공제 2만원 · 양도세 탭 기본값과 같음 · 조특법 §104의8①)');
+    if (!r.efile && r.nat > 0) w.push('전자신고세액공제 2만원 미반영(납세자 직접 전자신고 시 적용) · 조특법 §104의8①');
     if (nt.ok && !r.hi) w.push('1세대1주택 비과세(§89①3호)'); else if (nt.ok && r.hi) w.push('1세대1주택 고가주택 — 12억 넘는 몫만 과세(영 §160①)');
     else w.push(pr.hCnt >= 2 ? pr.hCnt + '주택 이상 — 비과세 없음' : '1주택 비과세 요건 안 됨(보유, 거주)');
     if (lt.pct) w.push('장특 ' + (lt.t === 2 ? '표2' : '표1') + ' ' + lt.pct + '%'); else if (lt.why && !hv.sp09) w.push('장특 없음');
@@ -12196,7 +12205,7 @@ p.onclick=function(){go('pdf',p);};q.onclick=function(){go('pptx',q);};if(window
       return '<div class="bg-fr ' + (r[2] ? 'f-tax' : 'f-all') + '"><div class="bg-fh"><span class="bg-fk">' + esc(r[0]) + (r[2] ? '<i class="bg-rk">' + esc(r[2]) + '</i>' : '') + '</span><b>' + esc(ek(r[1])) + '</b></div><div class="bg-ft"><i style="left:0;width:' + (r[1] > 0 ? Math.max(r[1] / M * 100, 0.6) : 0) + '%"></i></div>' + (r[3] ? '<div class="bg-fs">' + esc(r[3]) + '</div>' : '') + '</div>';
     }).join('') + '</div>' + (note ? '<p class="bg-note">' + esc(note) + '</p>' : '') + '</div>';
   }
-  function hero(t, a, b, sub) { return '<div class="bg-hero"><div class="bg-h0">' + esc(t) + '</div><div class="bg-h1"><span>' + esc(a[0]) + ' <b>' + esc(a[1]) + '</b></span><span>' + esc(b[0]) + ' <b>' + esc(b[1]) + '</b></span></div><div class="bg-h2">' + esc(sub) + '</div></div>'; }
+  function hero(t, a, b, sub) { return '<div class="bg-hero"><div class="bg-h0" style="text-wrap:balance">' + esc(t) + '</div><div class="bg-h1"><span>' + esc(a[0]) + ' <b>' + esc(a[1]) + '</b></span><span>' + esc(b[0]) + ' <b>' + esc(b[1]) + '</b></span></div><div class="bg-h2">' + esc(sub) + '</div></div>'; }
 
   /* ═════════ 탭마다 : 칸(form), 예시(EX), 답 → 전문가 계산(run), 적어 두기(hold), 되돌리기(back) ═════════ */
   var CF = {};
@@ -12391,10 +12400,11 @@ p.onclick=function(){go('pdf',p);};q.onclick=function(){go('pptx',q);};if(window
         var na = (P.na || []).map(function (x) { var y = strip(x[1]); return '적용 불가 : ' + strip(x[0]) + ' = ' + y; });
         var chk = uniq(W.reduce(function (a, w) { return a.concat(w.chk || []); }, []));
         var vr = o.vr || [], vt = vr.length > 1 ? '<div class="bg-card"><h3>전제별 세액 비교</h3><table class="bg-st"><tbody>' + vr.map(function (q) { return '<tr><th scope="row" style="white-space:normal">' + esc(q[0]) + '<small>현행 유지 ' + esc(ek(q[1])) + ', 최소 세액 방안 = ' + esc(q[2].replace(/그대로 상속/, '전부 상속')) + '</small></th><td><b class="bg-v">' + esc(ek(q[3])) + '</b><br><small>' + (q[4] > 0.5 ? '감소액 ' + esc(ek(q[4])) : '감소액 0원') + '</small></td></tr>'; }).join('') + '</tbody></table><p class="bg-note">미확인 사항에 따른 세액 변동, 전문가용 탭에서 해당 항목 입력' + (o.vrN ? '<br>' + esc(o.vrN) : '') + '</p></div>' : '';
+        var RH = (function () { var S1 = rows.filter(function (w) { return !w.ref; }), b = S1.filter(function (w) { return Math.abs(w.total - best.total) >= 0.5; })[0], d = b ? b.total - best.total : 0, p = b && best.total ? d / best.total : 1; return b && p <= 0.01 ? { t: '세액 최소 방안 ' + lab(best) + ', 2순위와 차이 ' + won(d) + '(' + Math.round(p * 10000) / 100 + '%), 순위 판단 유보', w: '판단 유보, 2순위 = ' + lab(b) + ', 차이 ' + won(d) + '(' + Math.round(p * 10000) / 100 + '%, 1% 이내)' } : null; })();
         done({
-          hero: hero(cut ? '현행 유지 세액 최소' : '최소 세액 방안 = ' + lab(best), ['세액 합계', ek(best.total)], [cut ? '이전 방안 1순위와의 차이' : '현행 유지 대비 감소', cut ? (alt ? (alt.total - best.total < 0.5 ? '0원' : ek(alt.total - best.total)) : '해당 없음') : ek(sv)], '상속개시 ' + R.gy + '년 + 1일 후 기준, 이전 대상 ' + self.IT[it] + ' ' + ek(self.amt(A))),
+          hero: hero(RH ? RH.t : cut ? '현행 유지 세액 최소' : '최소 세액 방안 = ' + lab(best), ['세액 합계', ek(best.total)], [cut ? '이전 방안 1순위와의 차이' : '현행 유지 대비 감소', cut ? (alt ? (alt.total - best.total < 0.5 ? '0원' : ek(alt.total - best.total)) : '해당 없음') : ek(sv)], '상속개시 ' + R.gy + '년 + 1일 후 기준, 이전 대상 ' + self.IT[it] + ' ' + ek(self.amt(A))),
           three: [
-            ['최소 세액 방안', cut ? '현행 유지' + (alt ? ', 이전 방안 1순위 ' + lab(alt) + (alt.total - base.total < 0.5 ? ' = 세액 동일' : ' = 세액 ' + ek(alt.total - base.total) + ' 증가') : '') : lab(best) + (part != null ? ', 현재 ' + part + '% 이전, 잔여분 상속' : '')],
+            RH ? ['순위 결론', RH.w] : ['최소 세액 방안', cut ? '현행 유지' + (alt ? ', 이전 방안 1순위 ' + lab(alt) + (alt.total - base.total < 0.5 ? ' = 세액 동일' : ' = 세액 ' + ek(alt.total - base.total) + ' 증가') : '') : lab(best) + (part != null ? ', 현재 ' + part + '% 이전, 잔여분 상속' : '')],
             ['세액 증감', cut ? '현재 이전 시 세액 감소 없음' : '현행 유지 ' + ek(base.total) + ' → ' + ek(best.total) + ', ' + ek(sv) + ' 감소'],
             ['유의 사항', tip]
           ],
@@ -12513,8 +12523,8 @@ p.onclick=function(){go('pdf',p);};q.onclick=function(){go('pptx',q);};if(window
     e.innerHTML = '<h3>입력 조건</h3><table class="bg-st"><tbody>' + L.map(function (x) { return '<tr><th scope="row">' + esc(x[0]) + '</th><td style="white-space:normal">' + esc(x[1]) + '</td></tr>'; }).join('') + '</tbody></table><p class="bg-note">미입력 항목 = 기본값(하단 적용 전제)</p>';
   }
   function drawOut() {
-    if (!OUT) { $('bgHero').innerHTML = '<div class="bg-hero"><div class="bg-h0">' + esc(C.name) + '</div><div class="bg-hx">' + (BUSY ? '계산 중' : '입력 후 계산') + '</div></div>'; ['bgWhL', 'bgWhR', 'bgRest', 'bgBot'].forEach(function (i) { $(i).innerHTML = ''; }); band(); return; }
-    if (OUT.err) { $('bgHero').innerHTML = '<div class="bg-hero"><div class="bg-h0">' + esc(C.name) + '</div><div class="bg-hx">' + esc(OUT.err) + '</div></div>'; ['bgWhL', 'bgWhR', 'bgRest', 'bgBot'].forEach(function (i) { $(i).innerHTML = ''; }); band(); return; }
+    if (!OUT) { $('bgHero').innerHTML = '<div class="bg-hero"><div class="bg-h0" style="text-wrap:balance">' + esc(C.name) + '</div><div class="bg-hx">' + (BUSY ? '계산 중' : '입력 후 계산') + '</div></div>'; ['bgWhL', 'bgWhR', 'bgRest', 'bgBot'].forEach(function (i) { $(i).innerHTML = ''; }); band(); return; }
+    if (OUT.err) { $('bgHero').innerHTML = '<div class="bg-hero"><div class="bg-h0" style="text-wrap:balance">' + esc(C.name) + '</div><div class="bg-hx">' + esc(OUT.err) + '</div></div>'; ['bgWhL', 'bgWhR', 'bgRest', 'bgBot'].forEach(function (i) { $(i).innerHTML = ''; }); band(); return; }
     $('bgHero').innerHTML = OUT.hero; $('bgWhR').innerHTML = three(OUT) + asmCard(OUT); $('bgRest').innerHTML = OUT.bars; $('bgWhL').innerHTML = ''; $('bgBot').innerHTML = det(OUT); band(); pin();
   }
   function calc() {
@@ -16407,7 +16417,7 @@ window.__STRP = (function () { var SYM = {"✗":"×","ℹ":"※","└":"-","▶"
   var ENG = { fr: null, ok: false, err: '', wait: [] };
   /* 2026-12-26 : 그림판과 같은 엔진 하나 = 공개 /flow/geurim.html, 시험 주소(…/preview/) = preview/flow/geurim.html · ENGV = 필요한 엔진 판(그 전 판이면 계산하지 않고 안내) */
   var ENGV = 26;
-  function engUrl() { return window.SX_FLOW_URL || (/\/preview\//.test(location.pathname) ? 'flow/geurim.html' : '/flow/geurim.html') + '?v=6260ab71'; }
+  function engUrl() { return window.SX_FLOW_URL || (/\/preview\//.test(location.pathname) ? 'flow/geurim.html' : '/flow/geurim.html') + '?v=f4ab01af'; }
   function engStart() { if (ENG.fr) return; var f = d.createElement('iframe'); f.id = 'sxEng'; f.title = '계산 엔진'; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
     f.style.cssText = 'position:fixed;left:-20000px;top:0;width:1280px;height:900px;border:0;visibility:hidden;pointer-events:none'; f.src = engUrl(); d.body.appendChild(f); ENG.fr = f;
     var t0 = Date.now(), tick = function () { var w = null; try { w = f.contentWindow; } catch (e) {} var ok = false; try { ok = !!(w && w.__GM && w.__engineNote && w.HTX); if (w && w.__engineFail) { ENG.err = '계산 엔진 불러오기 실패, 인터넷 연결 확인 후 새로고침 필요'; var qf = ENG.wait; ENG.wait = []; qf.forEach(function (fn) { try { fn(); } catch (e) {} }); draw(); return; } } catch (e) { ENG.err = '계산 엔진 불러오기 실패'; }
@@ -16514,7 +16524,7 @@ window.__STRP = (function () { var SYM = {"✗":"×","ℹ":"※","└":"-","▶"
     else if (L.length || pastMiss()) h = '<div class="sx-miss" id="sxMissIn"><b>빠진 칸 ' + (L.length + (pastMiss() ? 1 : 0)) + '개 — 넣으면 더 정확해요</b><ul>' + (pastMiss() ? '<li>· ' + esc(pastMiss()) + '</li>' : '') + L.slice(0, 5).map(function (m) { return '<li>· ' + esc(m.t) + '<button type="button" data-sx="goMiss" data-aid="' + m.aid + '" data-key="' + m.key + '">넣으러 가기</button></li>'; }).join('') + (L.length > 5 ? '<li>· 그 밖 ' + (L.length - 5) + '개</li>' : '') + '</ul></div>';
     else h = '<div class="sx-miss ok" id="sxMissIn"><b>빠진 칸 없음 — 넣은 값으로 계산해요</b></div>';
     $('sxMiss').innerHTML = h; }
-  function hero(t, a, b, sub) { return '<div class="bg-h0">' + esc(t) + '</div><div class="bg-h1"><span>' + esc(a[0]) + ' <b>' + esc(a[1]) + '</b></span><span>' + esc(b[0]) + ' <b>' + esc(b[1]) + '</b></span></div><div class="bg-h2">' + esc(sub) + '</div>'; }
+  function hero(t, a, b, sub) { return '<div class="bg-h0" style="text-wrap:balance">' + esc(t) + '</div><div class="bg-h1"><span>' + esc(a[0]) + ' <b>' + esc(a[1]) + '</b></span><span>' + esc(b[0]) + ' <b>' + esc(b[1]) + '</b></span></div><div class="bg-h2">' + esc(sub) + '</div>'; }
   var PCOL = ['#1F3A68', '#2F7FD0', '#7FA3D6', '#4D6280', '#8E9DB6', '#3E68A6', '#BCD0EC', '#16294A', '#5B6FA8', '#C2372C'];
   function wayName(w) { return w.base ? '현행 유지(전부 상속)' : w.key === 'plan' ? '추천 조합' : w.name; }
   function perLab(p) { return p.base ? '현상유지' : p.key === 'plan' || p.lab === '이 플랜' ? '추천 조합' : p.lab; }
@@ -16539,7 +16549,9 @@ window.__STRP = (function () { var SYM = {"✗":"×","ℹ":"※","└":"-","▶"
     if (!R) { el.innerHTML = hero('상속세 절감 비교', ['세금 합계', '—'], ['현상유지보다', '—'], ENG.err || (B.length ? '위 「계산하려면 맞춰 주세요」를 먼저' : '계산 중…')); $('sxBars').innerHTML = '<h4>방법 순위</h4><div class="sx-fl"><div class="sx-empty">결과를 기다리는 중</div></div>'; $('sxCmp').innerHTML = ''; $('sxTy').innerHTML = '<h3>언제 상속되면 얼마나 차이 나나</h3><div class="sx-empty">결과를 기다리는 중</div>'; $('sxVs').innerHTML = ''; $('sxBot').innerHTML = ''; return; }
     var P = R.plan || {}, W = P.ways || [], kp = W.filter(function (w) { return w.base; })[0] || W[0], best = W.filter(function (w) { return w.key === P.bestKey; })[0] || W[0], gy = R.gy, cut = best === kp || best.base;
     var nx = W.filter(function (w) { return !w.base && !w.ref; })[0];
-    el.innerHTML = cut ? hero('그대로 상속(현상유지)이 세금이 가장 적어요', ['세금 합계', ek(kp.total)], ['다른 방법 1등과 차이', nx ? ek(nx.total - kp.total) + ' 많음' : '—'], gy + '년 + 1일 뒤 상속으로 보고 계산 · 넘길 재산 ' + (P.assets || []).join(', ') + ' · 지금 돌아가시면 ' + ek(R.kpi.t0))
+    var RH = (function () { var S1 = W.filter(function (w) { return !w.ref; }).sort(function (a, b) { return a.total - b.total; }), b = S1.filter(function (w) { return Math.abs(w.total - best.total) >= 0.5; })[0], d = b ? b.total - best.total : 0, p = b && best.total ? d / best.total : 1; return b && d > 0 && p <= 0.01 ? '세액 최소 방안 ' + wayName(best) + ', 2순위와 차이 ' + won(d) + '(' + Math.round(p * 10000) / 100 + '%), 순위 판단 유보' : null; })();
+    if (RH) el.innerHTML = hero(RH, ['세금 합계', ek(best.total)], [cut ? '다른 방법 1등과 차이' : '현상유지보다', cut ? (nx ? ek(nx.total - kp.total) + ' 많음' : '—') : ek(kp.total - best.total) + ' 줄어요'], (mixRows(P).length ? mixTxt(P) + ' · ' : '') + gy + '년 + 1일 뒤 상속으로 보고 계산 · 현상유지 ' + ek(kp.total) + ' · 지금 돌아가시면 ' + ek(R.kpi.t0) + '(상속세 + 상속 취득세)');
+    else el.innerHTML = cut ? hero('그대로 상속(현상유지)이 세금이 가장 적어요', ['세금 합계', ek(kp.total)], ['다른 방법 1등과 차이', nx ? ek(nx.total - kp.total) + ' 많음' : '—'], gy + '년 + 1일 뒤 상속으로 보고 계산 · 넘길 재산 ' + (P.assets || []).join(', ') + ' · 지금 돌아가시면 ' + ek(R.kpi.t0))
       : hero('최선안 · ' + wayName(best), ['세금 합계', ek(best.total)], ['현상유지보다', ek(kp.total - best.total) + ' 줄어요'], (mixRows(P).length ? mixTxt(P) + ' · ' : '') + gy + '년 + 1일 뒤 상속으로 보고 계산 · 현상유지 ' + ek(kp.total) + ' · 지금 돌아가시면 ' + ek(R.kpi.t0) + '(상속세 + 상속 취득세)');
     /* 방법마다 세금 합계 막대(초보 탭 bg-flow 와 같은 꼴) */
     var mx = Math.max.apply(null, W.map(function (w) { return w.total; }).concat([1]));
@@ -16668,6 +16680,9 @@ window.__STRP = (function () { var SYM = {"✗":"×","ℹ":"※","└":"-","▶"
     if (M.assets.some(function (a) { return (isRE(a.kind) || isST(a.kind)) && M.picks.indexOf(a.id) >= 0 && +a.ap === 0 && a.ap !== null && a.ap !== ''; })) ad('취득가액 미확인 재산', '취득가액 0원(양도소득세 최대 기준)');
     (function () { var z = (((R0.plan && R0.plan.ways)) || []).filter(function (w) { return w.capD; })[0], f = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; }; if (z) ad('수도권 소재 여부', '과밀억제권역 외 주택, 시가표준액 1억원 초과 2억원 이하 = 수도권 외 지역 전제 취득세 ' + f(z.acq) + ', 수도권 소재 시 ' + f(z.acq + z.capD) + '(지방세법 시행령 §28의2 1호 가목, 나목)'); })();
     if (RE.some(function (a) { return M.picks.indexOf(a.id) >= 0 && (+a.loan > 0 || +a.dep > 0); })) ad('부담부증여 채무분 취득세', '채무부담액 = 유상취득 세율, 시가인정액 − 채무부담액 = 증여취득 세율(지방세법 §7⑫, 채무 인수 사실 증명 전제)' + (function () { var z = ((R0.plan && R0.plan.ways) || []).filter(function (w) { return w.bdG > 0; })[0], f = function (v) { return Math.round(v).toLocaleString('ko-KR') + '원'; }; return z ? ', 부담부증여 취득세 ' + f(z.bdU) + ', 채무 인수 사실 미증명 시 증여취득 세액 ' + f(z.bdG) + (z.bdM ? ', 증여취득 의제(§7⑪4호 각 목 외의 부분 단서, 차액 3억원 또는 30% 이상) 적용 시 세액 동일. 의제 배제 근거 = 행정안전부 회신(2026. 5. 26.) 언론 보도, 회신 원문 미열람' : '') : ''; })()); if (RE.some(function (a) { return +a.loan > 0; })) ad('담보대출 이자', '연 4%, 증여자 부담(부담부증여 = 수증자 인수), 상속개시 시까지 잔액 유지'); if (RE.length && !RE.some(function (a) { return +a.rent > 0; })) ad('임대료', '없음');
+    ad('양도소득세 전자신고세액공제', '2만원 미반영(납세자 직접 전자신고 시 적용, 조특법 §104의8①)');
+    ad('건강보험료', '2027년 요율 기준 전 보유기간 적용, 소득 0원 구성원 = 재산세 과세표준 9억원 초과 시 피부양자 제외, 지역보험료 반영(국민건강보험법 §5②, §69⑤), 1세대 1주택 과세표준 = 공시가격의 60%(43~45% 특례 2026년분 한정, 지방세법 시행령 §109①2호)');
+    (function () { var m = Object.keys(recvMap()).filter(function (k) { var f = (X.fund || {})[k] || {}, p = P_(k); return p && live(p) && ageOf(p).a < 20 && !has(f.now) && !has(f.yr); }); if (m.length) ad('미성년 수증자 자금출처', m.map(pName).join(', ') + ' 자금출처 미입력 = 0원(20세 미만, 상증법 §45 재산 취득자금 증여추정), 유상이전 방안 순위 제외'); })();
     ad('증여자 연간 지출', R0.spendTxt || '세후 소득의 50%'); ad('저가양도 대가', '시가의 ' + (R0.low || 70) + '%'); if (people().some(function (p) { return live(p) && p.id !== 'me' && ageOf(p).est; })) ad('연령 미입력 구성원', '본인 ' + M.meAge + '세 기준 배우자 동일, 자녀 −30세, 손자녀 −60세');
     ad('세액 합계의 범위', '이전 시 세액 + 상속세, 상속 취득세 + ' + gy + '년간 보유세, 종합소득세, 건강보험료, 명목 합산(현재가치 할인 미적용)');
     ad('수증자의 장래 양도', '세액 합계 미반영, 수증자 취득가액 = 이전 당시 시가(상속 시 상속개시 당시 시가), 증여 후 10년 이내 양도 시 이월과세(소득세법 §97의2)'); if (live(P_('sp'))) ad('2차 상속', '배우자 상속재산의 2차 상속세 미반영');
