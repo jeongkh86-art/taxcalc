@@ -2175,15 +2175,18 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   }
   /* 임대소득 : 월세 + 간주임대료(상가 등 · 보증금 − 건물분 기준시가) × 정기예금이자율 − 대출이자 − 보유세 */
   function rentL(L, ex) {
-    var nh = L.filter(function (x) { return x.r && isHouse(x.a); }).length + (ex || 0), cash = 0, deem = 0, intr = 0, taxable = 0, RL = [];
+    var nh = L.filter(function (x) { return x.r && isHouse(x.a); }).length + (ex || 0), cash = 0, deem = 0, intr = 0, taxable = 0, RL = [], hG = 0, hN = 0, hDep = 0, hiN = L.filter(function (x) { return x.r && isHouse(x.a) && pubOf(x.a) * E8 > 12 * E8; }).length;   /* hG = 주택임대 총수입금액, hN = 주택분 과세소득(보유세 차감 전) */
     L.forEach(function (x) {
       var a = x.a, i = (+a.loan || 0) * E8 * (x.d || 0) * IR; intr += i; if (!x.r) return;
       var rent = (+a.rent || 0) * 12 * 1e4 * x.r; if (!rent && !(+a.dep)) return; cash += rent;
       if (isHouse(a) && nh === 1 && pubOf(a) * E8 <= 12 * E8) return;
       var dm = isHouse(a) || !isRE(a.t) ? 0 : Math.max(0, (+a.dep || 0) * E8 * x.r - (a.t === 'land' ? 0 : pubOf(a) * 0.3 * E8 * x.r)) * DR;
-      deem += dm; taxable += rent + dm - i; RL.push(x);
+      deem += dm; taxable += rent + dm - i; RL.push(x); if (isHouse(a)) { hG += rent; hN += rent - i; hDep += (+a.dep || 0) * E8 * x.r; }
     });
-    return { cash: cash, deem: deem, intr: intr, taxable: taxable, RL: RL };
+    /* 주택 간주임대료(소득세법 §25①1호, 영 §53③) = (보증금 합계 − 3억원) × 60% × 정기예금이자율 : 3주택 이상 보증금 3억원 초과, 기준시가 12억원 초과 2주택 보증금 12억원 초과(2026년 이후) · 전용면적 미입력 → 소형주택(40㎡ 이하, 기준시가 2억원 이하) 제외 미적용 */
+    var hDm = (nh >= 3 && hDep > 3 * E8) || (nh === 2 && hiN === 2 && hDep > 12 * E8) ? (hDep - 3 * E8) * 0.6 * DR : 0;
+    deem += hDm; taxable += hDm; hG += hDm; hN += hDm;
+    return { cash: cash, deem: deem, hDeem: hDm, hDep: hDep, hG: hG, hN: hN, intr: intr, taxable: taxable, RL: RL };
   }
   /* 종합소득세(산출세액 · 지방소득세 포함) — 근로소득공제·연금소득공제·기본공제(본인) · 금융소득 2천만원 넘으면 종합과세(비교과세) */
   var RT = [[1400, .06, 0], [5000, .15, 126], [8800, .24, 576], [15000, .35, 1544], [30000, .38, 1994], [50000, .40, 2594], [100000, .42, 3594], [Infinity, .45, 6594]];
@@ -2210,11 +2213,19 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
   function dfW(id) { if (/^(me|sp|fa|mo)$/.test(id) || isCorpId(id) || id === GV()) return 0; var a = null; try { a = ageOf(id); } catch (e) {} return a != null && a < 20 ? 0 : 1e8; }
   function PS(id, o) {
     var L = lst(id, o), I = S.inc[id] || {}, w = (I.wage == null || I.wage === '') && dfW(id) ? dfW(id) : (+I.wage || 0) * 1e4, b = (+I.bus || 0) * 1e4, pn = (+I.pen || 0) * 1e4, fi = (+I.fin || 0) * 1e4, ot = (+I.oth || 0) * 1e4, ex = hcO(id), age = ageOf(id);
-    var exH = ex + spX(id), H = holdL(L, '개인', age, exH), R = rentL(L, exH), Hr = R.RL.length ? holdL(R.RL, '개인', age, exH).total : 0, rb = Math.max(0, R.taxable - Hr);
-    var X = { wage: w, bus: b + rb, pen: pn, fin: fi, oth: ot }, T = itax(X), hi = nhis(X, L, ex), mv = 0, pub = 0, debt = 0;
+    var exH = ex + spX(id), H = holdL(L, '개인', age, exH), R = rentL(L, exH), Hr = R.RL.length ? holdL(R.RL, '개인', age, exH).total : 0, rb = Math.max(0, R.taxable - Hr), rbs = 0;
+    var X = { wage: w, bus: b + rb, pen: pn, fin: fi, oth: ot }, T = itax(X), XH = X;
+    /* 주택임대 총수입금액 2천만원 이하 = 분리과세(소득세법 §14③7호, §64의2 · 필요경비율 50%, 다른 종합소득금액 2천만원 이하 시 200만원 공제, 14%)와 종합과세 중 적은 세액 · 미등록 임대 기준 */
+    if (R.hG > 0 && R.hG <= 2e7) {
+      var RN = R.RL.filter(function (x) { return !isHouse(x.a); }), rn = Math.max(0, R.taxable - R.hN - (RN.length ? holdL(RN, '개인', age, exH).total : 0)), XS = Object.assign({}, X, { bus: b + rn }), TS = itax(XS),
+        oi = Math.max(0, w - wageDed(w)) + Math.max(0, pn - penDed(pn)) + b + rn + (ot > 3e6 ? ot : 0) + (fi > 2e7 ? fi : 0), si = Math.max(0, R.hG * 0.5 - (oi <= 2e7 ? 2e6 : 0)), sn = Math.round(si * 0.14), sv = Math.round(sn * 1.1);
+      if (TS.total + sv < T.total) { var cT = T.total; T = Object.assign({}, TS, { nat: TS.nat + sn, total: TS.total + sv, rentSep: { gross: R.hG, inc: si, tax: sv, comp: cT } }); rb = rn; rbs = si; X = XS; XH = Object.assign({}, XS, { bus: b + rn + si }); }
+      else T.rentSep = { gross: R.hG, inc: si, tax: 0, sepTot: TS.total + sv, comp: T.total };
+    }
+    var hi = nhis(XH, L, ex), mv = 0, pub = 0, debt = 0;
     L.forEach(function (x) { mv += valOf(x.a) * E8 * x.r; if (isRE(x.a.t)) pub += pubOf(x.a) * E8 * x.r; debt += debtOf(x.a) * E8 * (x.d || 0); });
     var gross = w + b + pn + fi + ot + R.cash, after = gross - T.total - H.total - (hi || 0) - R.intr;
-    return { L: L, mv: mv, pub: pub, debt: debt, H: H, R: R, rb: rb, T: T, hi: hi, gross: gross, after: after, taxes: T.total + H.total + (hi || 0), inc: w + b + pn + fi + ot };
+    return { L: L, mv: mv, pub: pub, debt: debt, H: H, R: R, rb: rb, rbs: rbs, T: T, hi: hi, gross: gross, after: after, taxes: T.total + H.total + (hi || 0), inc: w + b + pn + fi + ot };
   }
   function spendOf(after) { var sp = S.spend || {}; if (sp.amt != null && sp.amt !== '') return Math.min(Math.max(0, after), +sp.amt * 1e4); return Math.max(0, after) * (sp.pct != null ? +sp.pct : 50) / 100; }
   function saveY(ps) { return ps.after - spendOf(ps.after); }
@@ -2300,16 +2311,18 @@ html body #pkRoot .pv-per td .pv-pv{min-width:0!important}
     if (!ENG) return '';
     var L = people().filter(function (p) { var I = S.inc[p.id] || {}; return S.assets.some(function (a) { return sh(a, p.id); }) || (+I.wage || +I.bus || +I.pen || +I.fin || +I.oth); });
     if (!L.length) return '';
-    var Tt = { mv: 0, pub: 0, debt: 0, prop: 0, jbs: 0, inc: 0, it: 0, hi: 0, af: 0 };
+    var Tt = { mv: 0, pub: 0, debt: 0, prop: 0, jbs: 0, inc: 0, it: 0, hi: 0, af: 0 }, RSN = [];
     var rows = L.map(function (p) {
-      var x = PS(p.id); Tt.mv += x.mv; Tt.pub += x.pub; Tt.debt += x.debt; Tt.prop += x.H.prop; Tt.jbs += x.H.jbs; Tt.inc += x.inc + x.rb; Tt.it += x.T.total; Tt.hi += x.hi || 0; Tt.af += x.after;
+      var x = PS(p.id); Tt.mv += x.mv; Tt.pub += x.pub; Tt.debt += x.debt; Tt.prop += x.H.prop; Tt.jbs += x.H.jbs; Tt.inc += x.inc + x.rb + x.rbs; Tt.it += x.T.total; Tt.hi += x.hi || 0; Tt.af += x.after;
       var inc = x.inc + x.rb, det = [];
-      var I = S.inc[p.id] || {}; if (+I.wage) det.push('근로 ' + W(I.wage * 1e4)); if (+I.bus) det.push('사업 ' + W(I.bus * 1e4)); if (+I.pen) det.push('연금 ' + W(I.pen * 1e4)); if (+I.fin) det.push('이자·배당 ' + W(I.fin * 1e4)); if (+I.oth) det.push('기타 ' + W(I.oth * 1e4)); if (x.R.cash) det.push('임대 ' + W(x.R.cash) + (x.R.deem ? ' + 간주임대료 ' + W(x.R.deem) : ''));
+      var I = S.inc[p.id] || {}; if (+I.wage) det.push('근로 ' + W(I.wage * 1e4)); if (+I.bus) det.push('사업 ' + W(I.bus * 1e4)); if (+I.pen) det.push('연금 ' + W(I.pen * 1e4)); if (+I.fin) det.push('이자·배당 ' + W(I.fin * 1e4)); if (+I.oth) det.push('기타 ' + W(I.oth * 1e4)); if (x.R.cash) det.push('임대 ' + W(x.R.cash) + (x.R.deem ? ' + 간주임대료 ' + W(x.R.deem) : '')); else if (x.R.deem) det.push('간주임대료 ' + W(x.R.deem));
+      var rz = x.T.rentSep; if (rz && rz.tax) RSN.push(p.n + ' 주택임대 총수입금액 ' + W(rz.gross) + (x.R.hDeem ? '(간주임대료 ' + W(x.R.hDeem) + ' 포함)' : '') + ' = 분리과세 ' + W(rz.tax) + ', 종합소득세 합계 ' + W(x.T.total) + ' < 종합과세 시 ' + W(rz.comp)); else if (rz) RSN.push(p.n + ' 주택임대 총수입금액 ' + W(rz.gross) + ' = 종합과세(' + W(rz.comp) + ' ≤ 분리과세 시 ' + W(rz.sepTot) + ')'); else if (x.R.hDeem) RSN.push(p.n + ' 주택 간주임대료 ' + W(x.R.hDeem) + ' 산입, 총수입금액 2천만원 초과 = 종합과세');
       return '<tr class="pv-pr' + (p.id === GV() ? ' gv' : '') + '" data-ppe="' + p.id + '"><td class="pv-pk"><input type="radio" name="pvGiver" data-giver="' + p.id + '"' + (p.id === GV() ? ' checked' : '') + ' aria-label="' + esc(p.n) + ' 증여자로 지정"></td><th scope="row"><b>' + esc(p.n) + '</b><span class="pv-ract"><button type="button" class="pv-edit" aria-label="' + esc(p.n) + ' 수정">✎ 수정</button></span></th><td><b>' + W(x.mv - x.debt) + '</b></td>' + c2(W(x.H.prop), x.H.jbs ? W(x.H.jbs) : '0원') + c2(x.inc || x.R.cash ? W(x.inc + x.R.cash) : '—', '<b>' + (x.gross ? W(x.after) : '—') + '</b>').replace('<td class="pv-2l">', '<td class="pv-2l" title="' + esc(det.join(' · ')) + '">') + c2(x.T.total ? W(x.T.total) : '—', x.hi == null ? '—' : W(x.hi) + '<i class="pv-t">' + (+(S.inc[p.id] || {}).wage ? '직장' : '지역') + '</i>') + '</tr>';
     }).join('');
     var me = PS(GV()), sv = saveY(me);
     var h = '<div class="gm-h pv-h2" style="margin-top:22px">사람별 소득·세금 <small class="pv-hs">행 클릭 = 수정 · ○ = 증여자</small></div>';
     h += '<div class="pv-tw"><table class="pv-mt pv-pp pv-mx"><thead><tr><th scope="col" class="pv-pk"><span>증여자</span></th><th scope="col">사람</th><th scope="col">순자산</th>' + h2('재산세 등', '종부세 등') + h2('연 소득', '세후 소득') + h2('종합소득세', '건강보험료') + '</tr></thead><tbody>' + rows + '</tbody><tfoot><tr class="pv-tot"><td></td><th scope="row">합계</th><td><b>' + W(Tt.mv - Tt.debt) + '</b></td>' + c2('<b>' + W(Tt.prop) + '</b>', '<b>' + W(Tt.jbs) + '</b>') + c2('<b>' + W(Tt.inc) + '</b>', '<b>' + W(Tt.af) + '</b>') + c2('<b>' + W(Tt.it) + '</b>', '<b>' + W(Tt.hi) + '</b>') + '</tr></tfoot></table></div>';
+    if (RSN.length) h += '<div class="pv-flow"><b>주택임대소득 과세방법</b> ' + esc(RSN.join(' / ')) + (/분리과세/.test(RSN.join('')) ? ' · 필요경비율 50%, 다른 종합소득금액 2천만원 이하 시 200만원 공제, 14%(소득세법 §64의2, 미등록 임대 기준)' : '(소득세법 §14③7호)') + '</div>';
     h += '<div class="pv-flow"><b>' + esc(gnm()) + ' 연간 현금흐름</b> 세후 소득 ' + W(me.after) + ' − 생활비 ' + W(spendOf(me.after)) + ' <button type="button" class="pv-lowb" id="pvSpend">' + esc(spendTxt()) + '</button>' + (spendEst() ? '<i class="pv-mk">추정</i>' : '') + ' = 순저축 <b>연 ' + W(sv) + '</b> → ' + GY + '년 ' + W(sv * GY) + ' 상속재산 가산</div>';
     h += '<div class="pv-flow pv-dedl"><b>' + esc(gnm()) + ' 상속공제·채무 기준</b> ' + esc(dedTxt()) + ' <button type="button" class="pv-lowb" id="pvDedB">변경</button></div>';
     return h;

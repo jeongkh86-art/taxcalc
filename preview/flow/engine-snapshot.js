@@ -3168,14 +3168,15 @@ var HTX = (function () {
         var myInc = (M.items[0] && M.items[0].income) || 0, relInc = Math.min(myInc, tI.reduce(function (s, x) { return s + Math.min(+x.part, myInc); }, 0));
         var nonRel = Math.max(0, (M.sumInc || 0) - relInc), Cm = Math.max(0, (M.sumDed || 0) - nonRel), redM = 0;
         tI.forEach(function (x) { var p = Math.min(+x.part, myInc), Ci = relInc > 0 ? Math.floor(Cm * p / relInc) : 0; x.redMulti = M.sumBase > 0 ? Math.floor(M.nat * Math.max(0, p - Ci) / M.sumBase * x.rate / 100) : 0; redM += x.redMulti; });
-        redM = Math.min(redM, M.nat);
+        var cutM = 0; (RL.caps0 || []).forEach(function (k) { var L = Math.max(0, (+k.lim || 0) - (+k.used || 0)), T = tI.filter(function (x) { return (x.g || []).some(function (g) { return k.on.indexOf(g) >= 0; }); }), ov = T.reduce(function (s, x) { return s + x.redMulti; }, 0) - L; if (!(ov > 0)) return; cutM += ov; T.slice().reverse().forEach(function (x) { var d = Math.min(x.redMulti, ov); x.redMulti -= d; ov -= d; }); });
+        redM = Math.min(tI.reduce(function (s, x) { return s + x.redMulti; }, 0), M.nat);
         M.red = redM; M.nong = tI.reduce(function (s, x) { return s + (x.nongFree ? 0 : Math.floor((x.redMulti || 0) * 20 / 100)); }, 0);
         M.efile = I.efile ? Math.min(R.efile, Math.max(0, M.nat - redM)) : 0; M.natPay = M.nat - redM - M.efile;
         var lmM = I.relief.locMode || YS.locDefault(I.saleDate), loc0 = Math.floor(M.nat / 10);
         M.locRed = lmM === 'law' ? Math.floor(redM / 10) : 0; M.loc = lmM === 'same' ? (M.nat > 0 ? Math.floor(loc0 * (M.nat - redM) / M.nat) : 0) : Math.max(0, loc0 - M.locRed);
         M.total = M.natPay + M.loc; M.split = splitPay(M.natPay);
         F.push('같은 해 합산 + 감면(§90①) : 합산 산출세액 ' + won0(M.nat) + ' × (감면소득 ' + won0(relInc) + (Cm ? ' − 기본공제 몫 ' + won0(Cm) : '') + ') ÷ 합산 과세표준 ' + won0(M.sumBase) + ' × 감면율 → 감면 ' + won0(redM) + ' · 지방소득세 감면 ' + won0(M.locRed) + ' → 합산 납부 ' + won0(M.total));
-        if (tI.some(function (x) { return x.capHit || x.capCut; })) CK.push('같은 해 합산 + 감면 : 감면 종합한도(조특법 §133)는 단독 계산 기준으로만 봄 — 합산 감면에 한도 다시 확인 [확인 필요]');
+        if (tI.some(function (x) { return x.capHit || x.capCut; })) CK.push('같은 해 합산 + 감면 : 감면 종합한도(조특법 §133) = 합산 감면세액 기준 적용' + (cutM ? ', 한도 초과 ' + won0(cutM) + ' 배제' : ''));
         CK.push('같은 해 여러 건 비교과세(§104⑤) : 감면 뒤 세액으로 다시 견주는 것은 합산 산출세액(큰 쪽)에 감면을 뺀 값으로 봄 [확인 필요]');
       } else if (o.multi && RL) CK.push('같은 해 여러 건 + 감면(소득 차감·과세이연·비과세) : 합산 표엔 감면 미반영 [확인 필요]');
     }
@@ -3966,7 +3967,7 @@ var ACQ = (function () {
   function sumRate(o) {
     o = o || {};
     var r = calc({ kind: o.kind || 'land', cause: o.cause || 'buy', owner: o.owner || 'person', metro: o.metro || '', hqLand: !!o.hqLand, adj: !!o.adj, std: o.std || 0,
-      area: o.area || 0, nH: o.nH || 0, price: o.price || 1000000000, date: o.date || '2026-01-01' });
+      area: o.area || 0, nH: o.nH || 0, price: o.price || 1000000000, date: o.date || '2026-01-01', cap: o.cap, corpNew: !!o.corpNew });
     if (r.err) throw new Error('ACQ.sumRate: ' + r.err.join(', '));
     var D = 100 * P;
     return { sum: r.sumRate / D, main: r.rate / D, edu: r.eRate / D, nong: r.nRate / D };
@@ -5644,7 +5645,7 @@ var IGTC = (function () {
     if (!(used13 > 0)) used13 = 0;
     var total = Math.max(0, grossIncome - used13);
     var st = C.steps(total, year ? { small: !!small, year: year } : { small: !!small });
-    var ap = (total > 0 && grossIncome > 0) ? Math.min(1, taxable / grossIncome) : 0;
+    var ap = (total > 0 && grossIncome > 0) ? Math.min(1, base / grossIncome) : 0;
     return { offset18: offset18, taxable: taxable, grossIncome: grossIncome, lossUsed13: used13, lossCapRate: capRate, totalIncome: total,
       steps: st.steps, subtotal: st.subtotal, withLocal: st.withLocal, apportion: ap, national: st.subtotal * ap, nationalWithLocal: st.withLocal * ap };
   }
@@ -6147,10 +6148,13 @@ var FLOW = (function () {
       if (S.rent) {
         var RT = 0; SH.forEach(function (h) { var x = S.rent * h.sh; if (x > 0) RT += S.rentT != null ? fl(x * S.rentT) : (function () { var b = Math.floor(CGT.basicTax(x).tax + 1e-6); return b + Math.floor(b * 0.1 + 1e-6); })(); });
         rn = rd((S.rent - RT) * S.M);
-        st.push({ id: 'rentH', tax: '임대 순수입', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: 0, info: true, lines: ['연 순수입 ' + eok(S.rent) + ' − 소득세 ' + eok(RT) + (S.rentT != null ? '(' + Math.round(S.rentT * 1000) / 10 + '%)' : '(상속인별 귀속분 × 기본세율, 지방소득세 포함 · 소득세법 §55)') + ' = ' + eok(S.rent - RT), '× ' + S.M + '년 = ' + eok(rn) + ' → 가족 순재산에만 가산(양도대금 운용수익률도 세후 기준으로 세액 합계 제외)'], rn: rn, rt: RT });
+        st.push({ id: 'rentH', tax: '임대 순수입', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: 0, info: true, lines: ['연 순수입 ' + eok(S.rent) + ' − 소득세 ' + eok(RT) + (S.rentT != null ? '(' + Math.round(S.rentT * 1000) / 10 + '%)' : '(상속인별 귀속분 × 기본세율, 지방소득세 포함 · 소득세법 §55)') + ' = ' + eok(S.rent - RT), '× ' + S.M + '년 = ' + eok(rn) + (S.r > 0 && S.M > 1 ? ' + 운용수익(연 ' + (Math.round(S.r * 1000) / 10) + '%)' : '') + ' → 가족 순재산에만 가산(양도대금 운용수익률도 세후 기준으로 세액 합계 제외)'], rn: rn, rt: RT });
       }
-      if (dB) st.push({ id: 'debtH', tax: '채무 상환', who: '상속인', when: S.T2, amt: 0, info: true, lines: ['승계 채무 ' + eok(dB) + ' → 가족 순재산에서 차감' + (S.rent ? '' : ' · 두 이전 시점 사이 이자 미반영')] });
-      keep = V2 - sc2 - cg - inA - hs + S.other - ih.amt - dB + rn;
+      var cy = function (y) { var a = 0, m = Math.floor(S.M + 1e-9), f = S.M - m; for (var i = 1; i <= m; i++) a += Math.pow(1 + S.r, S.M - i) * y; return rd(a + f * y); };
+      var LR = 0.045, li = S.dL > 0 && !S.rent ? fl(S.dL * LR) : 0, liT = rd(li * S.M), opT = grow(ih.amt + inA, S.r, S.M) - (ih.amt + inA), opH = hRows.reduce(function (a, x) { return a + grow(x.amt, S.r, Math.max(0, yrsBetween(x.d, S.T2))) - x.amt; }, 0), opL = li ? cy(li) - liT : 0, opR = S.rent && rn ? cy(S.rent - RT) - rn : 0, opp = rd(opT + opH + opL);
+      if (S.M > 0) st.push({ id: 'oppH', tax: '납부세액 환산', who: '상속인', when: S.T1 + ' ~ ' + S.T2, amt: 0, info: true, opp: opp, li: liT, lines: ['상속세, 상속 취득세 ' + eok(ih.amt + inA) + ' × 연 ' + (Math.round(S.r * 1000) / 10) + '%(세후) ' + S.M + '년 = 운용수익 상당액 ' + eok(opT) + (opH ? ' · 보유세분 ' + eok(opH) : ''), li ? '해당 부동산 대출 ' + eok(S.dL) + ' × 연 4.5%(가정) × ' + S.M + '년 = 이자 ' + eok(liT) + ' · 연간 임대 순수입 입력 시 입력값의 이자 적용' : '', '합계 ' + eok(opp + liT) + ' → 가족 순재산에서만 차감(① 양도대금 운용수익과 동일 기준, 세액 합계 제외)'].filter(Boolean) });
+      if (dB) st.push({ id: 'debtH', tax: '채무 상환', who: '상속인', when: S.T2, amt: 0, info: true, lines: ['승계 채무 ' + eok(dB) + ' → 가족 순재산에서 차감' + (li ? ' · 두 이전 시점 사이 대출이자 = 「납부세액 환산」 단계 반영' : '')] });
+      keep = V2 - sc2 - cg - inA - hs + S.other - ih.amt - dB + rn - opp - liT + rd(opR);
     }
     var total = st.reduce(function (s, x) { return s + (x.info ? 0 : x.amt); }, 0);
     return { first: first, steps: st, total: total, keep: keep, V1: V1, V2: V2 };
