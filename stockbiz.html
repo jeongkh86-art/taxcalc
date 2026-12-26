@@ -16920,7 +16920,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     } else if (hasMode) {
       F('MODE', '주택 중과 판정(무상)', I.divSplit ? '"' + MD.std + '"' : 'IF(AND({ADJ}="예",{STD}>={$GIFTHEAVY},OR({DONORONE}<>"예",{CORP}="예")),"' + MD.h12 + '","' + MD.std + '")', MD[o.mode], { fmt: 't', law: '지방세법 §13의2②, 영 §28의6' });
     }
-    if (hasSp) F('SP15', '세율 특례(− 중과기준세율)', I.divSplit ? '"예"' : house ? 'IF({INHNONE}="예","예","아니요")' : 'IF(AND({FARM}="예",{SELFFARM}="예"),"예","아니요")', YN(o.sp15), { fmt: 't', law: '지방세법 §15①2호, 6호' });
+    if (hasSp) F('SP15', '세율 특례(− 중과기준세율)', I.divSplit ? '"예"' : house ? (hasLux ? 'IF(AND({INHNONE}="예",{LUX}<>"예"),"예","아니요")' : 'IF({INHNONE}="예","예","아니요")') : 'IF(AND({FARM}="예",{SELFFARM}="예"),"예","아니요")', YN(o.sp15), { fmt: 't', law: '지방세법 §15①2호, 6호' });
     if (hasMetro) {
       if (house) F('METRO', '과밀억제권역 법인 중과', 'IF(AND(' + (hasMode ? '{MODE}="' + MD.std + '"' : '1=1') + ',OR({CORPNEW}="예",{METROIN}="' + MT.est + '",{METROIN}="' + MT.both + '")),"' + MT.est + '","' + MT[''] + '")', MT[o.metro || ''], { fmt: 't', law: '지방세법 §13②' });
       else F('METRO', '과밀억제권역 법인 중과', c === 'new' ? '{METROIN}' : 'IF({HQLAND}="예",{METROIN},IF({METROIN}="' + MT.both + '","' + MT.est + '",IF({METROIN}="' + MT.hq + '","' + MT[''] + '",{METROIN})))', MT[o.metro || ''], { fmt: 't', law: '지방세법 §13①②⑥ · 조심 2020지0532' });
@@ -16928,8 +16928,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     function rateF(s, hs) {
       var core = hasSp ? 'IF({SP15}="예",' + s + '-{$BASE},' + s + ')' : s;
       if (hasMode) core = 'IF({MODE}="' + MD.h8 + '",' + hs + '+{$H8ADD},IF({MODE}="' + MD.h12 + '",' + hs + '+{$H12ADD},' + core + '))';
-      if (hasMetro) core = 'IF({METRO}="' + MT.hq + '",' + s + '+{$HQADD},IF({METRO}="' + MT.est + '",{$METROMUL}*' + s + '-{$ESTSUB},IF({METRO}="' + MT.both + '",{$METROMUL}*' + s + ',' + core + ')))';
-      if (hasLux) core = core + '+IF({LUX}="예",{$LUXADD},0)';
+      if (hasMetro) core = 'IF({METRO}="' + MT.hq + '",' + s + (hasLux ? '+IF({LUX}="예",0,{$HQADD})' : '+{$HQADD}') + ',IF({METRO}="' + MT.est + '",{$METROMUL}*' + s + '-{$ESTSUB},IF({METRO}="' + MT.both + '",{$METROMUL}*' + s + ',' + core + ')))';
+      if (hasLux) core = '(' + core + ')+IF({LUX}="예",' + (hasMetro ? 'IF({METRO}="' + MT.both + '",{$BASE}*2,{$LUXADD})' : '{$LUXADD}') + ',0)';
       return core;
     }
     F('RATE', '적용 세율(취득세)', rateF('{S}', '{$HEAVYSTD}'), rt(o.rate), { fmt: 'r', law: '지방세법 §11, §13, §13의2, §15', d: (o.why || []).join(' → ') });
@@ -17095,14 +17095,19 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     var kdOf = function (k) { var m = /^f(\d+)$/.exec(k), h = /^h(\d+)$/.exec(k); return { n: GN[k] || k, flat: m ? +m[1] : 0, add: h ? +h[1] : k === 'nb' ? 10 : (k === 'nb20' || k === 'nbR') ? 20 : 0 }; };
     return M.block(id, label, function (b) {
       var left = '{$' + P + 'BD}', m2 = [];
+      /* 양도차손 통산(소득세법 §102②, 시행령 §167의2①) */
+      var LS = its.map(function (x, j) { var v = (MM.items || [])[j]; return v && v.income0 < 0 ? -v.income0 : 0; }), LG = LS.some(function (v) { return v > 0; });
+      LS.forEach(function (v, j) { if (!(v > 0)) return; var q = function (k) { return '{' + its[j].id + ':' + k + '}'; }, g0 = -((((MM.items || [])[j] || {}).gain0) || 0);
+        b.F('X' + (j + 1), (j + 1) + '. ' + its[j].n + ' 양도차손(통산 대상)', g0 && g0 !== v ? 'INT(-' + q('G') + '*(' + q('W') + '-{$YHP})/' + q('W') + ')' : 'MAX(0,-' + q('G') + ')', v, { law: '소득세법 §102②' }); });
+      var LC = function (j) { return LS.map(function (v, i) { return v > 0 && i !== j ? '-{X' + (i + 1) + '}' : ''; }).join(''); };
       its.forEach(function (x, j) { var n = j + 1, q = function (k) { return '{' + x.id + ':' + k + '}'; };
         b.F('K' + n, n + '. ' + x.n + ' — 고른 세율 종류', 'IF(AND(' + q('FLAT') + '>0,' + q('NF') + '=' + q('NAT') + '),"f"&' + q('FLAT') + ',IF(AND(' + q('BEX') + '="예",' + q('NBS') + '=' + q('NAT') + '),IF(' + q('ADD') + '=0,"b",IF(' + q('HVON') + '="예","h"&' + q('ADD') + ',IF(' + q('ADD') + '=10,"nb","nbR"))),"f70"))', null, { fmt: 't', law: '소득세법 §104⑤' });
-        b.F('I' + n, '  양도소득금액', 'MAX(0,' + q('INC') + ')', null, { law: '소득세법 §95①' });
+        b.F('I' + n, '  양도소득금액', 'MAX(0,' + q('INC') + LC(j) + ')', null, { law: LC(j) ? '소득세법 §95①, §102②' : '소득세법 §95①' });
         b.F('D' + n, '  기본공제(앞 건부터 남은 한도 · 연 1회)', 'IF(' + q('DEDY') + '="예",MIN(' + left + ',{I' + n + '}),0)', null, { law: '소득세법 §103①②' }); left = left + '-{D' + n + '}';
         b.F('B' + n, '  과세표준', '{I' + n + '}-{D' + n + '}', null, { law: '소득세법 §92②' }); });
       b.F('SB', '과세표준 합계', its.map(function (x, j) { return '{B' + (j + 1) + '}'; }).join('+'), MM.sumBase, { law: '소득세법 §92②' });
       b.F('M1', '① 합계 과세표준 × 기본세율', 'IF({SB}<=0,0,INT(({SB}*' + sel('{SB}', 'R') + '-' + sel('{SB}', 'D') + '*100)/100))', MM.m1, { law: '소득세법 §104⑤1호' });
-      (MM.groups || []).forEach(function (g, gi) { var kd = kdOf(g.k), gb = its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{B' + (j + 1) + '},0)'; }).join('+');
+      (MM.groups || []).filter(function (g) { return !(LG && !(g.base > 0)); }).forEach(function (g, gi) { var kd = kdOf(g.k), gb = its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{B' + (j + 1) + '},0)'; }).join('+');
         b.F('GB' + gi, '  그룹 「' + kd.n + '」 과세표준', gb, g.base, {});
         if (kd.flat) b.F('GR' + gi, '  그룹 「' + kd.n + '」 세율(%)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':FLAT},0)'; }).join(',') + ')', kd.flat, { fmt: 'n' });
         else b.F('GR' + gi, '  그룹 「' + kd.n + '」 가산세율(%p)', 'MAX(' + its.map(function (x, j) { return 'IF({K' + (j + 1) + '}="' + g.k + '",{' + x.id + ':ADD},0)'; }).join(',') + ')', kd.add, { fmt: 'n' });
