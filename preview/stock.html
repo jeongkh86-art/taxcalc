@@ -11647,7 +11647,7 @@ if (__SEV_NODE) {
     G.md = sel === 'prop' ? 'prop' : sel === 'man' ? (d > 0 ? 'man' : 'prop') : sel === 'tre' && d > 0 ? 'tre' : G.auto;
     if (G.md === 'prop') { var big = null, c = 0; L.forEach(function (x) { x.shares = Math.round(shgN(x.shares) * tot / s); c += x.shares; if (!big || x.shares > big.shares) big = x; }); if (big) big.shares += tot - c; }
     else if (G.md === 'tre') { var T = L.filter(function (x) { return x.isTreasury; })[0]; if (T) T.shares = shgN(T.shares) + d; else L.push({ name: '자기주식', type: '자기주식', shares: d, isTreasury: true, isCorp: false, related: false, est: true }); }
-    else L.push({ name: '기타 주주', type: '기타', shares: d, isTreasury: false, isCorp: false, related: false, est: true });
+    else L.push({ name: '기타 주주', type: '기타', shares: d, isTreasury: false, isCorp: false, related: false, est: true, rest: true });
     L.forEach(function (x) { x.ratio = Math.round(shgN(x.shares) / tot * 10000) / 100; sum += shgN(x.shares); if (x.isTreasury) ts += shgN(x.shares); else if (!x.est && shgN(x.shares) > top) top = shgN(x.shares); });
     m.sharesFromShareholders = sum; m.treasuryShares = ts || null; m.treasuryRatio = ts ? Math.round(ts / tot * 10000) / 100 : null;
     if (G.md === 'tre') m.treasurySource = '발행주식총수와 주주현황 주식수 합계의 차이(자기주식 ' + (G.sel === 'tre' ? '적용' : '추정') + ')';
@@ -15614,7 +15614,8 @@ var SEV = (function () {
     var lastOf = function (k) { var v = D[k] && D[k].values; if (!v) return null; for (var i = v.length - 1; i >= 0; i--) if (v[i]) return v[i]; return null; };
     o.shares = lastOf('sharesIssued') || M.sharesFromShareholders || null;
     o.par = lastOf('parValue') || null;
-    o.holders = (M.shareholders || []).filter(function (h) { return h && !h.isTreasury && h.shares > 0; }).map(function (h) { return { name: h.name, shares: h.shares, ratio: h.ratio, type: h.type }; });
+    o.holders = (M.shareholders || []).filter(function (h) { return h && !h.isTreasury && !h.rest && h.shares > 0; }).map(function (h) { return { name: h.name, shares: h.shares, ratio: h.ratio, type: h.type }; });
+    (M.shareholders || []).forEach(function (h) { if (h && h.rest && h.shares > 0) o.holdersRest = { name: h.name, shares: h.shares, ratio: h.ratio }; });
     
     o.holdersPct = (M.shareholders || []).filter(function (h) { return h && !h.isTreasury && !(h.shares > 0) && h.ratio > 0; }).map(function (h) { return { name: h.name, ratio: +h.ratio, type: h.type, shares: null, est: true }; });
     
@@ -17008,6 +17009,7 @@ var SEVG = (function () {
       o.holders = ((x || {}).holders || []).map(function (h) { return { name: h.name, shares: num(h.shares), pct: has(h.ratio) ? +h.ratio : null }; }).filter(function (h) { return h.shares > 0; });
       
       if (!o.holders.length && ((x || {}).holdersPct || []).some(function (h) { return h.shares > 0; })) { o.holders = x.holdersPct.filter(function (h) { return h.shares > 0; }).map(function (h) { return { name: h.name, shares: num(h.shares), pct: +h.ratio, est: true, estNote: h.estNote }; }); o.holdersEst = '크레탑 주요주주 = 지분율만(주식수 칸 빔) → 주식 수 = 지분율 × 발행주식수 추정 [확인 필요]'; }
+      if (o.holders.length && (x || {}).holdersRest) o.holders.push({ name: x.holdersRest.name, shares: num(x.holdersRest.shares), pct: +x.holdersRest.ratio, rest: true });
       o.holdersTotal = num((x || {}).shares) || null;
       o.holdersDate = (x || {}).holdersDate || null;   
       return o;
@@ -19462,7 +19464,7 @@ function runGroups(groups){
             var o=shOrig.filter(function(z){ return !!z.isTreasury===!!y.isTreasury&&
               PORT.normName(z.name).replace(/\*/g,'＊')===PORT.normName(y.name)&&Math.abs(TE.num(z.ratio)-y.ratio)<=0.005; })[0];
             
-            if(o&&o.type&&!y.type) y.type=o.type;
+            if(o&&o.type&&!y.type) y.type=o.type; if(o&&o.rest) y.rest=true;
             var tot0=TE.num(p.shares)||0, on=TE.num(o&&o.shares);
             if(o&&tot0>0&&Math.abs(on/tot0*100-y.ratio)<=0.05) y.shares=on;
           });
@@ -21269,7 +21271,7 @@ function autoFill(){
   
   var totShares=TE.num($('shares').value), topSh=null;
   (m.shareholders||[]).forEach(function(x){
-    if(x.isTreasury) return;
+    if(x.isTreasury||x.rest) return;
     var sh=(shMis(totShares,m.shareholders)?0:x.shares)||((x.ratio&&totShares)?Math.round(x.ratio/100*totShares):0);
     if(!sh) return;
     if(!topSh||sh>topSh.sh) topSh={name:x.name,sh:sh,est:!x.shares};
@@ -23519,7 +23521,7 @@ function stakeExactHit(r,pct){
     var sh=shareholderRows(r)||[];
     var tot=+r.shares||+r.effectiveShares||0;   
     var hit=sh.filter(function(x){ return !x.treasury&&!x.unknown&&!x.estimated&&x.shares>0&&(Math.abs(x.ratio*100-pct)<0.0051||(tot>0&&Math.abs(x.shares/tot*100-pct)<0.0051)); });
-    if(!hit.length) hit=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&!x.sharesAuto&&TE.num(x.shares)>0&&TE.num(x.ratio)>0&&tot>0&&Math.abs(TE.num(x.ratio)-pct)<0.0051&&Math.abs(TE.num(x.shares)/tot*100-pct)<0.05; }).map(function(x){ return {name:x.name, shares:TE.num(x.shares), ratio:TE.num(x.shares)/tot}; });   /* 표시 지분율 → 주식수 */
+    if(!hit.length) hit=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&!x.rest&&!x.sharesAuto&&TE.num(x.shares)>0&&TE.num(x.ratio)>0&&tot>0&&Math.abs(TE.num(x.ratio)-pct)<0.0051&&Math.abs(TE.num(x.shares)/tot*100-pct)<0.05; }).map(function(x){ return {name:x.name, shares:TE.num(x.shares), ratio:TE.num(x.shares)/tot}; });   /* 표시 지분율 → 주식수 */
     return hit.length===1||(hit.length>1&&hit.every(function(x){ return x.shares===hit[0].shares; }))?hit[0]:null;
   }catch(e){ return null; }
 }
@@ -25955,6 +25957,8 @@ function shgRun(){ try{ var m=S.meta; if(!m||!S.parsed||!FX.shg) return; var nw=
 function shgSum(m){ return ((m.shg||{}).o||[]).reduce(function(a,x){ return a+TE.num(x.shares); },0); }
 /* 합산 대상 다른 법인 포함 */
 function shMisList(){ var o=[], a=shMisTxt(), me=(S.meta||{}).name||''; if(a) o.push({n:me,t:a,m:S.meta}); try{ if(typeof PORT==='object'&&PORT.list.length>1){ var c=PORT.curSlot(), V=PORT.ownVals(); PORT.list.forEach(function(x){ if(x===c||!(V[x.id]>0)||normCo(x.name)===normCo(me)) return; var Z=coFutRes(x.name), b=Z&&FX.shg.txt(Z.meta); if(b) o.push({n:x.name,t:b,m:Z.meta}); }); } }catch(e){DIAG(e,'shMisList')} return o; }
+/* 제3자 배정 증자 등 차이분 추정 행(기타 주주) 여부 : 지분 1위 주주 표기 제외 */
+function shmRest(nm){ try{ var k=String(nm||'').replace(/\s|\(법인\)/g,''), f=function(m){ return ((m||{}).shareholders||[]).some(function(x){ return x.rest&&!x.me&&String(x.name||'').replace(/\s/g,'')===k; }); }; return !!k&&(f(S.meta)||PORT.list.some(function(x){ var Z=normCo(x.name)===normCo((S.meta||{}).name||'')?null:coFutRes(x.name); return !!Z&&f(Z.meta); })); }catch(e){ return false; } }
 /* 법인별 주주현황 쪽 문구 */
 function shMisOf(nm){ try{ if(normCo(nm)===normCo((S.meta||{}).name||'')) return shMisTxt(); var Z=coFutRes(nm); return Z?FX.shg.txt(Z.meta):''; }catch(e){ return ''; } }
 var SHM_FOOT='주주현황 주식수 차이, 주주명부 확인 후 수정 필요';
@@ -25964,7 +25968,7 @@ function shmPage(st,title,buf){ var t=String(title||''), b=String(buf||''), s=0;
 function shmState(){ var L=[]; try{ L=shMisList(); }catch(e){} return {on:L.length>0, co:L.map(function(x){ return x.n; }), v:0, t:0, tt:0}; }
 function shMisNote(){ var L=shMisList(); if(!L.length) return ''; return '주주명부 확인 후 수정 필요 : '+L.map(function(x){ var G=x.m&&x.m.shg, h=L.length>1||PORT.list.length>1?String(x.n).trim()+' ':'', w=!G||!G.md?'표시 지분율 적용':G.md==='tre'?'차이 '+fmt(G.tot-G.s)+'주 = 자기주식'+(G.sel==='tre'?'':' 추정'):G.md==='man'?'차이 '+fmt(G.tot-G.s)+'주 = 기타 주주':'표시 지분율 적용'; return h+(G&&G.md?'주주현황 '+fmt(G.s)+'주 ≠ 발행 '+fmt(G.tot)+'주, ':'주주현황 주식수 합계 ≠ 발행주식총수, ')+w; }).join(' / '); }
 function shMisTxt(){ var GT=FX.shg?FX.shg.txt(S.meta):''; if(GT) return GT; var tot=(S.result&&+S.result.shares)||0, s=shMis(tot); return s?'주주현황 주식수 합계 '+fmt(s)+'주 ≠ 발행주식총수 '+fmt(tot)+'주, 표시 지분율 기준 적용. 평가기준일 현재 주주명부 확인 후 수정 필요':''; }
-function stkBase(){ var tot=TE.num($('shares').value), MS=shMis(tot), L=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)) return null;
+function stkBase(){ var tot=TE.num($('shares').value), MS=shMis(tot), L=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&(!x.rest||x.me)&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)) return null;
     var P=(typeof CK==='object'&&CK.p)||{}, nk=function(v){ return String(v||'').normalize('NFC').replace(/\s/g,''); }, W=L.map(function(x){ var sh=(MS?0:TE.num(x.shares))||Math.round(tot*TE.num(x.ratio)/100); return {name:x.name, type:x.type, isCorp:x.isCorp, me:!!x.me, shares:sh, ratio:sh/tot*100}; });
     var o=(nk(P.owner)&&W.filter(function(x){ return nk(x.name)===nk(P.owner); })[0])||W.filter(function(x){ return x.me; })[0]||ckDefaultHolder(W); return o&&o.ratio>0&&o.ratio<=100.005?o:null; }
 /* 대상 지분율 직접 입력(평가 화면, 체크리스트 공통) : 두 칸 동일 값, 기준 주주 지분율과 같거나 공란 = 주주표 연동 */
@@ -25979,7 +25983,7 @@ function stkCheck(){ try{ var el=$('stake'), r=S.result, P=(typeof CK==='object'
     stkSet(el.value,'stake'); }catch(e){DIAG(e,'stkCheck')} }
 (function(){ var e=document.getElementById('stake'); if(e) e.addEventListener('change',function(){ stkSet(e.value,'stake'); }); })();
 /* 주주표 수정, 대표이사 가정, 결산일 후 자본거래 시 대상 지분율 = 기준 주주 지분율(자기주식 포함 발행주식총수 대비). 직접 입력 시 입력값 유지, 이후 기준 주주 지분율 수정 시 수정분 적용 */
-function topCorpHold(){ try{ var t=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }).sort(function(a,b){ return (TE.num(b.shares)-TE.num(a.shares))||(TE.num(b.ratio)-TE.num(a.ratio)); })[0], o=stkBase(); return !!(t&&shIsCorp(t)&&o&&!shIsCorp(o)); }catch(e){ return false; } }
+function topCorpHold(){ try{ var t=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&!x.rest&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }).sort(function(a,b){ return (TE.num(b.shares)-TE.num(a.shares))||(TE.num(b.ratio)-TE.num(a.ratio)); })[0], o=stkBase(); return !!(t&&shIsCorp(t)&&o&&!shIsCorp(o)); }catch(e){ return false; } }
 function shStakeSync(){ try{
     var o; if(S.stkUser>0){ if(!(o=stkBase())) return; if(S.stkUserH==null){ S.stkUserH=o.ratio; return; } if(!S.metaShEdited||Math.abs(o.ratio-S.stkUserH)<0.0051) return; S.stkUser=null; S.stkUserH=null; S.stkUserN=''; delete SEV_USER.stake; }
     if(SEV_USER.stake||(typeof window.__userStakePct==='number'&&window.__userStakePct>0)) return; if(!(S.metaShEdited||S.shAssumed||S.stkSynced||topCorpHold())) return;
@@ -32441,7 +32445,7 @@ function shPatch(box,h){
 function shBindEdit(){
   Array.prototype.forEach.call(document.querySelectorAll('#shEdit .shf'),function(el){
     if(el.__shb) return; el.__shb=1;
-    if(el.getAttribute('data-k')==='name') el.addEventListener('input',function(){ var x=shGetList()[+el.getAttribute('data-i')]; if(x){ x.name=el.value; S.metaShEdited=true; S.shDirty=true; } });
+    if(el.getAttribute('data-k')==='name') el.addEventListener('input',function(){ var x=shGetList()[+el.getAttribute('data-i')]; if(x){ x.name=el.value; delete x.rest; S.metaShEdited=true; S.shDirty=true; } });
     el.addEventListener('change',function(){
       var L=shGetList(), i=+el.getAttribute('data-i'), k=el.getAttribute('data-k');
       if(!L[i]) return;
@@ -32572,7 +32576,7 @@ function shareholderRows(r,metaOverride){
     if(ratio===null&&total) ratio=sh/total;
     if(ratio===null) return;
     raw.push({name:x.name, rel:x.type||'', shares:sh, ratio:ratio,
-              treasury:!!x.isTreasury, reported:!!sh&&!x.sharesAuto, unknown:false,
+              treasury:!!x.isTreasury, reported:!!sh&&!x.sharesAuto, unknown:!!x.rest&&!x.me,
               isCorp:shIsCorp(x), related:!!x.related,
               
               me:!!x.me});
@@ -37698,7 +37702,7 @@ function rdGov1Block(ctx,b){
     if(R){ var cP=rdColOf(R,/지분율/), cN=rdColOf(R,/주식 ?수/), cV=rdColOf(R,/할증평가 미적용/);
       R.slice(1).forEach(function(r){ if(/합 *계/.test(r[0])) return; sh.push({name:String(r[0]||'').replace(/\s*\(법인\)\s*$/,'').trim(), shares:cN>=0?(rdV(r[cN])||0):0, pct:cP>=0?String(r[cP]||''):'', val:cV>=0?rdV(r[cV]):null, ts:/자기주식/.test(String(r[0]||''))}); }); } }catch(e){}
   var me=function(n){ return String(n||'').replace(/\s*\(.*\)\s*$/,'').trim()===root; };
-  var top=sh.filter(function(x){ return !x.ts; }).sort(function(a,c){ return c.shares-a.shares; })[0];
+  var top=sh.filter(function(x){ return !x.ts&&!shmRest(x.name); }).sort(function(a,c){ return c.shares-a.shares; })[0];
   var oth=sh.filter(function(x){ return !me(x.name)&&x.shares>0; }).map(function(x){ return {name:x.ts?'자기주식':x.name, shares:x.shares, pct:x.pct, val:(x.ts||!(x.val>0))?'':rdEk(x.val)}; });
   var hv=k.head?rdM(k.head,/지분가치 ([\d.,]+억원)/):'', pm=/([\d.]+%)\s*$/.exec(rdTx(k.tg||'')), pin=hv?'지분가치 '+hv+(pm?' ('+pm[1]+')':''):'';
   var mth=kv['평가방식']||'', tag=/80% 하한/.test(mth)?'80% 하한':(C1.tag||'');
@@ -37796,7 +37800,7 @@ function rdShPage(ctx,u){
   if(window.__reqIn&&window.__reqIn.shOrder){   
     ppl.sort(function(a,b){ return (RD_SHG.indexOf(rdShRelG(a[0]))-RD_SHG.indexOf(rdShRelG(b[0])))||(rdV(b[cP])-rdV(a[cP])); });
     body=ppl.concat(body.filter(function(r){ return /합 *계/.test(r[0]); })); }
-  var top=ppl[0], cN=function(n){ return String(n==null?'':n).replace(/\s*\(법인\)\s*$/,''); };   
+  var top=ppl.filter(function(r){ return !shmRest(r[0]); })[0]||ppl[0], cN=function(n){ return String(n==null?'':n).replace(/\s*\(법인\)\s*$/,''); };   
   var runs=[{t:cN(top[0])+' '+top[1]+', 지분 '+top[cP]},{t:' / 평가금액 '+top[cV]+'원'.replace(/원원$/,'원'),b:true,col:RDC.em}];
   runs[1].t=' / 평가금액 '+rdEokW(/원$/.test(top[cV])?top[cV]:top[cV]+'원');   
   
@@ -54435,14 +54439,14 @@ var MULTI=(function(){
     if((c.holders54||[]).length){ src=c.holders54.map(function(h){ return {name:h.name, shares:nn(h.shares), pct:h.ratio!=null?nn(h.ratio):null, rel:h.rel||''}; }); from='별지54호'; }
     else { var cbH=function(x){ return (x.holders||[]).some(function(h){ return shIsCombined(h.name)&&(nn(h.shares)>0||nn(h.pct)>0); }); };   
       var d=c.docs.filter(function(x){ return (x.holders||[]).length; }).sort(function(a,b){ var ca=cbH(a)?1:0, cb=cbH(b)?1:0; if(ca!==cb) return ca-cb; return String(b.end||'').localeCompare(String(a.end||'')); })[0];
-      if(d){ src=d.holders.map(function(h){ return {name:h.name, shares:nn(h.shares), pct:h.pct, rel:/^기타$/.test(h.name)?'기타':'', est:!!h.est}; }); from=d.kind==='cretop'?'크레탑 주요주주':'DART 주주표'; if(d.holdersEst) from+=' — '+d.holdersEst;
+      if(d){ src=d.holders.map(function(h){ return {name:h.name, shares:nn(h.shares), pct:h.pct, rel:/^기타$/.test(h.name)||h.rest?'기타':'', est:!!h.est, rest:!!h.rest}; }); from=d.kind==='cretop'?'크레탑 주요주주':'DART 주주표'; if(d.holdersEst) from+=' — '+d.holdersEst;
         if(cbH(d)) from+=' — 가정 : 특수관계인 합산 지분 · 본인 몫 정본 필요 [확인 필요]';
         else if(c.docs.some(function(x){ return x!==d&&cbH(x); })) from+=' (감사보고서 「외 특수관계인」 합친 줄은 안 씀)'; } }
     var est=false;   
     if(!src.length&&(c.pctHolders||[]).length){ var iss0=issued(c); est=true; src=c.pctHolders.map(function(h){ return {name:h.name, shares:iss0>0?Math.round(h.ratio/100*iss0):0, pct:h.ratio, rel:/^기타$/.test(h.name)?'기타':''}; }); from='크레탑 주요주주(지분율만 · 주식 수 = 지분율 × 발행주식 '+won(iss0)+'주 [확인 필요])'; }
     if(!src.length) from='주주 자료 없음(크레탑 「조회된 자료가 없습니다」 · DART 주주표 없음 등) — 「+ 주주」로 직접 넣기 [확인 필요]';
     c.rowsFrom=from;
-    c.rows=src.map(function(h){ var o=coOfName(h.name,c); return {name:h.name, shares:h.shares, pct:h.pct, rel:o?'법인(같이 넣은 회사)':(h.rel||''), co:o?o.id:'', est:est||!!h.est, orig:{name:h.name, shares:h.shares, co:o?o.id:''}, hand:{}}; });
+    c.rows=src.map(function(h){ var o=coOfName(h.name,c); return {name:h.name, shares:h.shares, pct:h.pct, rel:o?'법인(같이 넣은 회사)':(h.rel||''), co:o?o.id:'', est:est||!!h.est, rest:!!h.rest, orig:{name:h.name, shares:h.shares, co:o?o.id:''}, hand:{}}; });
     c.tsDone=true; addTs(c); if(many()) c.autoFill=''; else autoFill(c);   
   }
   
@@ -54888,7 +54892,7 @@ var MULTI=(function(){
     return {ok:true, slots:PORT.list.length, warn:st.warn||[]};
   }
   function shRows(c){ var iss=issued(c)||rowsSum(c)||1; return (c.rows||[]).filter(function(r){ return r.name&&nn(r.shares)>0; }).map(function(r){
-    var isC=!!r.co||/법인/.test(r.rel)||(r.rel!=='자기주식'&&corpNm(r.name)); var me=isMe(c,r); return {name:r.co?(byId(r.co)||{}).name||r.name:(r.name===st.client&&!me?r.name+'('+c.name+')':r.name), rel:'', ratio:nn(r.shares)/iss, treasury:r.rel==='자기주식', unknown:false, me:me, kin:false, isCorp:isC, related:!!r.co, shares:nn(r.shares), value:null}; }); }
+    var isC=!!r.co||/법인/.test(r.rel)||(r.rel!=='자기주식'&&corpNm(r.name)); var me=isMe(c,r); return {name:r.co?(byId(r.co)||{}).name||r.name:(r.name===st.client&&!me?r.name+'('+c.name+')':r.name), rel:'', ratio:nn(r.shares)/iss, treasury:r.rel==='자기주식', unknown:!!r.rest&&/^기타/.test(String(r.name||''))&&!me, me:me, kin:false, isCorp:isC, related:!!r.co, shares:nn(r.shares), value:null}; }); }
 
   
   function cell(t,o){ o=o||{}; return {text:String(t), align:o.al||'center', valign:'middle', bold:!!o.b, color:o.hd?'FFFFFF':(o.c||'000000'), fill:o.hd?'0A1C4E':(o.f||null)}; }
@@ -56071,7 +56075,7 @@ var QFLOW=(function(){
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else setTimeout(init,0);
   
   function setHolder(nm,keepPct){ nm=String(nm||'').trim(); var d=holderDef(); if(!nm||many()) return {ok:false, def:d, why:many()?'여러 회사':'이름 없음'}; if(!holderRow(nm)) return {ok:false, def:d, why:'주주표 개인 주주 아님'}; if(nm===d&&String((typeof CK==='object'&&CK.p&&CK.p.owner)||'').trim()===nm) return {ok:true, same:true, def:d};   
-    var dR=String((typeof CK==='object'&&CK.p&&CK.p.owner)||'').trim(); if(!dR){ try{ var b0=((S.meta&&S.meta.shareholders)||[]).filter(function(x){ return !x.isTreasury&&String(x.name||'').trim(); }).sort(function(a,c){ return (+c.ratio||0)-(+a.ratio||0); })[0]; dR=b0?String(b0.name).trim():d; }catch(x){ dR=d; } } d=dR||d;   
+    var dR=String((typeof CK==='object'&&CK.p&&CK.p.owner)||'').trim(); if(!dR){ try{ var b0=((S.meta&&S.meta.shareholders)||[]).filter(function(x){ return !x.isTreasury&&!x.rest&&String(x.name||'').trim(); }).sort(function(a,c){ return (+c.ratio||0)-(+a.ratio||0); })[0]; dR=b0?String(b0.name).trim():d; }catch(x){ dR=d; } } d=dR||d;   
     st.holder=nm; var kp=!!keepPct&&st.ans.pct===undefined; if(kp) st.ans.pct='(입력 지분율 유지)'; var r=applyHolder(); if(kp) delete st.ans.pct; try{ var ab=document.getElementById('v8ApplyMain')||document.getElementById('v8Refresh'); if(ab) ab.click(); }catch(x){} return {ok:true, def:d, nm:r}; }
   /* 로그인 상태 변경 : 주인 = 기본 켜짐 장 추가, 그 밖 = 전용 장과 관련 질문 제외 */
   function ownerSync(own){
