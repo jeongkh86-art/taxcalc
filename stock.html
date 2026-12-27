@@ -11632,6 +11632,53 @@ if (__SEV_NODE) {
     return p;
   }
 
+  /* 주주현황 주식수 합계 ≠ 발행주식총수(표시 지분율 합계 100%) : 원인별 주주별 주식수, 자기주식 산정. md = tre 자기주식 미기재, prop 균등 증자·액면분할 미반영(표시 지분율), man 제3자 배정 증자 등(기재 주식수 유지, 차이분 기타 주주) */
+  function shgN(v) { v = +String(v == null ? '' : v).replace(/,/g, ''); return isFinite(v) ? v : 0; }
+  function shgSig(L) { return (L || []).map(function (x) { return shgN(x.b0 !== undefined ? x.b0 : x.shares); }).filter(Boolean).sort(function (a, b) { return a - b; }).join('|'); }
+  function shgOn(m) { return !!(m && m.shg && m.shg.md && shgSig(m.shareholders) === m.shg.sig); }
+  var SHG_K = ['treasuryShares', 'treasuryRatio', 'treasurySource', 'topShareholderRatio', 'topRatio', 'topShareholderRatioExTreasury', 'sharesFromShareholders'];
+  function shgAp(m, sel, totNow) {
+    var G = m && m.shg; if (!G || !G.o) return false;
+    var L = JSON.parse(JSON.stringify(G.o)), tot = shgN(totNow) || G.tot0, s = L.reduce(function (a, x) { return a + shgN(x.shares); }, 0), d = tot - s, ts = 0, top = 0, topX = 0, sum = 0;
+    SHG_K.forEach(function (k) { if (G.k[k] === undefined) delete m[k]; else m[k] = G.k[k]; });
+    G.sel = sel || ''; G.tot = tot; G.s = s; m.shareholders = L;
+    if (Math.abs(d) <= Math.max(10, tot * 0.001)) { G.md = ''; G.sig = shgSig(L); return true; }
+    G.auto = d > 0 && G.acc && !L.some(function (x) { return x.isTreasury; }) ? 'tre' : 'prop';
+    G.md = sel === 'prop' ? 'prop' : sel === 'man' ? (d > 0 ? 'man' : 'prop') : sel === 'tre' && d > 0 ? 'tre' : G.auto;
+    if (G.md === 'prop') { var big = null, c = 0; L.forEach(function (x) { x.shares = Math.round(shgN(x.shares) * tot / s); c += x.shares; if (!big || x.shares > big.shares) big = x; }); if (big) big.shares += tot - c; }
+    else if (G.md === 'tre') { var T = L.filter(function (x) { return x.isTreasury; })[0]; if (T) T.shares = shgN(T.shares) + d; else L.push({ name: '자기주식', type: '자기주식', shares: d, isTreasury: true, isCorp: false, related: false, est: true }); }
+    else L.push({ name: '기타 주주', type: '기타', shares: d, isTreasury: false, isCorp: false, related: false, est: true });
+    L.forEach(function (x) { x.ratio = Math.round(shgN(x.shares) / tot * 10000) / 100; sum += shgN(x.shares); if (x.isTreasury) ts += shgN(x.shares); else if (!x.est && shgN(x.shares) > top) top = shgN(x.shares); });
+    m.sharesFromShareholders = sum; m.treasuryShares = ts || null; m.treasuryRatio = ts ? Math.round(ts / tot * 10000) / 100 : null;
+    if (G.md === 'tre') m.treasurySource = '발행주식총수와 주주현황 주식수 합계의 차이(자기주식 ' + (G.sel === 'tre' ? '적용' : '추정') + ')';
+    m.topShareholderRatio = Math.round(top / tot * 10000) / 100; if (m.topRatio !== undefined) m.topRatio = top / tot; m.topShareholderRatioExTreasury = Math.round(top / (tot - ts) * 10000) / 100;
+    G.sig = shgSig(L); return true;
+  }
+  function shgParse(P, sel) {
+    try {
+      var m = P && P.meta, D = P && P.data; if (!m || !D || P.source === 'dart' || m.shg) return P;
+      var last = function (k) { var v = D[k] && D[k].values, b = null, e = ''; if (!v) return 0; (P.periods || []).forEach(function (q, i) { var y = String(q || ''); if (v[i] === null || v[i] === undefined) return; if (y >= e) { e = y; b = v[i]; } }); return shgN(b); };
+      var tot = last('sharesIssued'), L = (m.shareholders || []).filter(function (x) { return x && String(x.name || '').trim() && (shgN(x.shares) > 0 || shgN(x.ratio) > 0); });
+      if (!(tot > 0) || !L.some(function (x) { return !x.isTreasury; }) || L.some(function (x) { return !(shgN(x.shares) > 0) || x.sharesAuto || x.assumed; })) return P;
+      var s = L.reduce(function (a, x) { return a + shgN(x.shares); }, 0), p = L.reduce(function (a, x) { return a + shgN(x.ratio); }, 0);
+      if (Math.abs(p - 100) > 0.5 || Math.abs(s - tot) <= Math.max(10, tot * 0.001) || L.some(function (x) { return Math.abs(shgN(x.ratio) - shgN(x.shares) / s * 100) > 0.6; })) return P;
+      var k0 = {}; SHG_K.forEach(function (k) { k0[k] = m[k]; });
+      m.shg = { o: JSON.parse(JSON.stringify(m.shareholders)), k: k0, tot0: tot, acc: Math.abs(last('treasuryStock')) > 0 || (shgN(m.treasuryShares) > 0 && Math.abs(tot - s - shgN(m.treasuryShares)) <= 10) };
+      shgAp(m, sel || '');
+    } catch (e) { }
+    return P;
+  }
+  function shgTxt(m) {
+    if (!shgOn(m)) return ''; var G = m.shg, f = function (n) { return Math.round(n).toLocaleString('en-US'); }, d = G.tot - G.s, h = '주주현황 주식수 합계 ' + f(G.s) + '주 ≠ 발행주식총수 ' + f(G.tot) + '주, ', e = '. 주주명부 확인 후 수정 필요';
+    if (G.md === 'tre') return h + '차이 ' + f(d) + '주 = 자기주식 ' + (G.sel === 'tre' ? '적용' : '추정(재무상태표 자기주식 계정 있음)') + e;
+    if (G.md === 'man') return h + '차이 ' + f(d) + '주 = 기타 주주 적용(제3자 배정 증자 등)' + e;
+    return h + (G.sel === 'man' ? '주주별 주식수 미입력, ' : '') + '표시 지분율 기준 적용' + (G.sel === 'man' ? '' : '(균등 증자·감자, 액면분할 등 미반영 ' + (G.sel === 'prop' ? '' : '가정') + ')').replace(' )', ')') + e;
+  }
+  function shgOpts(m) {
+    var G = m && m.shg; if (!G || !(G.auto || G.sel)) return []; var N = { tre: '자기주식', prop: '균등 증자·감자, 액면분할' };
+    return [['', '자동 (' + (G.auto === 'tre' ? '자기주식 추정' : '표시 지분율 적용') + ')']].concat(G.tot > G.s ? [['tre', N.tre]] : [], [['prop', N.prop], ['man', '제3자 배정 증자 등 (주주별 직접 입력)']]);
+  }
+
   var FSExtract = {
     DICT: DICT,
     normLabel: normLabel,
@@ -11641,7 +11688,7 @@ if (__SEV_NODE) {
     mergeCells: mergeCells,
     extractLines: extractLines,
     buildTables: buildTables,
-    parse: function (pages) { return fsFill(parse(pages)); }, fsFill: fsFill,
+    parse: function (pages) { return shgParse(fsFill(parse(pages))); }, fsFill: fsFill, shgParse: shgParse, shg: { ap: shgAp, on: shgOn, txt: shgTxt, opts: shgOpts },
     meta: meta,
     isDart: isDart,
     buildTablesDart: buildTablesDart,
@@ -15573,6 +15620,7 @@ var SEV = (function () {
     
     (M.shareholders || []).forEach(function (h) { if (h && h.isTreasury && h.shares > 0) { o.treasury = (o.treasury || 0) + h.shares; o.treasuryName = o.treasuryName || h.name; } });
     
+    if (M.shg && M.shg.md === 'tre') o.treasuryGap = M.treasurySource || '';
     if (!o.treasury && o.shares) (M.shareholders || []).forEach(function (h) { if (h && h.isTreasury && !(h.shares > 0) && h.ratio > 0 && h.ratio < 100) { o.treasury = (o.treasury || 0) + Math.round(h.ratio / 100 * o.shares); o.treasuryName = o.treasuryName || h.name; o.treasuryEst = '지분율 ' + h.ratio + '% × 발행주식수 ' + num(o.shares).toLocaleString() + '주'; } });
     if (o.holdersPct.length) o.holdersPct.forEach(function (h) { if (o.shares > 0) h.shares = Math.round(h.ratio / 100 * o.shares); h.estNote = '지분율 ' + h.ratio + '% × 발행주식수 ' + (o.shares > 0 ? num(o.shares).toLocaleString() + '주' : '모름') + ' = 추정 [확인 필요]'; });
     o.corpEn = M.nameEn || '';
@@ -16583,6 +16631,7 @@ var SEV = (function () {
       if (me && (inp.holders || []).some(function (h) { return corpKey(h.name) === me && num(h.shares) > 0; })) return;
       if ((inp.holders || []).length && c0 && Math.abs(sum(inp.holders) - c0) < 0.5) { chk.push('크레탑 주요주주현황엔 회사 자신 「' + cre.treasuryName + '」 ' + n.toLocaleString() + '주가 있으나 별지54호 주주 합계가 발행주식총수와 같아(자기주식 없음) 크레탑 값을 안 씀 — 기준일 확인 [확인 필요]'); return; }
       T.shares = n; T.mode = 'hold';
+      if (cre.treasuryGap) { inp.src['shares.treasury.shares'] = '크레탑 ' + cre.file + ' ' + cre.treasuryGap; chk.push('자기주식 ' + n.toLocaleString() + '주 = ' + cre.treasuryGap + ', 보유 목적 = 일시보유·처분, 평가기준일 현재 주주명부 확인 필요 [확인 필요]'); return; }
       inp.src['shares.treasury.shares'] = '크레탑 ' + cre.file + ' 주요주주현황 「' + cre.treasuryName + '」 = 회사 자신 → 자기주식' + (cre.holdersDate ? ' (기준일 ' + cre.holdersDate + ')' : '') + (cre.treasuryEst ? ' · 주식수 없음 → ' + cre.treasuryEst + ' [확인 필요]' : '');
       if (cre.treasuryEst) chk.push('크레탑 주요주주현황 「' + cre.treasuryName + '」 줄에 주식수가 없어 ' + cre.treasuryEst + ' = ' + n.toLocaleString() + '주로 둠 [확인 필요]');   
       chk.push('크레탑 주요주주현황의 「' + cre.treasuryName + '」 ' + n.toLocaleString() + '주 = 회사 자신 → 자기주식으로 처리' + (cre.holdersDate ? '(기준일 ' + cre.holdersDate + ')' : '') + ' · 보유 목적 = 일시보유·처분(상증법 평가액 자산 산입)으로 둠 — 소각 결의·계획이 있으면 「소각 목적」으로 바꿈 · 평가기준일 현재 수는 주식 등 변동상황명세서 확인');
@@ -20389,7 +20438,7 @@ function coCollect(){
   o.__stockIsRE=$('stockIsRE')?$('stockIsRE').checked:false;
   o.__stockReRatio=$('stockReRatio')?$('stockReRatio').value:'';   
   o.__stockMarket=$('stockMarket')?$('stockMarket').checked:false;   
-  try{ o.__user={}; Object.keys(SEV_USER).forEach(function(k){ if(k!=='evalDate'&&!WS_SKIP.test(k)) o.__user[k]=1; }); }catch(e){DIAG(e,'coCollect.user')}   
+  try{ o.__user={}; Object.keys(SEV_USER).forEach(function(k){ if(k!=='evalDate'&&!WS_SKIP.test(k)) o.__user[k]=SEV_USER[k]==='df'?'df':1; }); }catch(e){DIAG(e,'coCollect.user')}   
   
   (function(){
     var k=(typeof curCoKey==='function')?curCoKey():'';
@@ -20402,7 +20451,7 @@ function coCollect(){
   return o;
 }
 function sevUserSet(u,keepEval){   
-  try{ var ed=SEV_USER.evalDate; Object.keys(SEV_USER).forEach(function(k){ delete SEV_USER[k]; }); Object.keys(u||{}).forEach(function(k){ if(u[k]) SEV_USER[k]=1; }); if(keepEval&&ed) SEV_USER.evalDate=1; }catch(e){DIAG(e,'sevUserSet')}
+  try{ var ed=SEV_USER.evalDate; Object.keys(SEV_USER).forEach(function(k){ delete SEV_USER[k]; }); Object.keys(u||{}).forEach(function(k){ if(u[k]) SEV_USER[k]=u[k]==='df'?'df':1; }); if(keepEval&&ed) SEV_USER.evalDate=1; }catch(e){DIAG(e,'sevUserSet')}
 }
 function sevUserGuess(){   
   var u={}, val=function(id){ var e=$(id); return e?String(e.value||'').trim():''; }, k=curCoKey();
@@ -22554,7 +22603,7 @@ function fbReqFail(c,on){ var o=[]; if(on===undefined) on=succOn(); try{ if(on&&
   }catch(e){} return o.join(' · '); }
 $('run').addEventListener('click',function(){
   try{ var HO0=HO.match(); if(HO0) HO.applyOnce(HO0); }catch(e){DIAG(e,'run.ho')}   
-  dfApply(); shAssume(); stkCheck(); shStakeSync(); S.stkPrev=TE.num($('stake').value);
+  shgRun(); dfApply(); shAssume(); stkCheck(); shStakeSync(); S.stkPrev=TE.num($('stake').value);
   var u=+$('unit').value, c=S.baseCol;
   var shares=TE.num($('shares').value);
   if(shares<=0){ alert('발행주식총수를 입력하세요.'); $('shares').focus(); return; }
@@ -25893,7 +25942,28 @@ function shAssume(){
 /* 주주현황 주식수 합계 ≠ 발행주식총수(주주현황 기준일과 결산일 사이 증자·감자 등), 표시 지분율 합계 100% = 표시 지분율 기준 환산 */
 function shMis(tot,L){ try{ L=(L||(S.meta||{}).shareholders||[]).filter(function(x){ return x&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)||L.some(function(x){ return !(TE.num(x.shares)>0)||x.sharesAuto; })) return 0;
     var s=L.reduce(function(a,x){ return a+TE.num(x.shares); },0), p=L.reduce(function(a,x){ return a+TE.num(x.ratio); },0); return Math.abs(p-100)<=0.5&&Math.abs(s-tot)>Math.max(10,tot*0.001)?s:0; }catch(e){ return 0; } }
-function shMisTxt(){ var tot=(S.result&&+S.result.shares)||0, s=shMis(tot); return s?'주주현황 주식수 합계 '+fmt(s)+'주 ≠ 발행주식총수 '+fmt(tot)+'주, 표시 지분율 기준 적용. 평가기준일 현재 주주명부 확인 후 수정 필요':''; }
+/* 주주현황 주식수 차이 원인 선택, 발행주식총수 직접 입력 반영(평가 실행 전) */
+function shgRun(){ try{ var m=S.meta; if(!m||!S.parsed||!FX.shg) return; var nw=false; if(!m.shg&&(m.shareholders||[]).length&&!S.metaShEdited&&S.crSrc&&S.crSrc.parsed===S.parsed&&S.parsed.meta===m){ FX.shgParse(S.parsed); nw=!!m.shg; } if(!m.shg) return;
+    var st=dfSt(), sel=st.shm||'', c=st.cap||null, on=c&&!c.off, tn=on?(st.capBase&&st.capBase.usr?TE.num(st.capBase.sh):0):SEV_USER.shares?TE.num($('shares').value):0, uT=SEV_USER.treasury&&SEV_USER.treasury!=='df'?TE.num($('treasury').value):0, nk=function(x){ return String(x&&x.name||'').replace(/\s/g,''); }, cur=(m.shareholders||[]).map(nk), same=(m.shg.o||[]).every(function(x){ return cur.indexOf(nk(x))>=0; });
+    if(!sel&&uT>0&&Math.abs((tn||m.shg.tot0)-shgSum(m)-uT)<=10) sel='tre';
+    var k=sel+'|'+(tn||m.shg.tot0); if(!nw&&(m.shg.key||('|'+m.shg.tot0))===k) return; var chg=String(m.shg.key||'|').split('|')[0]!==sel; if(!chg&&!nw&&(S.metaShEdited||!same)) { m.shg.key=k; return; }
+    if(on) dfCap({t:''});
+    [m,(S.parsed||{}).meta,((S.crSrc||{}).parsed||{}).meta,S.creShMeta].forEach(function(x,i,A){ if(x&&x.shg&&A.indexOf(x)===i){ FX.shg.ap(x,sel,tn); x.shg.key=k; } });
+    S.metaShOrig=JSON.parse(JSON.stringify(m.shareholders)); S.metaShEdited=false; S.shDirty=false; S.stkSynced=true;
+    if(!SEV_USER.treasury||SEV_USER.treasury==='df'){ $('treasury').value=fmt(m.treasuryShares||0); if($('treasurySrc')) $('treasurySrc').value=m.treasuryShares?(m.treasurySource||'')+' · '+fmt(m.treasuryShares)+'주':'자동 인식 없음'; if($('tsTag')) $('tsTag').textContent=m.treasuryShares?fmt(m.treasuryShares)+'주 보유':'보유 없음'; }
+    if(on) dfCap({t:c.t,n:c.n,d:c.d,p:c.p}); shEditRender(); }catch(e){DIAG(e,'shgRun')} }
+function shgSum(m){ return ((m.shg||{}).o||[]).reduce(function(a,x){ return a+TE.num(x.shares); },0); }
+/* 합산 대상 다른 법인 포함 */
+function shMisList(){ var o=[], a=shMisTxt(), me=(S.meta||{}).name||''; if(a) o.push({n:me,t:a,m:S.meta}); try{ if(typeof PORT==='object'&&PORT.list.length>1){ var c=PORT.curSlot(), V=PORT.ownVals(); PORT.list.forEach(function(x){ if(x===c||!(V[x.id]>0)||normCo(x.name)===normCo(me)) return; var Z=coFutRes(x.name), b=Z&&FX.shg.txt(Z.meta); if(b) o.push({n:x.name,t:b,m:Z.meta}); }); } }catch(e){DIAG(e,'shMisList')} return o; }
+/* 법인별 주주현황 쪽 문구 */
+function shMisOf(nm){ try{ if(normCo(nm)===normCo((S.meta||{}).name||'')) return shMisTxt(); var Z=coFutRes(nm); return Z?FX.shg.txt(Z.meta):''; }catch(e){ return ''; } }
+var SHM_FOOT='주주현황 주식수 차이, 주주명부 확인 후 수정 필요';
+/* 표시 쪽 : 핵심 요약, 지배구조, 해당 법인 주주현황, 지분가치·상속세가 처음 나오는 쪽 */
+function shmPage(st,title,buf){ var t=String(title||''), b=String(buf||''), s=0; if(!st.on||t==='목차') return false; if(/주주 ?현황/.test(t)&&/가치평가/.test(t)) return st.co.some(function(n){ return normCo(t).indexOf(normCo(n))>=0; }); if(/^핵심 요약|지배구조/.test(t)) s=1;
+  if(!st.v&&/지분 ?가치|지분 평가액|평가금액/.test(t+b)){ st.v=1; s=1; } if(/상속세/.test(t+b)&&!st.t){ st.t=1; s=1; } if(!st.tt&&/^상속세/.test(t)){ st.tt=1; s=1; } return !!s; }
+function shmState(){ var L=[]; try{ L=shMisList(); }catch(e){} return {on:L.length>0, co:L.map(function(x){ return x.n; }), v:0, t:0, tt:0}; }
+function shMisNote(){ var L=shMisList(); if(!L.length) return ''; return '주주명부 확인 후 수정 필요 : '+L.map(function(x){ var G=x.m&&x.m.shg, h=L.length>1||PORT.list.length>1?String(x.n).trim()+' ':'', w=!G||!G.md?'표시 지분율 적용':G.md==='tre'?'차이 '+fmt(G.tot-G.s)+'주 = 자기주식'+(G.sel==='tre'?'':' 추정'):G.md==='man'?'차이 '+fmt(G.tot-G.s)+'주 = 기타 주주':'표시 지분율 적용'; return h+(G&&G.md?'주주현황 '+fmt(G.s)+'주 ≠ 발행 '+fmt(G.tot)+'주, ':'주주현황 주식수 합계 ≠ 발행주식총수, ')+w; }).join(' / '); }
+function shMisTxt(){ var GT=FX.shg?FX.shg.txt(S.meta):''; if(GT) return GT; var tot=(S.result&&+S.result.shares)||0, s=shMis(tot); return s?'주주현황 주식수 합계 '+fmt(s)+'주 ≠ 발행주식총수 '+fmt(tot)+'주, 표시 지분율 기준 적용. 평가기준일 현재 주주명부 확인 후 수정 필요':''; }
 function stkBase(){ var tot=TE.num($('shares').value), MS=shMis(tot), L=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)) return null;
     var P=(typeof CK==='object'&&CK.p)||{}, nk=function(v){ return String(v||'').normalize('NFC').replace(/\s/g,''); }, W=L.map(function(x){ var sh=(MS?0:TE.num(x.shares))||Math.round(tot*TE.num(x.ratio)/100); return {name:x.name, type:x.type, isCorp:x.isCorp, me:!!x.me, shares:sh, ratio:sh/tot*100}; });
     var o=(nk(P.owner)&&W.filter(function(x){ return nk(x.name)===nk(P.owner); })[0])||W.filter(function(x){ return x.me; })[0]||ckDefaultHolder(W); return o&&o.ratio>0&&o.ratio<=100.005?o:null; }
@@ -25947,7 +26017,7 @@ function dfApply(){ try{ var o=dfSt(), m=S.meta; if(!m||!S.parsed) return; var s
 function dfHold(t,n0,n1){ try{ var L=((S.meta||{}).shareholders||[]); L.forEach(function(x){ if(x.b0===undefined&&TE.num(x.shares)>0){ x.b0=TE.num(x.shares); x.b0r=x.ratio; } });
     var ts=TE.num(dfSt().ts0!==undefined?dfSt().ts0:$('treasury').value), f=t==='split'?n1/n0:(n0-ts>0?(n1-ts)/(n0-ts):1); if(!t) f=1;
     L.forEach(function(x){ if(!(x.b0>0)) return; if(!t){ x.shares=x.b0; x.ratio=x.b0r; delete x.b0; delete x.b0r; return; } x.shares=x.isTreasury&&t!=='split'?x.b0:Math.round(x.b0*f); x.ratio=Math.round(x.shares/n1*10000)/100; });
-    if(ts>0){ if(t){ dfPut('ts0',ts); $('treasury').value=fmt(t==='split'?Math.round(ts*f):ts); } else { $('treasury').value=fmt(ts); dfPut('ts0',''); } SEV_USER.treasury=1; if(t!=='split') S.stkSynced=true; }
+    if(ts>0){ if(t){ dfPut('ts0',ts); $('treasury').value=fmt(t==='split'?Math.round(ts*f):ts); } else { $('treasury').value=fmt(ts); dfPut('ts0',''); } if(t){ if(!SEV_USER.treasury) SEV_USER.treasury='df'; } else if(SEV_USER.treasury==='df') delete SEV_USER.treasury; if(t!=='split') S.stkSynced=true; }
     var M=S.meta||{}, K=['topShareholderRatio','topRatio','topShareholderRatioExTreasury','treasuryRatio'];   /* 최대주주 지분율 = 변경 후 주주표 기준 */
     if(t){ if(!M.top0){ M.top0={}; K.forEach(function(k){ M.top0[k]=M[k]===undefined?null:M[k]; }); } var tn=0, tr=L.filter(function(x){ return !x.isTreasury&&TE.num(x.shares)>0; }).sort(function(a,b){ return TE.num(b.shares)-TE.num(a.shares); })[0], te=TE.num($('treasury').value); if(M.top0.treasuryRatio!=null) M.treasuryRatio=Math.round(te/n1*10000)/100; if(tr&&M.top0.topShareholderRatio){ tn=TE.num(tr.shares); M.topShareholderRatio=Math.round(tn/n1*10000)/100; if(M.top0.topRatio!=null) M.topRatio=tn/n1; if(M.top0.topShareholderRatioExTreasury!=null&&n1>te) M.topShareholderRatioExTreasury=Math.round(tn/(n1-te)*10000)/100; } }
     else if(M.top0){ K.forEach(function(k){ M[k]=M.top0[k]; }); delete M.top0; }
@@ -25973,6 +26043,7 @@ function dfItems(){ var L=[], o=dfSt(), m=S.meta||{}, a=asmY(), B=dfBsAsm(), fe=
   else if(a) L.push({k:'asmPre', t:'eok', l:a.yearEnd.slice(0,4)+'년 세전이익 (억원)', v:($('asmPre')||{}).value||'', ph:'공란 = '+a.from.slice(0,4)+'년과 동일', n:a.input?'입력값 적용':'가정 : '+a.from.slice(0,4)+'년과 동일 이익', q:1});
   dfGap().forEach(function(g){ L.push({k:'gap:'+g.year, t:'eok', l:g.year+'년 세전이익 (억원)', v:ek((o.gap||{})[g.year]), ph:'공란 = '+g.from+'년과 동일', n:g.input?'입력값 적용':'가정 : '+g.year+'년 자료 없음, 인접 사업연도 중 순손익이 큰 '+g.from+'년과 동일'}); });
   var X=dfExNow(); if(X.t>0) L.push({k:'ex', t:'sel', l:'가정 이익 중 일회성 이익', v:o.ex?'1':'', o:[['','포함 (기본)'],['1','제외']], n:X.nm+' '+X.txt});
+  if(m.shg&&(FX.shg.on(m)||S.metaShEdited)) L.push({k:'shm', t:'sel', l:'주주현황 주식수 차이 원인', v:o.shm||'', o:FX.shg.opts(m), n:S.metaShEdited&&!FX.shg.on(m)?'주주표 직접 입력값 적용':FX.shg.txt(m)});
   if(!m.foundedAt||m.dfFnd) L.push({k:'fnd', t:'date', l:'설립일', v:o.fnd||'', n:o.fnd?'입력값 적용':'가정 : 자료 없음, 사업개시 3년 이상, 경영기간 미확인'});
   if(!m.corpSize||m.dfSize) L.push({k:'size', t:'sel', l:'기업 규모', v:o.size||'', o:[['','중소기업 (가정)'],['SME','중소기업'],['MID','중견기업 (3년 평균 매출 5천억원 미만)'],['GEN','중소·중견기업 외 (할증 20%)']], n:o.size?'입력값 적용':'가정 : 자료 없음'});
   var C=o.cap||{}; L.push({k:'cap', t:'cap', l:'결산일 후 증자, 감자, 액면분할', v:C.t||'', c:C, n:C.off?'평가기준일('+C.b+') 후 거래, 평가 미반영(상증령 §54⑤), 발행주식총수 '+$('shares').value+'주':C.t?'변경 후 '+fmt(C.n)+'주 적용'+(C.t==='split'?'':', 주주별 지분율 유지 가정'):'없음 가정, 발행주식총수 '+$('shares').value+'주'});
@@ -25989,7 +26060,7 @@ function dfBind(b){ if(b.__df) return; b.__df=1;
     if(k==='cap'){ var w=t.parentNode.querySelector('.dfc'), p=t.parentNode.querySelector('.dfp'); w.hidden=!v; p.hidden=v==='split'; if(!v){ dfCap({t:''}); dfRun(); } return; }
     if(k==='asmPre'){ $('asmPre').value=v; dfRun(); return; }
     if(k==='ta'||k==='tl'||k==='re'||/^gap:/.test(k)){ var x=v.replace(/,/g,''); if(v!==''&&!/^-?\d+(\.\d+)?$/.test(x)){ var nn=b.querySelector('[data-dfn="'+k+'"]'); if(nn) nn.textContent='숫자만 입력 가능 (억원)'; return; } v=v===''?'':Math.round(+x*1e8); }
-    dfPut(k,k==='ex'?(v?1:''):v); if(S.needBS&&S.needBS.length&&!(dfSt().ta>0&&dfSt().tl!==undefined)&&(k==='ta'||k==='tl')){ dfApply(); if(pick('totalAssets',S.baseCol)===null||pick('totalLiab',S.baseCol)===null) return; } dfRun(); });
+    dfPut(k,k==='ex'?(v?1:''):v); if(k==='shm'){ S.metaShEdited=false; try{ if(window.MULTI&&MULTI.shmOf) MULTI.shmOf((S.meta||{}).name||'',v); }catch(e){DIAG(e,'df.shm')} } if(S.needBS&&S.needBS.length&&!(dfSt().ta>0&&dfSt().tl!==undefined)&&(k==='ta'||k==='tl')){ dfApply(); if(pick('totalAssets',S.baseCol)===null||pick('totalLiab',S.baseCol)===null) return; } dfRun(); });
   b.addEventListener('click',function(ev){ var t=ev.target; if(!t||t.getAttribute('data-dfc')!=='go') return; ev.preventDefault(); ev.stopPropagation(); var f=t.closest('.dfi'), g=function(k){ return (f.querySelector('[data-dfc="'+k+'"]')||{}).value||''; }; var m=dfCap({t:f.querySelector('[data-df="cap"]').value, n:g('n'), d:g('d'), p:g('p')}); if(m){ f.querySelector('[data-dfn]').textContent=m; return; } dfRun(); }); }
 function dfHost(box){ try{ var L=dfItems(); if(!box||!L.length) return; var d=document.createElement('div'); d.innerHTML=dfHtml(L); box.appendChild(d); dfBind(d); }catch(e){DIAG(e,'dfHost')} }
 /* 재무제표 판독 불가(스캔본 등) : 총계, 세전이익, 자본금 입력값으로 평가 */
@@ -26027,7 +26098,7 @@ function valAssumeTxt(){
   try{
     var o=[], SU=S.sevUse||{}, X=(window.__sevCk&&window.__sevCk.inp)||null, A=(X&&X.asset)||{}, vp=S.vParams||{};
     if(!evalDateInput()) o.push(evalBaseStale()?'평가기준일 = 최근 결산일 익일(4개 사업연도 이상 자료 없음, 최근 결산서 필요)':'평가기준일 미입력 = 작성일');
-    var AT=asmTxt(); if(AT) o.push(AT); var ST=shAssumeTxt(); if(ST) o.push(ST); var MT=shMisTxt(); if(MT) o.push(MT); try{ if(PORT.list.length>1) PORT.tieTxts().forEach(function(x){ o.push(x); }); var FQ=PORT.list.length>1?fbSeqTxt():''; if(FQ) o.push(FQ); }catch(e){DIAG(e,'tieTxts')} dfTxts().forEach(function(x){ o.push(x[1]); }); try{ PORT.bookTxts().forEach(function(x){ o.push(x); }); }catch(e){DIAG(e,'bookTxts')} corpTxts().forEach(function(x){ o.push(x); });
+    var AT=asmTxt(); if(AT) o.push(AT); var ST=shAssumeTxt(); if(ST) o.push(ST); var MT=shMisList(); MT.forEach(function(x){ o.push((MT.length>1||x.m!==S.meta?String(x.n).trim()+' ':'')+x.t); }); try{ if(PORT.list.length>1) PORT.tieTxts().forEach(function(x){ o.push(x); }); var FQ=PORT.list.length>1?fbSeqTxt():''; if(FQ) o.push(FQ); }catch(e){DIAG(e,'tieTxts')} dfTxts().forEach(function(x){ o.push(x[1]); }); try{ PORT.bookTxts().forEach(function(x){ o.push(x); }); }catch(e){DIAG(e,'bookTxts')} corpTxts().forEach(function(x){ o.push(x); });
     if(/5,000원 가정/.test(String(S.parSource||''))&&!S.parValueUserSet&&!SEV_USER.parValue&&!(pick('parValue',S.baseCol)>0)&&TE.num($('parValue').value)===5000) o.push('액면가 = '+fmt(TE.num($('parValue').value))+'원 가정(자료 없음)');
     var tx=(S.result&&S.result.txUsed)||[]; if(!tx.length||tx.some(function(x){ return !x; })) o.push('순손익 = 결산서 법인세비용차감전순이익 − 법인세비용(세무조정 가감 미반영)');
     if((S.baREBook||0)>0&&!(wonOf('reAppraised')>0)&&!(wonOf('reMarket')>0)&&!(A.realEstate||[]).some(function(p){ return p&&(TE.num(p.baseValue)>0||TE.num(p.market)>0); })) o.push('부동산 = 장부가액(보충적평가액 미입력)');
@@ -32918,6 +32989,7 @@ function bizSizeOut(){ try{
     return {avg:res.sizeAvgRev, n:res.sizeRevYears, years:Y, src:src};
   }catch(e){ return null; } }
 var CORP_REF='주주 전원 법인, 개인 주주 가정 참고 산출';
+function hdRef(){ var o=[]; if(corpOnlyTxt()) o.push(CORP_REF); try{ if(shMisList().length) o.push(SHM_FOOT); }catch(e){} return o.join(' / '); }
 function deckTitle(){ return ((bizIndOut()||bizSizeOut())?DECK_TITLE_NOBIZ:DECK_TITLE)+(corpOnlyTxt()?'(개인 주주 가정 참고 산출)':''); }
 
 var SPEC={
@@ -36483,7 +36555,7 @@ function d2RdPages(K,model,deck){
           var pyT=Math.max(0.07,Math.min(0.20,((RD_BOT-top)*0.78/(ents.length+1)-14*1.26/72)/2));   
           return [rdTable(K,RD_W,{head:['장','내용','쪽'],rows:ents,fs:14,py:pyT,cols:[{f:0.8,al:'center',b:true},{f:6,al:'left',b:true},{f:0.8,al:'right'}]})]; }};
         var tq=rdResolve(ctx,toc); if(tq.length===1){ fin.splice(ci+1,0,tq[0]); ctx.log.push('목차 : '+ents.length+'개 장'); } } } }catch(e){ ctx.log.push('목차 오류 : '+(e&&e.message)); }
-  RD_YY2=0;   
+  RD_YY2=0; SHM_ST=null;
   return {fin:fin,ctx:ctx};
 }
 /* ==H2양식== 리서치 리포트형 · 갈색 양식과 같은 쪽, 같은 숫자 */
@@ -36514,6 +36586,13 @@ rdCover=function(K,meta){ if(!rdH2()) return RD_CR.cover(K,meta); RD_H2N.no=RD_H
   K.line(x,6.25,W-0.5,6.25,'C9D6EA',0.75); K.t([meta.ymd?meta.ymd:'',rdAuth()?'작성 : '+rdAuth():''].filter(Boolean).join('   '),x,6.42,13,false,'55607A'); };
 rdDivider=function(K,sl){ if(!rdH2()) return RD_CR.divider(K,sl); var W=D2.W; RD_H2N.no=sl.no||''; RD_H2N.ti=rdTx(sl.title||''); K.rect(0,0,W,D2.H,'FFFFFF'); rdH2Img(K,'div',0,0,W,2.9); K.rect(0,2.9,W,0.05,'1F3A68'); var nw=K.w(sl.no||'',80,false), lx=Math.max(2.75,0.85+nw+0.3); K.t(sl.no||'',0.85,3.45,80,false,'2F7FD0'); K.line(lx,3.62,lx,4.85,'C9D6EA',0.75); K.tl(K.wrap(RD_H2N.ti,34,true,W-lx-1.1),lx+0.3,3.85,34,true,'1F3A68','left',34*1.2/72); K.line(0.85,6.7,W-0.85,6.7,'C9D6EA',0.6); };
 rdClosing=function(K){ if(!rdH2()) return RD_CR.closing(K); var W=D2.W; K.rect(0,0,W,D2.H,'FFFFFF'); rdH2Img(K,'div',0,0,W,2.9); K.rect(0,2.9,W,0.05,'1F3A68'); K.t('감사합니다',W/2,4.05,30,true,'1F3A68','center'); K.rect(W/2-0.4,4.68,0.8,0.05,'2F7FD0'); if(rdAuth()) K.t(rdAuth(),W/2,4.95,13,false,'55607A','center'); };
+/* 주주명부 확인 필요 표시 : 표지, 핵심 요약, 지분가치·상속세가 처음 나오는 쪽 하단 */
+var SHM_ST=null;
+(function(){ var P=RdK.prototype, o=P.t, c0=rdCover, h0=rdChrome, f0=rdFoot; P.t=function(s){ if(SHM_ST&&s!=null) SHM_ST.buf+=s; return o.apply(this,arguments); };
+  rdCover=function(K,meta){ SHM_ST=shmState(); SHM_ST.buf=''; c0(K,meta); if(!SHM_ST.on) return; if(/상속세/.test(SHM_ST.buf)) SHM_ST.t=1; var h2=rdH2(), x=h2?3.9:SHM_CVX, L=K.wrap(shMisNote(),12,false,D2.W-x-0.5).slice(0,3), y=h2?6.76:6.95-(L.length-1)*0.21; K.tl(L,h2?x:D2.W/2,y,12,false,h2?'2F7FD0':RDC.em,h2?'left':'center',0.21); };
+  rdChrome=function(K,title,no,total){ if(!SHM_ST) SHM_ST=shmState(); SHM_ST.buf=''; SHM_ST.ti=rdTx(title); return h0(K,title,no,total); };
+  rdFoot=function(K,no,total){ var on=SHM_ST&&shmPage(SHM_ST,SHM_ST.ti,SHM_ST.buf); f0(K,no,total); if(on) K.t(SHM_FOOT,RD_X+RD_W-(rdH2()?(rdAuth()?K.w(rdAuth(),12)+0.2:0):K.w([rdAuth(),no+' / '+total].filter(Boolean).join('   '),12)+0.25),7.08,12,true,rdH2()?'2F7FD0':RDC.em,'right'); }; })();
+var SHM_CVX=0.41;
 /* ==/H2양식== */
 function d2RdRender(model){
   var J=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
@@ -36544,7 +36623,7 @@ function d2RdRender(model){
     if(p.dg) rdDrawDg(K,p); else p.lay.place();
     rdFoot(K,pi+1,TOTAL);   
   });
-  RD_YY2=0;   
+  RD_YY2=0; SHM_ST=null;
   D2RD.log=ctx.log;
   doc.save((meta.cover||meta.name||'브리핑')+'_가치평가브리핑_'+(rdH2()?'':rdBlue()?'블루_':'갈색_')+(meta.today||'')+'.pdf');
 }
@@ -36637,7 +36716,7 @@ function d2RdPptx(Lib,model){
     if(p.dg) rdDrawDg(K,p); else p.lay.place();
     rdFoot(K,pi+1,TOTAL);   
   });
-  RD_YY2=0;   
+  RD_YY2=0; SHM_ST=null;
   doc.flush();
   window.__D2RD_PPT={slides:TOTAL,shapes:doc.n,log:PG.ctx.log};
   if(rdH2()) rdH2Pres(pres); else if(!rdBlue()) foCanonPres(pres);   
@@ -39416,7 +39495,7 @@ function renderPptx(Lib,model){
     
     s.addText(sl.title,{x:Ppg.title.x,y:Ppg.title.y,w:Math.max(Ppg.title.w,DK.W-Ppg.title.x-0.45),h:Ppg.title.h,
       fontSize:Ppg.title.fs,fontFace:PPTF.b,color:PPT.white,valign:'middle',margin:0});
-    if(corpOnlyTxt()) s.addText(CORP_REF,{x:DK.W-5.45,y:HB_H-0.24,w:5.0,h:0.2,fontSize:11,fontFace:PPTF.r,color:PPT.white,align:'right',valign:'middle',margin:0});
+    if(hdRef()) s.addText(hdRef(),{x:DK.W-5.45,y:HB_H-0.24,w:5.0,h:0.2,fontSize:11,fontFace:PPTF.r,color:PPT.white,align:'right',valign:'middle',margin:0});
 
     sl.blocks.forEach(function(b){
       if(b.t==='verdict'){ pvVerdict(p,s,b); return; }
@@ -41458,7 +41537,7 @@ function buildSuccessionDoc(D, m){
       properties:{page:{
         size:{width:11906,height:16838,orientation:D.PageOrientation.PORTRAIT},
         margin:{top:1134,bottom:1134,left:1134,right:1134}}},
-      headers:corpOnlyTxt()?{default:new D.Header({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[new D.TextRun({text:CORP_REF,size:16,color:GRAY,font:F})]})]})}:undefined,
+      headers:hdRef()?{default:new D.Header({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[new D.TextRun({text:hdRef(),size:16,color:GRAY,font:F})]})]})}:undefined,
       footers:{default:new D.Footer({children:[
         new D.Paragraph({alignment:D.AlignmentType.CENTER,
           children:[new D.TextRun({text:'',size:15,color:GRAY,font:F}),
@@ -46873,6 +46952,8 @@ $('xlsx').addEventListener('click',function(){
 
   try{ window.__xlSec=xsecAll(wb); }catch(e){ window.__xlSec=['섹션 실패 '+String(e&&e.message||e)]; DIAG(e,'xlsx.xsec'); }   
   try{ window.__xlAudit=xkFinish(wb); }catch(e){ window.__xlAudit={fail:String(e&&e.stack||e)}; DIAG(e,'xlsx.xkFinish'); }   
+  /* 지분가치·상속세 산출 시트 부제 : 주주명부 확인 필요 표시 */
+  try{ var smN=shMisNote(); if(smN) wb.SheetNames.forEach(function(n){ if(!/^(브리핑요약|승계요약|주식평가|가치추이|상속세|상속세_20년추이|가업승계|세경로_총세금)$/.test(n)) return; var c=wb.Sheets[n].A2; if(c&&typeof c.v==='string'&&!c.f){ c.v=smN+'  ·  '+c.v; delete c.w; delete c.h; delete c.r; } }); }catch(e){DIAG(e,'xlsx.shm')}
   XLSX.writeFile(wb,name+'_비상장주식평가_'+today+'.xlsx');
 });
 
@@ -49168,7 +49249,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
             (PDs.assume&&PDs.assume[0]?' · '+(pdA||pdL?String(PDs.assume[0]).replace(/경과분 이익 [\d,]+원, 법인세 [\d,]+원을 /,''):PDs.assume[0]):'')});   
           try{ var scrCo=String(($('corpName')&&$('corpName').value)||'').trim(), isScr=scrCo?normCo(vc.name)===normCo(scrCo):Math.abs((+(S.vParams||{}).netAsset||0)-(+vpp.netAsset||0))<1;
             var RZN=isScr?ckSevZeroNote():''; if(RZN) blk2.push({t:'note',keep:true,retNote:1,text:RZN});
-            var ASN=isScr?valAssumeTxt().split(' · ').filter(function(x){ return x&&!/^(평가기준일|퇴직급여추계액) /.test(x); }).join(', '):''; if(ASN) blk2.push({t:'note',keep:true,pdNote:1,text:'적용 전제 : '+ASN}); }catch(e){DIAG(e,'deck.sevZero')}   
+            var SMO=shMisList().filter(function(x){ return x.m!==S.meta; }).map(function(x){ return String(x.n).trim()+' '+x.t; }), ASN=isScr?valAssumeTxt().split(' · ').filter(function(x){ return x&&!/^(평가기준일|퇴직급여추계액) /.test(x)&&SMO.indexOf(x)<0; }).join(', '):shMisOf(vc.name); if(ASN) blk2.push({t:'note',keep:true,pdNote:1,text:'적용 전제 : '+ASN}); }catch(e){DIAG(e,'deck.sevZero')}   
           if(HON&&!blkShare) blk2.push(HON);
           if(blkShare&&(SH2.length>2||CB1||HON||blk2.some(function(b){ return b&&b.t==='note'; }))){
             content(subBase,subTxt,blk2.filter(function(b){ return !(b&&b.pdNote); }),{bot:7.18});   
@@ -54320,7 +54401,7 @@ var MULTI=(function(){
       if(scan){ c.notes.push(nm+' — 글자층 없는 스캔본이라 못 읽음 [확인 필요]'); return; }
       if(k!=='tax'){ var __sk=''; try{ __sk=sniffPages(o.pages)||(kindFromName(nm)==='tx'?'tx':''); }catch(e){} if(__sk==='tx'){ c.notes.push(nm+' — '+PUB_ONLY+'(이 파일은 읽지 않음)'); return; } }
       if(k==='cretop'&&FSExtract.isDart&&FSExtract.isDart(o.pages)) k='dart';
-      var FP=k==='cretop'?FSExtract.parse(o.pages):null, x=k==='cretop'?SEV.cretopRead(FP,o.pages,nm):SEV.dartRead(o.pages,nm);
+      var FP=k==='cretop'?FSExtract.parse(o.pages):null; if(FP&&c.shm&&(FP.meta||{}).shg) FSExtract.shg.ap(FP.meta,c.shm); var x=k==='cretop'?SEV.cretopRead(FP,o.pages,nm):SEV.dartRead(o.pages,nm);
       if(FP) c.aff=((FP.meta||{}).affiliates||[]).filter(function(a){ return a&&a.name&&+a.ratio>0; }).map(function(a){ return {name:a.name, rel:String(a.relation||''), ratio:+a.ratio, file:nm}; });   
       if(FP){ c.cmeta=cmetaOf(FP); try{ c.meta=cp(FP.meta||{}); }catch(e){ c.meta=null; } }
       if(FP) c.pctHolders=((FP.meta||{}).shareholders||[]).filter(function(h){ return h&&!h.isTreasury&&!(h.shares>0)&&h.ratio>0; }).map(function(h){ return {name:h.name, ratio:+h.ratio}; });   
@@ -54619,7 +54700,8 @@ var MULTI=(function(){
     
     h.push('<div class="mh" style="margin-top:12px"><b>① 주주·지분</b><span class="mnote">회사마다 주주 합 = 발행주식(100%)이어야 주가가 나와요 · 칸을 고치면 다시 계산</span></div><div class="mresg">');
     st.cos.forEach(function(c){ if(!c.inp) return; var sum=rowsSum(c), T=totalIss(c), ok=T>0&&sum===T;
-      h.push('<div class="mrow" data-mcard="'+c.id+'"><div class="mh"><span class="mbadge">'+c.id+'</span><b>'+esc(c.name)+'</b></div><div class="mnote" style="margin-bottom:6px">'+esc(c.rowsFrom||'자료 없음')+'</div>'+(afTxt(c)?'<div class="mnote mauto" style="margin-bottom:6px">· '+esc(afTxt(c))+'</div>':''));
+      h.push('<div class="mrow" data-mcard="'+c.id+'"><div class="mh"><span class="mbadge">'+c.id+'</span><b>'+esc(c.name)+'</b></div><div class="mnote" style="margin-bottom:6px">'+esc(c.rowsFrom||'자료 없음')+'</div>'+(afTxt(c)?'<div class="mnote mauto" style="margin-bottom:6px">· '+esc(afTxt(c))+'</div>':'')
+        +(function(){ var O=FSExtract.shg.opts(c.meta); if(!O.length) return ''; return '<label class="mnote mauto" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">주주현황 주식수 차이 원인 <select data-mshg="'+c.id+'">'+O.map(function(o){ return '<option value="'+o[0]+'"'+(o[0]===(c.shm||'')?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select></label><div class="mnote mauto" style="margin-bottom:6px">· '+esc(c.rowsEdited?'주주표 직접 입력값 적용':FSExtract.shg.txt(c.meta))+'</div>'; })());
       var others=st.cos.filter(function(x){ return x!==c&&x.inp; });
       (c.rows||[]).forEach(function(rw,j){ var o=rw.orig||{}, hd=rw.hand||{}, kk=c.id+'|'+j+'|', isX=!rw.co&&rw.rel==='법인(그 밖)', isCo=!!rw.co||isX;
         h.push('<div class="msh'+(rw.auto?' mauto':'')+'">'
@@ -54691,6 +54773,7 @@ var MULTI=(function(){
     b.querySelectorAll('[data-mradd]').forEach(function(x){ x.onclick=function(e){ e.preventDefault(); var c=byId(x.dataset.mradd); c.rows.push({name:'',shares:0,pct:null,rel:'',co:'',orig:{},hand:{}}); st.focus=c.id+'|'+(c.rows.length-1)+'|name'; render(); }; });
     b.querySelectorAll('[data-mfill]').forEach(function(x){ x.onclick=function(e){ e.preventDefault(); var c=byId(x.dataset.mfill), d=issued(c)-rowsSum(c); if(d>0) c.rows.push({name:'기타 주주',shares:d,pct:null,rel:'기타',co:'',orig:{},hand:{name:true,shares:true}}); c.rowsEdited=true; redo(); }; });
     b.querySelectorAll('[data-mcl]').forEach(function(x){ x.onchange=function(){ setClient(x.value); redo(); }; });
+    b.querySelectorAll('[data-mshg]').forEach(function(x){ x.onchange=function(){ setShm(byId(x.dataset.mshg),x.value); }; });
     b.querySelectorAll('[data-msame]').forEach(function(x){ x.onchange=function(){ var R=refCo(), c=byId(x.dataset.msame); if(!R||!c) return; st.same=st.same||{}; if(x.checked) st.same[sameKey(R,c,st.client)]=true; else meGroup().forEach(function(y){ if(y!==c) st.same[sameKey(y,c,st.client)]=false; }); st.on=false; redo(); }; });   
     b.querySelectorAll('[data-mplan]').forEach(function(x){ x.onchange=function(){ setPlan(x.dataset.mplan); redo(); }; });
     b.querySelectorAll('[data-mre]').forEach(function(x){ x.onchange=function(){ var p=x.dataset.mre.split('|'); st.re[+p[0]][p[1]]=x.classList.contains('mnum')?String(x.value).replace(/,/g,''):x.value; render(); }; });
@@ -54708,6 +54791,11 @@ var MULTI=(function(){
     catch(e){ st.oneMsg='오류 — '+e.message; }
     render(); try{ var q=document.getElementById('qflowBox'); if(q){ q.open=true; setTimeout(function(){ try{ q.scrollIntoView({block:'start',behavior:'smooth'}); }catch(x){} },300); } }catch(e){}
   }
+  /* 주주현황 주식수 차이 원인 변경 = 해당 법인 재판독 후 재산정. 보고서 반영 상태이면 재반영 */
+  function setShm(c,v){ if(!c||(c.shm||'')===(v||'')) return Promise.resolve(); var on=st.on; c.shm=v||''; c.rows=null; c.rowsEdited=false; c.autoFill=''; c.tsDone=false; st.busy=1; render();
+    return readCo(c).then(function(){ st.busy=0; c.rows=null; c.tsDone=false; c.R0=null; if(on) st.on=false; redo(); if(on||c===byId(st.plan)){ shmSync(c); if(on){ applyPlan(); render(); } } }).catch(function(e){ st.busy=0; st.err=e.message; render(); }); }
+  function shmSync(c){ try{ if(!c||!(S.meta||{}).shg||key((S.meta||{}).name||'')!==key(c.name)||(dfSt().shm||'')===(c.shm||'')) return; dfPut('shm',c.shm||''); $('run').click(); }catch(e){ DIAG(e,'multi.shm'); } }
+  function shmOf(nm,v){ if(st.n<2||!st.sol) return false; var c=st.cos.filter(function(x){ return x.inp&&key(x.name)===key(nm); })[0]; if(!c||(c.shm||'')===(v||'')) return false; setShm(c,v); return true; }
   function readAll(){
     if(st.n===1){ readOne(); return; }
     st.busy=1; render(); var chain=Promise.resolve();
@@ -54762,6 +54850,7 @@ var MULTI=(function(){
     if(!(plan.rows||[]).some(isPer)&&(plan.rows||[]).some(function(r){ return r.name&&r.rel!=='자기주식'&&nn(r.shares)>0; })) return {err:'플랜 회사('+plan.name+') 개인 주주 없음 = 상속세 산정 대상 아님(상증법 §3의2①), 개인 주주가 있는 법인을 플랜 회사로 선택 필요. 해당 법인만 첨부 시 개인 주주 가정 참고 산출 가능'};
     if(st.client&&!inCo(plan,st.client)) return {err:'고객 '+st.client+' = 플랜 회사('+plan.name+') 주주 아님, 플랜 회사 또는 고객 변경 필요'};
     if(pn&&key(plan.name)!==pn&&key((plan.inp.corp||{}).name)!==pn) return {err:'지금 화면 회사('+((S.meta&&S.meta.name)||'')+') ≠ 플랜 회사('+plan.name+') — 플랜 회사 자료를 1단계에 넣어 평가한 뒤'};
+    shmSync(plan);
     st.on=true; dropSlots(true);   /* 일괄 첨부로 연결된 평가차액을 뺀 상태에서 재산정 여부 판정(플랜 회사 변경 후 재반영 포함) */
     var u=fv(plan.id), r=S.result||{};
     
@@ -54945,7 +55034,7 @@ var MULTI=(function(){
       return [x.co?((byId(x.co)||{}).name||x.name)+' (법인)':(ts?'자기주식':x.name), won(s)+' 주', iss>0?pctS(s/iss):'-', par?won(s*par):'—', won(s*base)].concat(prem?[won(s*(u||0))]:[]); });
     var sm=['합 계', won(sS)+' 주', iss>0?pctS(sS/iss):'100.00%', par?won(sP):'—', won(sV)].concat(prem?[won(sX)]:[]); sm.__b=1; rows.push(sm);
     var top=(c.rows||[]).filter(function(x){ return nn(x.shares)>0&&x.rel!=='자기주식'; }).sort(function(a,b){ return nn(b.shares)-nn(a.shares); })[0];
-    var S3=slide('Ⅱ. 자산가치평가 — '+nm+' — 주주 현황','주주 '+(rows.length-1)+'명 · 지분율, 평가금액 · 단위: 원',[tbl(head,rows),{t:'note', keep:true, text:'법인 주주 = 회사끼리 지분(묶어 계산) / 평가금액 = 1주 평가액 '+won(u)+'원 × 주식 수'+(prem?'':' / 평가금액 (할증평가 적용) : 해당없음 (최대주주 할증평가 미적용 법인)')}].concat((function(){ var t=parNote(c.name); return t?[{t:'note', keep:true, text:t}]:[]; })()));   
+    var S3=slide('Ⅱ. 자산가치평가 — '+nm+' — 주주 현황','주주 '+(rows.length-1)+'명 · 지분율, 평가금액 · 단위: 원',[tbl(head,rows),{t:'note', keep:true, text:'법인 주주 = 회사끼리 지분(묶어 계산) / 평가금액 = 1주 평가액 '+won(u)+'원 × 주식 수'+(prem?'':' / 평가금액 (할증평가 적용) : 해당없음 (최대주주 할증평가 미적용 법인)')}].concat((function(){ var t=parNote(c.name); return t?[{t:'note', keep:true, text:t}]:[]; })()).concat((function(){ var t=c.rowsEdited?'':FSExtract.shg.txt(c.meta); return t?[{t:'note', keep:true, text:t}]:[]; })()));   
     return S3;
   }
   function nowSlides(){ return [totalSlide(),govSlide2()]; }   
@@ -55202,7 +55291,7 @@ var MULTI=(function(){
   function parOf(n){ var c=coByName(n); return c?(nn((c.inp.shares||{}).par)||nn((c.inp.corp||{}).par)):0; }
   function parNote(n){ var c=coByName(n), a=c&&(c.inp.shares||{}).assume; if(!a||!(a.parAssumed||a.shares)) return '';
     return '가정 : 발행주식총수를 자료에서 못 읽어 액면가 '+won(a.par)+'원('+(a.parAssumed?'가정':'자료에서 읽은 값')+')으로 자본금 '+won(a.cap)+'원 ÷ 액면 '+won(a.par)+'원 = '+won(a.shares)+'주로 계산 — 법인등기부등본, 주주명부의 실제 주식수 확인 [확인 필요]'; }
-  return {withSol:withSol, bookTxts:function(){ var P=byId(st.plan); return (st.links||[]).filter(function(l){ return P&&l.from===P.id&&(l.noBook||l.acct); }).map(function(l){ return PORT.bookTxt(P.name,byId(l.to).name,l); }); }, setPlan:setPlan, setClient:setClient, totals:totals, tieTxts:tieTxts, parOf:parOf, parNote:parNote, pctBasis:pctBasis, syncPct:syncPct, liveCard:liveCard, cmetaOf:cmetaOf, govSlide2:function(){ return govSlide2(); }, card1:function(){ return card1(); }, exMulti:function(){ return exMulti(); }, people:people, redo:redo, feedPlan:feedPlan, bookAsk:bookAsk, setBook:setBook, bookNotes:bookNotes, many:many, rowsOf:rowsOf, gateMsg:gateMsg, gate:gate, get on(){ return st.on; }, st:st, init:init, setN:setN, setPending:setPending, solve:solve, readCo:readCo, applyPlan:applyPlan, consol:consol, deckPost:deckPost, dump:dump, holdAdd:holdAdd, holdGrowCut:holdGrowCut, yrSolve:yrSolve, totals:totals, render:render};
+  return {withSol:withSol, shmOf:shmOf, bookTxts:function(){ var P=byId(st.plan); return (st.links||[]).filter(function(l){ return P&&l.from===P.id&&(l.noBook||l.acct); }).map(function(l){ return PORT.bookTxt(P.name,byId(l.to).name,l); }); }, setPlan:setPlan, setClient:setClient, totals:totals, tieTxts:tieTxts, parOf:parOf, parNote:parNote, pctBasis:pctBasis, syncPct:syncPct, liveCard:liveCard, cmetaOf:cmetaOf, govSlide2:function(){ return govSlide2(); }, card1:function(){ return card1(); }, exMulti:function(){ return exMulti(); }, people:people, redo:redo, feedPlan:feedPlan, bookAsk:bookAsk, setBook:setBook, bookNotes:bookNotes, many:many, rowsOf:rowsOf, gateMsg:gateMsg, gate:gate, get on(){ return st.on; }, st:st, init:init, setN:setN, setPending:setPending, solve:solve, readCo:readCo, applyPlan:applyPlan, consol:consol, deckPost:deckPost, dump:dump, holdAdd:holdAdd, holdGrowCut:holdGrowCut, yrSolve:yrSolve, totals:totals, render:render};
 })();
 window.MULTI=MULTI;
 
@@ -56569,7 +56658,7 @@ function v8DeckPdfSave(){
     FOV.pdf(doc,FOV.corner(1.5,HB_H3,true),1);   
     setF(true,Ppg3.title.fs,C.white);
     doc.text(String(sl.title||''),Ppg3.title.x,Ppg3.title.y+Ppg3.title.fs/72*0.92);
-    if(corpOnlyTxt()){ setF(false,11,C.white); doc.text(CORP_REF,W-0.45,HB_H3-0.07,{align:'right'}); }
+    if(hdRef()){ setF(false,11,C.white); doc.text(hdRef(),W-0.45,HB_H3-0.07,{align:'right'}); }
     
     (sl.blocks||[]).forEach(function(b){
       var y=(b.y!==undefined&&b.y!==null)?b.y:DK.TOP;
