@@ -17774,6 +17774,7 @@ var BIZA = (function () {
     }
     
     var fix = [];
+    if (res.asm > 0) { var aL = ((res.amb || []).filter(function (x) { return /이익 증가분/.test(x.label || ''); })[0] || {}).label || '직전 사업연도 이익 증가분'; R[131].h = (R[131].h || 0) + res.asm; R[131].hOver = true; R[131].j = (R[131].j || 0) + res.asm; why(131, aL + ' ' + Math.round(res.asm).toLocaleString() + ' = 자료 없음, 전액 사업무관자산'); }
     var dH = res.ta - hSum();
     if (Math.abs(dH) > 0.5) { R[131].h = (R[131].h || 0) + dH; R[131].hOver = true; fix.push({ r: 131, col: 'H', amt: dH }); why(131, '검토대상 총자산 맞춤 ' + Math.round(dH).toLocaleString() + '(계정으로 못 나눈 차이 · 크레탑 계산 총자산 ' + Math.round(res.ta).toLocaleString() + ') [확인 필요]'); }
     var dJ = res.idle - jSum();
@@ -17866,6 +17867,7 @@ var BIZA = (function () {
       yuboFloor: (!stl.length && r.ratio && +(r.ratio.stYuboIn !== undefined ? r.ratio.stYuboIn : r.ratio.stYubo) > 0) ? [{ end: +(r.ratio.stYuboIn !== undefined ? r.ratio.stYuboIn : r.ratio.stYubo) }] : [],   
       postCap: pcAmt > 0 ? { amt: pcAmt, src: PC.source === 'nonbiz' ? 'nonbiz' : 'biz' } : null,
       industry: inp.bizInd || '', rePctIn: '', manual: 0 };
+    var As = (r.period && r.period.asm) || null; if (As) { o.asmProfit = +As.profit || 0; o.asmTax = +As.tax || 0; o.asmLabel = (As.ys && As.ys.length ? As.ys.map(function (q) { return q.year; }).join(', ') : String(As.yearEnd || '').slice(0, 4)) + '년 이익 증가분' + (As.input ? '' : '(가정)'); }
     var res = calc(o); if (!res) return { none: '자산총계를 못 읽음 — 재무상태표 확인' };
     var cu = (user.cash || []).slice(0, 2);
     if (cu.some(ok)) { o.cashFill = [0, 1].map(function (k) { return ok(cu[k]) ? +cu[k] : res.cashAvg3; }); res = calc(o); }
@@ -21219,7 +21221,7 @@ function autoFill(){
   var totShares=TE.num($('shares').value), topSh=null;
   (m.shareholders||[]).forEach(function(x){
     if(x.isTreasury) return;
-    var sh=x.shares||((x.ratio&&totShares)?Math.round(x.ratio/100*totShares):0);
+    var sh=(shMis(totShares,m.shareholders)?0:x.shares)||((x.ratio&&totShares)?Math.round(x.ratio/100*totShares):0);
     if(!sh) return;
     if(!topSh||sh>topSh.sh) topSh={name:x.name,sh:sh,est:!x.shares};
   });
@@ -22535,8 +22537,10 @@ function qfSqVals(id,a){ if(!a||!a.c||a.c==='unk'||a.c==='none') return null; va
 
 function fbSizeOf(nm){ try{ var k=function(x){ return String(x||'').replace(/\s|\(주\)|㈜|주식회사/g,''); }, n=k(nm);
     if(!n||n===k((S.meta||{}).name)) return String(S.sevSize||'');
-    var c=((window.MULTI&&MULTI.st&&MULTI.st.cos)||[]).filter(function(x){ return x.inp&&(k(x.name)===n||k((x.inp.corp||{}).name)===n); })[0];
-    return c?String((c.inp.corp||{}).size||''):''; }catch(e){ return ''; } }
+    var c=((window.MULTI&&MULTI.st&&MULTI.st.cos)||[]).filter(function(x){ return x.inp&&(k(x.name)===n||k((x.inp.corp||{}).name)===n); })[0], Z=coFutRes(nm), R=Z&&Z.R;
+    /* 현재 화면 법인과 동일 판정 : 평균 매출 5천억원 이상 = 일반기업 */
+    if(R&&(R.sizeEff==='GENERAL'||(R.sizeAvgRev>=5e11&&R.sizeRevYears>0))) return 'GENERAL';
+    return (c&&String((c.inp.corp||{}).size||''))||(Z&&String(((Z.inp||{}).corp||{}).size||''))||String((R&&R.sizeEff)||''); }catch(e){ return ''; } }
 /* 2027.7.1. 이후 상속개시분, 증여분 : 업종 요건(상증법 §18의2①1호 다목)과 가업상속공제심사위원회 인정 기술·노하우 요건(라목) 모두 충족 — 체크리스트 fbInd, fbTech = 'unk' 미확인(충족 전제), 'yes', 'no' */
 function fbReq27(){ var p=(typeof CK==='object'&&CK&&CK.p)||{}, f=[], u=[]; if(p.fbInd==='no') f.push('업종 요건(다목)'); else if(p.fbInd!=='yes') u.push('업종'); if(p.fbTech==='no') f.push('심사위원회 인정 기술·노하우 요건(라목)'); else if(p.fbTech!=='yes') u.push('기술·노하우');
   return {fail:f.length?f.join(', ')+' 미충족(상증법 §18의2①1호)':'', unk:f.length?[]:u}; }
@@ -23167,12 +23171,12 @@ function subjNotCeo(){
     var m=S.meta||{}, ceoRaw=String(m.ceo||''), ceos=ceoRaw.split(/[,，·\/]|외\s*\d*\s*명?/).map(ckNm).filter(Boolean);
     if(!ceos.length) return null;
     var ownRaw=''; try{ ownRaw=String((typeof CK==='object'&&CK.p)?(CK.p.owner||''):''); }catch(e){ ownRaw=''; }
-    if(!ownRaw&&S.result){ var top=shareholderRows(S.result).filter(function(x){ return !x.treasury&&!x.unknown; }).sort(function(a,b){ return (b.ratio||0)-(a.ratio||0); })[0]; ownRaw=top?String(top.name||''):''; }
-    var own=ckNm(ownRaw);
-    
-    var isCo=corpNm(ownRaw)||corpNm(own);
-    try{ if(!isCo&&typeof PORT==='object'&&PORT.list) isCo=PORT.list.some(function(x){ return ckNm(x.name)===own; }); }catch(e){}
-    try{ if(!isCo) isCo=(m.shareholders||[]).some(function(x){ return ckNm(x.name)===own&&(corpNm(x.name)||/법인/.test(String(x.type||''))); }); }catch(e){}
+    var coOf=function(raw){ var o=ckNm(raw), c=corpNm(raw)||corpNm(o);
+      try{ if(!c&&typeof PORT==='object'&&PORT.list) c=PORT.list.some(function(x){ return ckNm(x.name)===o; }); }catch(e){}
+      try{ if(!c) c=(m.shareholders||[]).some(function(x){ return ckNm(x.name)===o&&(corpNm(x.name)||/법인/.test(String(x.type||''))); }); }catch(e){} return !!c; };
+    /* 기준 주주 = 개인 최대 주주(최대주주가 법인인 회사 포함) */
+    if((!ownRaw||coOf(ownRaw))&&S.result){ var L0=shareholderRows(S.result).filter(function(x){ return !x.treasury&&!x.unknown; }).sort(function(a,b){ return (b.ratio||0)-(a.ratio||0); }), L1=L0.filter(function(x){ return !x.isCorp&&!coOf(x.name); }); var top=L1.filter(function(x){ return x.me; })[0]||(L0[0]&&!L0[0].isCorp&&!coOf(L0[0].name)?L0[0]:L1[0])||L0[0]; ownRaw=top?String(top.name||''):ownRaw; }
+    var own=ckNm(ownRaw), isCo=coOf(ownRaw);
     if(!own||isCo) return null;
     if(ceos.indexOf(own)>=0) return null;
     var hist=(m.ceoHistory||[]).filter(function(x){ return ckNm(x.name)===own; });
@@ -23466,13 +23470,14 @@ function stakeExactHit(r,pct){
     var sh=shareholderRows(r)||[];
     var tot=+r.shares||+r.effectiveShares||0;   
     var hit=sh.filter(function(x){ return !x.treasury&&!x.unknown&&!x.estimated&&x.shares>0&&(Math.abs(x.ratio*100-pct)<0.0051||(tot>0&&Math.abs(x.shares/tot*100-pct)<0.0051)); });
-    return hit.length===1?hit[0]:null;
+    if(!hit.length) hit=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&!x.sharesAuto&&TE.num(x.shares)>0&&TE.num(x.ratio)>0&&tot>0&&Math.abs(TE.num(x.ratio)-pct)<0.0051&&Math.abs(TE.num(x.shares)/tot*100-pct)<0.05; }).map(function(x){ return {name:x.name, shares:TE.num(x.shares), ratio:TE.num(x.shares)/tot}; });   /* 표시 지분율 → 주식수 */
+    return hit.length===1||(hit.length>1&&hit.every(function(x){ return x.shares===hit[0].shares; }))?hit[0]:null;
   }catch(e){ return null; }
 }
 
 function stakePctExact(pct,r){
   try{ r=r||S.result; if(!r||!(pct>0&&pct<100)) return pct; var h=stakeExactHit(r,pct), tot=+r.shares||+r.effectiveShares||0;
-    if(h&&tot>0&&h.shares>0){ var e=h.shares/tot*100; if(Math.abs(e-pct)<0.0051) return e; } }catch(e){}
+    if(h&&tot>0&&h.shares>0){ var e=h.shares/tot*100; if(Math.abs(e-pct)<0.05) return e; } }catch(e){}
   return pct;
 }
 function stakeExactFix(r){
@@ -25801,7 +25806,7 @@ function pvHead0(yy,sep,P){
 }
 
 
-function reUsedPct(){ try{ var v=(S.vParams&&S.vParams.realEstateRatio!=null)?+S.vParams.realEstateRatio:null; if(S.sevUse&&S.sevUse.params&&S.sevUse.params.realEstateRatio!=null) v=+S.sevUse.params.realEstateRatio; if(v!=null&&isFinite(v)) return (v*100).toFixed(2); }catch(e){} return ($('reRatio')&&$('reRatio').value)||''; }
+function reUsedPct(){ try{ var v=(S.vParams&&S.vParams.realEstateRatio!=null)?+S.vParams.realEstateRatio:null; if(S.sevUse&&S.sevUse.params&&S.sevUse.params.realEstateRatio!=null) v=+S.sevUse.params.realEstateRatio; try{ if(S.result&&S.result.consolidated&&S.result.realEstateRatio!=null) v=+S.result.realEstateRatio; }catch(e){} if(v!=null&&isFinite(v)) return (v*100).toFixed(2); }catch(e){} return ($('reRatio')&&$('reRatio').value)||''; }
 
 
 function reqAddRows(){
@@ -25885,8 +25890,12 @@ function shAssume(){
     shEditRender();
   }catch(e){DIAG(e,'shAssume')}
 }
-function stkBase(){ var tot=TE.num($('shares').value), L=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)) return null;
-    var P=(typeof CK==='object'&&CK.p)||{}, nk=function(v){ return String(v||'').normalize('NFC').replace(/\s/g,''); }, W=L.map(function(x){ var sh=TE.num(x.shares)||Math.round(tot*TE.num(x.ratio)/100); return {name:x.name, type:x.type, isCorp:x.isCorp, me:!!x.me, shares:sh, ratio:sh/tot*100}; });
+/* 주주현황 주식수 합계 ≠ 발행주식총수(주주현황 기준일과 결산일 사이 증자·감자 등), 표시 지분율 합계 100% = 표시 지분율 기준 환산 */
+function shMis(tot,L){ try{ L=(L||(S.meta||{}).shareholders||[]).filter(function(x){ return x&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)||L.some(function(x){ return !(TE.num(x.shares)>0)||x.sharesAuto; })) return 0;
+    var s=L.reduce(function(a,x){ return a+TE.num(x.shares); },0), p=L.reduce(function(a,x){ return a+TE.num(x.ratio); },0); return Math.abs(p-100)<=0.5&&Math.abs(s-tot)>Math.max(10,tot*0.001)?s:0; }catch(e){ return 0; } }
+function shMisTxt(){ var tot=(S.result&&+S.result.shares)||0, s=shMis(tot); return s?'주주현황 주식수 합계 '+fmt(s)+'주 ≠ 발행주식총수 '+fmt(tot)+'주, 표시 지분율 기준 적용. 평가기준일 현재 주주명부 확인 후 수정 필요':''; }
+function stkBase(){ var tot=TE.num($('shares').value), MS=shMis(tot), L=((S.meta||{}).shareholders||[]).filter(function(x){ return x&&!x.isTreasury&&String(x.name||'').trim()&&(TE.num(x.shares)>0||TE.num(x.ratio)>0); }); if(!L.length||!(tot>0)) return null;
+    var P=(typeof CK==='object'&&CK.p)||{}, nk=function(v){ return String(v||'').normalize('NFC').replace(/\s/g,''); }, W=L.map(function(x){ var sh=(MS?0:TE.num(x.shares))||Math.round(tot*TE.num(x.ratio)/100); return {name:x.name, type:x.type, isCorp:x.isCorp, me:!!x.me, shares:sh, ratio:sh/tot*100}; });
     var o=(nk(P.owner)&&W.filter(function(x){ return nk(x.name)===nk(P.owner); })[0])||W.filter(function(x){ return x.me; })[0]||ckDefaultHolder(W); return o&&o.ratio>0&&o.ratio<=100.005?o:null; }
 /* 대상 지분율 직접 입력(평가 화면, 체크리스트 공통) : 두 칸 동일 값, 기준 주주 지분율과 같거나 공란 = 주주표 연동 */
 function stkSet(v,src){ try{ var el=$('stake'), o=stkBase(), n=TE.num(v), c=document.getElementById('ckcfg-pct'); if(!el) return; n=n>0?Math.min(100,n):0;
@@ -26018,7 +26027,7 @@ function valAssumeTxt(){
   try{
     var o=[], SU=S.sevUse||{}, X=(window.__sevCk&&window.__sevCk.inp)||null, A=(X&&X.asset)||{}, vp=S.vParams||{};
     if(!evalDateInput()) o.push(evalBaseStale()?'평가기준일 = 최근 결산일 익일(4개 사업연도 이상 자료 없음, 최근 결산서 필요)':'평가기준일 미입력 = 작성일');
-    var AT=asmTxt(); if(AT) o.push(AT); var ST=shAssumeTxt(); if(ST) o.push(ST); try{ if(PORT.list.length>1) PORT.tieTxts().forEach(function(x){ o.push(x); }); }catch(e){DIAG(e,'tieTxts')} dfTxts().forEach(function(x){ o.push(x[1]); }); try{ PORT.bookTxts().forEach(function(x){ o.push(x); }); }catch(e){DIAG(e,'bookTxts')} corpTxts().forEach(function(x){ o.push(x); });
+    var AT=asmTxt(); if(AT) o.push(AT); var ST=shAssumeTxt(); if(ST) o.push(ST); var MT=shMisTxt(); if(MT) o.push(MT); try{ if(PORT.list.length>1) PORT.tieTxts().forEach(function(x){ o.push(x); }); var FQ=PORT.list.length>1?fbSeqTxt():''; if(FQ) o.push(FQ); }catch(e){DIAG(e,'tieTxts')} dfTxts().forEach(function(x){ o.push(x[1]); }); try{ PORT.bookTxts().forEach(function(x){ o.push(x); }); }catch(e){DIAG(e,'bookTxts')} corpTxts().forEach(function(x){ o.push(x); });
     if(/5,000원 가정/.test(String(S.parSource||''))&&!S.parValueUserSet&&!SEV_USER.parValue&&!(pick('parValue',S.baseCol)>0)&&TE.num($('parValue').value)===5000) o.push('액면가 = '+fmt(TE.num($('parValue').value))+'원 가정(자료 없음)');
     var tx=(S.result&&S.result.txUsed)||[]; if(!tx.length||tx.some(function(x){ return !x; })) o.push('순손익 = 결산서 법인세비용차감전순이익 − 법인세비용(세무조정 가감 미반영)');
     if((S.baREBook||0)>0&&!(wonOf('reAppraised')>0)&&!(wonOf('reMarket')>0)&&!(A.realEstate||[]).some(function(p){ return p&&(TE.num(p.baseValue)>0||TE.num(p.market)>0); })) o.push('부동산 = 장부가액(보충적평가액 미입력)');
@@ -26212,6 +26221,19 @@ function pvOwnIncomeGrowth(fyInc,years){
     return {avg:avg, retained:retained};
   }catch(e){ DIAG(e,'pvOwnIncomeGrowth'); return {avg:0,retained:0}; }
 }
+/* 일감 이전 후 n년째 평가 전제 = 연도별 추이(pvValueAfter)와 동일 : 자회사 평가차액 증감, 부동산·주식 비율 희석 재판정, 순자산가치 단독평가 사유 */
+function pvLinkGrow(years,ta,stR){
+  try{
+    if(typeof PORT==='object'&&PORT.linked()){
+      var cn=normCo(($('corpName')&&$('corpName').value)||''), sl=PORT.list.filter(function(x){ return normCo(x.name)===cn; })[0];
+      if(!sl||!(sl.holds||[]).length) return 0;
+      var C0=PORT.consolidate()[sl.id], aN=pvSubGrowthAdd(years,sl); return aN===null?0:aN-((C0&&C0.add)||0);
+    }
+    if(years>0){ var m=pvMultiAdd(years,false,null); if(m!==null) return m-(window.MULTI.holdGrowCut?window.MULTI.holdGrowCut(null,years,ta,stR):0); }
+  }catch(e){ DIAG(e,'pvLinkGrow'); } return 0;
+}
+function pvDilute(ta,reR,stR,g,grow,ret){ var d=ta+grow+ret; return ta>0&&d>0?[Math.min(1,Math.max(0,ta*reR*g/d)),Math.min(1,Math.max(0,ta*stR*g/d))]:[reR,stR]; }
+function pvFyOwn(vp){ return (PV.state&&PV.state.fyInc!==null&&PV.state.fyInc!==undefined&&PV.state.fyInc!=='')?+PV.state.fyInc:pvFyIncDefaultOf(vp); }
 function pvValueAfter(r,B,years){
   var vp=pvVP();                                  
   if(!vp) return null;
@@ -26260,6 +26282,15 @@ function pvFbShares(h,rv){
   try{ var own=pvTargetOwnPct(null), eff=+(rv&&rv.effectiveShares)||0; if(own>0&&eff>0){ var n=eff*stakePctExact(own,S.result)/100; n=Math.round(n*1e6)/1e6; if(Math.abs(n-sh)>Math.max(1,eff*0.0001)) sh=n; } }catch(e){DIAG(e,'pvFbShares')}
   return sh;
 }
+/* 가업 2개 이상 : 경영기간이 긴 기업부터 순차 공제, 기업별 공제액 = 해당 기업 경영기간별 한도 이내, 전체 한도 = 요건 충족 기업 중 최장 경영기간(상증칙 §5, 국세청 2024 가업승계 지원제도 안내)
+   순차 공제 합계 = MIN(최장 경영기간 한도, Σ MIN(기업별 가업상속재산가액, 기업별 한도)) */
+function fbSeq(rows,capOf){
+  var L=rows.slice().sort(function(a,b){ return (+b.yrs||0)-(+a.yrs||0); }), my=L.length?+L[0].yrs||0:0, lim=L.length?capOf(my):0, left=lim, ded=0, tot=0;
+  L.forEach(function(x){ var a=Math.max(0,(+x.v||0)*x.ba); x.a=a; x.cap=capOf(+x.yrs||0); x.d=Math.max(0,Math.min(a,x.cap,left)); left-=x.d; ded+=x.d; tot+=a; });
+  return {rows:L, lim:lim, ded:L.length>1?ded:Math.min(tot,lim), tot:tot, maxYrs:my};
+}
+var FB_SEQ='가업 2개 이상 = 경영기간이 긴 기업부터 순차 공제, 기업별 공제액은 해당 기업의 경영기간별 한도 이내(국세청 2024 가업승계 지원제도 안내), 상증칙 §5 문언은 기업별 한도 미명시로 공제액이 작은 기준 적용';
+function fbSeqTxt(){ try{ var f=pvFbAggregateAfter(0); return f&&f.okList.length>1?FB_SEQ:''; }catch(e){ return ''; } }
 function pvFbAggregateAfter(years,law,inst){   
   try{
     if(typeof V8!=='object'||typeof V8.model!=='function') return null;
@@ -26267,7 +26298,7 @@ function pvFbAggregateAfter(years,law,inst){
     var P=Mx.people[Mx.root]; if(!P||!P.holds) return null;
     var G=pvGrowthRates(), g=Math.pow(1+G.a/100,years);
     var curNm=normCo(($('corpName')&&$('corpName').value)||'');
-    var tot=0, maxYrs=0, okList=[], noList=[], yrsUnk=false, whyI=[], rowsF=[];
+    var maxAll=0, okList=[], noList=[], yrsUnk=false, whyI=[], rowsF=[];
     
     var inhYmd=(function(){ try{ var d=evalBaseDate(); d=new Date(d.getFullYear()+years,d.getMonth(),d.getDate()); return localYmd(d); }catch(e){ return ''; } })();
     var reformOn=(typeof IGT==='object'&&IGT.bizInhReformOn)?IGT.bizInhReformOn(inhYmd,law):true;
@@ -26287,7 +26318,7 @@ function pvFbAggregateAfter(years,law,inst){
       if(inst&&typeof window.__userStakePct==='number'&&window.__userStakePct>0) gR=window.__userStakePct/100;
       var okAll=inst?!ygReqFail(c,gR,yrsAtY).length:(gR>=0.4)&&(yrsAtY>=minY)&&(c.ksic!=='out'&&c.ksic!=='unknown')&&!ckNonRes()&&!fbReqFail(c,reformOn);       
       var baR=(c.ba===null||c.ba===undefined)?1:c.ba;
-      maxYrs=Math.max(maxYrs,yrsAtY);                          
+      maxAll=Math.max(maxAll,yrsAtY);
       if(!okAll){ noList.push(c.name); if(inst) whyI=whyI.concat(ygReqFail(c,gR,yrsAtY)); return; }
       var valAtY;
       if(normCo(c.name)===curNm){
@@ -26297,20 +26328,49 @@ function pvFbAggregateAfter(years,law,inst){
         valAtY=rvY?shF*rvY.finalValue:h.value; try{ var cuF=ckRetCut()*g; if(cuF>0) valAtY=Math.max(0,valAtY-cuF); if(years===0) window.__fbEst0=valAtY; }catch(e){}   
       }else{
         
-        valAtY=(+h.value||0)*g;
+        valAtY=pvOthAt({name:c.name,value0:+h.value||0,shares:+h.shares||0},years,g);
       }
-      tot+=valAtY*baR; okList.push(c.name); rowsF.push({n:c.name,v:valAtY,ba:baR,yrs:yrsAtY});
+      okList.push(c.name); rowsF.push({n:c.name,v:valAtY,ba:baR,yrs:yrsAtY,cur:normCo(c.name)===curNm});
     });
+    var RUL=function(y){ return IGT.bizInhRule(y,reformOn?IGT.R.bizInhReform.fromDate:'2000-01-01'); }, SQ=fbSeq(rowsF,function(y){ return RUL(y).cap; });
     if(years===0&&!inst) window.__fbRows0=rowsF;
-    var RU=IGT.bizInhRule(maxYrs,reformOn?IGT.R.bizInhReform.fromDate:'2000-01-01');   
+    var maxYrs=okList.length?SQ.maxYrs:maxAll, tot=SQ.tot, RU=RUL(maxYrs);   /* 최장 경영기간 = 요건 충족 기업 기준 */
     var lim=okList.length?RU.cap:0;
     var followUp=okList.length?RU.follow:null;
-    return {tot:tot, lim:lim, ded:Math.min(tot,lim), maxYrs:(yrsUnk&&!okList.length&&!maxYrs)?null:maxYrs, yrsUnk:yrsUnk, followUp:followUp,
+    return {tot:tot, lim:lim, ded:okList.length?SQ.ded:0, rows:SQ.rows, capOf:function(y){ return RUL(y).cap; }, maxYrs:(yrsUnk&&!okList.length&&!maxYrs)?null:maxYrs, yrsUnk:yrsUnk, followUp:followUp,
             why:whyI, ok:okList.length>0, okList:okList, noList:noList, reform:reformOn, dateOn:dateOn, inhYmd:inhYmd};
   }catch(e){ DIAG(e,'pvFbAggregateAfter'); return null; }
 }
 
 
+/* 합산 법인(현재 화면 법인 외)의 n년 후 1주당 평가액 : 현재 화면 법인과 동일 산식(pvValueAfter), 평가 입력자료 없는 직접 등록 관계사 = 자산상승률만 적용 */
+var CO_FUT={};
+function coFutRes(nm){
+  var M=window.MULTI, k=normCo(nm);
+  if(M&&M.on){ var c=M.st.cos.filter(function(q){ return q.inp&&(normCo(q.name)===k||normCo((q.inp.corp||{}).name||'')===k); })[0], R=c&&M.st.sol&&M.st.sol.R[c.id]; return R?{R:R,inp:c.inp,meta:c.meta||{},fy:null,gw:null}:null; }
+  if(typeof PORT!=='object') return null; var x=PORT.list.filter(function(q){ return normCo(q.name)===k; })[0]; if(!x||!x.inp) return null;
+  if(!x.__fr||x.__fr.i!==x.inp) x.__fr={i:x.inp, R:SEV.compute(JSON.parse(JSON.stringify(x.inp)),TE)}; var R2=x.__fr.R, C=PORT.linked()?PORT.consolidate()[x.id]:null;   /* 연결 평가 = 화면 평가와 같이 단독 평가 입력자료에 자회사 평가차액 반영 */
+  var sS=(x.state&&x.state.S)||{}, pl=(x.state&&x.state.plan)||{};
+  return R2?{R:R2,inp:x.inp,meta:sS.meta||(x.state&&x.state.meta)||{},fy:pl.fyInc===undefined?null:pl.fyInc,gw:sS.gwFlags||null, C:PORT.has2(C)?C:null}:null;
+}
+function coFut(nm,y){
+  try{
+    if(!(y>0)) return null; var Z=coFutRes(nm); if(!Z||!Z.R||!Z.R.params||!Z.R.result||(Z.R.adopted&&Z.R.adopted.market)) return null;
+    var G=pvGrowthRates(), Pp=Z.R.params, k=[normCo(nm),y,G.a,G.i,Z.fy,Z.R.result.finalValue,Pp.netAsset,(Pp.netIncomes||[]).join(','),Z.C?JSON.stringify([Z.C.add,Z.C.mix]):'',!!(window.MULTI&&window.MULTI.on),normCo(($('corpName')||{}).value||''),PORT.list.map(function(x){ return x.unit; }).join(',')].join('|');
+    if(CO_FUT[k]!==undefined) return CO_FUT[k];
+    var vp=Object.assign({},Pp), pd=Z.R.period; delete vp.keepFraction;
+    vp.__pdNet=(pd&&pd.on)?((+pd.profit||0)-(+pd.prepaidCut||0)-(+pd.yuboCut||0)-(+pd.tax||0)):0; vp.__pdAssume=!!(pd&&pd.on&&pd.mode==='assume'); vp.__pdZero=vp.__pdAssume&&+pd.baseProfit===0; vp.__asm=(pd&&pd.asm)||null;
+    var keep={vParams:S.__rawVParams||S.vParams,result:S.__rawResult||S.result,sevUse:S.sevUse,gwFlags:S.gwFlags,meta:S.meta,brief:S.brief}, el=$('corpName'), v0=el.value, f0=PV.state?PV.state.fyInc:null, rv=null;
+    try{
+      S.vParams=vp; S.result=Z.R.result; el.value=nm; S.sevUse={ratio:Z.R.ratio,period:pd,params:Pp}; S.meta=Z.meta; S.brief=null; if(PV.state) PV.state.fyInc=Z.fy;
+      S.gwFlags=Z.gw||{newBiz:!!(Pp.goodwill&&Pp.goodwill.newBiz),foundedAt:Z.meta.foundedAt,foundedYear:Z.meta.foundedYear,bizStartAt:Z.meta.bizStartAt};
+      rv=pvValueAfter(S.result,undefined,y);
+    } finally{ el.value=v0; Object.keys(keep).forEach(function(q){ S[q]=keep[q]; }); if(PV.state) PV.state.fyInc=f0; }
+    return CO_FUT[k]=rv&&isFinite(rv.finalValue)?rv.finalValue:null;
+  }catch(e){ DIAG(e,'coFut'); return null; }
+}
+function pvOthAt(b,y,g){ if(!(y>0)) return b.value0; var u=b.shares>0?coFut(b.name,y):null; return u===null?b.value0*g:u*b.shares; }
+function pvOtherAt(y,g){ return PV_CORP_LIST.reduce(function(a,b){ return b.cur?a:a+pvOthAt(b,y,g); },0); }
 var PV_CORP_LIST=[];
 function pvOtherCorpDirect(){
   var otherCorp0=0;
@@ -26324,7 +26384,7 @@ function pvOtherCorpDirect(){
         var isCur=(normCo(c.name)===curNm);
         PV_CORP_LIST.push({name:c.name, cur:isCur,
                            pct:(h.nominal>0)?(h.nominal*100):null,
-                           value0:(+h.value||0)});
+                           value0:(+h.value||0), shares:+h.shares||0});
         if(isCur) return;                                  
         otherCorp0+=(+h.value||0);
       });
@@ -26333,10 +26393,10 @@ function pvOtherCorpDirect(){
   return otherCorp0;
 }
 
-function pvCorpValsAt(list,rv,g,ownPct){
+function pvCorpValsAt(list,rv,g,ownPct,y){
   return (list||[]).map(function(b){
     return {name:b.name, cur:b.cur, pct:b.cur?((ownPct===null||ownPct===undefined)?b.pct:ownPct):b.pct,
-            value:b.cur?(rv?rv.finalValue*rv.effectiveShares*((ownPct||0)/100):0):(b.value0*g)};
+            value:b.cur?(rv?rv.finalValue*rv.effectiveShares*((ownPct||0)/100):0):pvOthAt(b,y,g)};
   });
 }
 
@@ -26368,20 +26428,48 @@ function pvTargetOwnPct(list){
 
 
 
-function ckRetParts(){
-  var z={net:0,over:0,overTax:0,overNet:0,total:0,base:0,pay:0,lim:0};
-  if(window.__retInEstate===false) return z;
-  if(subjNotCeo()&&!mgmtInputYear()) return z;   
+/* 합산 법인 중 기준 주주가 대표자인 법인 : 어느 법인 화면에서도 같은 목록 */
+function ckRetCos(){
+  try{
+    if(typeof PORT!=='object') return null; var V=PORT.view(), c=PORT.curSlot(); if(!c||V.length<2) return null;
+    var nk=function(v){ return PORT.nmKey(v); }, AL=PORT.alias(V), own='', F=PORT.effective(), nm='';
+    try{ own=String((CK.p||{}).owner||'').trim(); }catch(e){}
+    if(own&&F.people.indexOf(own)>=0) nm=own; else{ var B=PORT.base(c); if(B) nm=B.name; else{ var bv=0; F.people.forEach(function(p){ var s=0; V.forEach(function(x){ var e=F.eff[x.id]&&F.eff[x.id][p]; if(e) s+=(e.total||0)*(+x.sharesTotal||+x.shares||0)*(+x.unit||0); }); if(s>bv){ bv=s; nm=p; } }); } }
+    if(!nm) return null;
+    var L=V.map(function(x){ var m=x===c?S.meta:(x.meta||(x.state&&x.state.S&&x.state.S.meta)||(x.state&&x.state.meta)); if(!m) return null;
+      var me=nk(AL[x.id]?AL[x.id].y.name:nm), b=PORT.base(x), ceos=String(m.ceo||'').split(/[,，·\/]|외\s*\d*\s*명?/).map(nk).filter(Boolean), h=!!b&&nk(b.name)===me;
+      if(x.multi&&(x.sh||[]).some(function(y){ return nk(y.name)===nk(nm+'('+x.name+')'); })) return null;   /* 성명 동일, 동일인 미선택 */
+      return {id:x.id, name:x.name, cur:x===c, meta:m, base:h, ceo:ceos.length?ceos.indexOf(me)>=0:h}; }).filter(Boolean);
+    var on=L.filter(function(x){ return x.ceo; }); if(!on.length&&mgmtInputYear()) on=L.filter(function(x){ return x.base; });
+    return on;
+  }catch(e){ DIAG(e,'ckRetCos'); return null; }
+}
+function ckRetOne(meta){
+  var z={net:0,over:0,overTax:0,overNet:0,total:0,base:0,pay:0,lim:0}, M0=S.meta;
   try{
     if(typeof CKS!=='object'||!CKS.retirePay) return z;
-    var RSd=CKS.retStd(), RY=RSd.retYear, yrs=RSd.yrs;   
+    if(meta) S.meta=meta;
+    var RSd=CKS.retStd(), RY=RSd.retYear, yrs=RSd.yrs, fy=meta?+meta.foundedYear||0:0; if(meta&&RSd.src==='input'&&fy>=1900&&fy>RSd.start&&fy<=RY) yrs=Math.min(yrs,RY-fy+1);
     var base=CKS.retAvg(), q=CKS.retirePay(base,yrs,RY);
     if(!(q&&q.pay>0)) return z;
     var over=Math.max(0,q.over||0), ot=over>0?Math.max(0,CKS.payRow(base+over).tax-CKS.payRow(base).tax):0;
-    z.net=Math.round(q.net); z.over=Math.round(over); z.overTax=Math.round(ot); z.overNet=Math.round(over-ot); z.total=z.net+z.overNet; z.base=base; z.pay=q.pay; z.lim=q.lim;
+    z.net=Math.round(q.net); z.over=Math.round(over); z.overTax=Math.round(ot); z.overNet=Math.round(over-ot); z.total=z.net+z.overNet; z.base=base; z.pay=q.pay; z.lim=q.lim; z.yrs=yrs;
     return z;
-  }catch(e){ return z; }
+  }catch(e){ return z; } finally{ S.meta=M0; }
 }
+function ckRetParts(){
+  var z={net:0,over:0,overTax:0,overNet:0,total:0,base:0,pay:0,lim:0};
+  if(window.__retInEstate===false) return z;
+  var L=ckRetCos();
+  if(!L){ if(subjNotCeo()&&!mgmtInputYear()) return z; return ckRetOne(null); }
+  /* net, over, overTax, overNet, total = 합산 법인 합계 / base, pay, lim = 현재 법인 */
+  z.list=L.map(function(x){ var o=ckRetOne(x.meta); o.name=x.name; o.cur=x.cur; ['net','over','overTax','overNet','total'].forEach(function(k){ z[k]+=o[k]; }); if(x.cur){ z.base=o.base; z.pay=o.pay; z.lim=o.lim; z.me=o; } return o; }).filter(function(o){ return o.total>0; });
+  z.etc=z.list.filter(function(o){ return !o.cur; });
+  return z;
+}
+/* 합산 법인 2곳 이상 퇴직금 산입 문구 */
+function ckRetTxt(){ var R=ckRetParts(), L=R.list||[]; if(!L.length||(L.length<2&&!R.etc.length)) return ''; var f=function(v){ return (Math.round(v/1e6)/100).toFixed(2)+'억원'; };
+  return '상속재산 퇴직금 = 기준 주주가 대표자인 '+L.length+'개 법인 합산('+L.map(function(o){ return o.name+' '+f(o.total); }).join(', ')+'), 법인별 퇴직소득세 각각 산정'; }
 function ckRetEst(){ var t=ckRetParts().total; if(!(t>0)) return 0; return Math.max(0,t-ckRetCut()); }   
 
 function ckRetCut(){
@@ -26576,7 +26664,7 @@ function pvGrowthInheritCalc(r,B,YS){
   var rows=(YS&&YS.length?YS:[0,5,10,15,20]).map(function(y){
     var g=Math.pow(1+G.a/100,y);
     var rv=pvValueAfter(r,B,y);
-    var stock=(rv?rv.finalValue*rv.effectiveShares*ownPct/100:0)+otherCorp0*g;
+    var stock=(rv?rv.finalValue*rv.effectiveShares*ownPct/100:0)+pvOtherAt(y,g);
     var pGasu=gasu*g, pOther=ckOtherGrow(other,g), pFin=fin*g;   
     
     var estate=stock+pOther+pFin;   
@@ -26606,7 +26694,7 @@ function pvGrowthInheritCalc(r,B,YS){
       fbP={ded:(fP&&fP.ok)?fP.ded:0, yrs:fP?fP.maxYrs:null, tax:tP?tP.payableTax:(tx?tx.payableTax:0)}; }catch(e){ DIAG(e,'fbPassed'); fbP=null; } }
     var cutY=0; try{ cutY=ckRetCut()*g; }catch(e){ cutY=0; }   
     return {y:y, ps:rv?rv.finalValue:null, stock:stock-cutY, personal:pOther+pFin+cutY, retCut:cutY, pFin:pFin, pOther:pOther,   
-            corpVals:pvCorpValsAt(PV_CORP_LIST,rv,g,ownPct),
+            corpVals:pvCorpValsAt(PV_CORP_LIST,rv,g,ownPct,y),
             estate:estate, spouseDed:tx?tx.spouseDeduction:0,
             lumpDed:tx?(tx.personalDeduction||0):0, finDed:tx?(tx.financialDeduction||0):0,   
             funDed:tx?(+tx.funeralDeduction||0):0,   
@@ -26614,7 +26702,7 @@ function pvGrowthInheritCalc(r,B,YS){
             
             eff:((estate+priorY)>0&&tx)?tx.payableTax/(estate+priorY):0,
             priorAdd:priorY, priorHeir:priorHY,   
-            instTot:inY?inY.tot:0, fbTot:fbY?fbY.tot:0, fbLim:fbY?fbY.lim:0, fbDed:fbY?fbY.ded:0, fbYrs:fbY?fbY.maxYrs:0, fbYrsUnk:fbY?!!fbY.yrsUnk:false,
+            instTot:inY?inY.tot:0, fbTot:fbY?fbY.tot:0, fbLim:fbY?fbY.lim:0, fbDed:fbY?fbY.ded:0, fbRows:fbY?fbY.rows:null, fbCap:fbY?fbY.capOf:null, fbYrs:fbY?fbY.maxYrs:0, fbYrsUnk:fbY?!!fbY.yrsUnk:false,
             fbFollowUp:fbY?fbY.followUp:null, fbReform:fbY?!!fbY.reform:true,   
             fbDateOn:fbY?!!fbY.dateOn:false, fbPassed:fbP,   
             fbBase:txFB?txFB.taxBase:null, fbTax:txFB?txFB.payableTax:null,
@@ -26655,7 +26743,7 @@ function pvThreeWayCalc(r,B,YS){
       var fbOk=(x.fbDed>0&&x.fbTax!==null);
       
       var dedC=0, txK=null;
-      if(fbOk&&x.fbLim>0){ var baT=(A.ba>0&&A.ba<=1)?A.ba:1; dedC=Math.min(x.fbLim,Math.max(0,(+x.fbTot||0)-tgt*baT)+(+A.spec||0)); }
+      if(fbOk&&x.fbLim>0){ var baT=(A.ba>0&&A.ba<=1)?A.ba:1; dedC=Math.min(x.fbLim,Math.max(0,(+x.fbTot||0)-tgt*baT)+(+A.spec||0)); if((x.fbRows||[]).length>1&&x.fbCap) dedC=fbSeq(x.fbRows.map(function(q){ return {n:q.n,yrs:q.yrs,ba:1,v:q.cur?Math.max(0,q.v*q.ba-tgt*baT)+(+A.spec||0):q.v*q.ba}; }),x.fbCap).ded; }
       if(dedC>0){ try{ txK=TE.calcInheritanceTax(Object.assign({grossEstate:est,useLumpSum:true,
         otherDeductions:ckOtherDed(), kidsCount:ckKids(), familyBizDeduct:dedC,
         spouseActual:spv,spouseLegalShare:spv,netFinancial:x.pFin,hasSpouse:spouse},pA)); }catch(e){DIAG(e,'threeway.fb')} }
@@ -28830,7 +28918,7 @@ var PORT={
         var nm=(AL[c.id]&&AL[c.id].y===y)?AL[c.id].nm:(y.name||'미상');
         if(people.indexOf(nm)<0) people.push(nm);
         eff[c.id][nm]=eff[c.id][nm]||{direct:0,indirect:0,total:0};
-        eff[c.id][nm].direct+=(function(r0){ var T=+c.sharesTotal||0, e=y.shares>0&&T>0?y.shares/T:0; return e>0&&Math.abs(e-r0)<=0.00006?e:r0; })(y.ratio||0)*K;   /* 주식수 기준 지분율(표시 비율 반올림 차이 제거) */
+        eff[c.id][nm].direct+=(function(r0){ var T=+c.sharesTotal||0, e=y.shares>0&&T>0?y.shares/T:0; return e>0&&Math.abs(e-r0)<=0.0005?e:r0; })(y.ratio||0)*K;   /* 주식수 기준 지분율(표시 비율 반올림 차이 제거) */
       });
     });
     
@@ -28945,6 +29033,7 @@ var PORT={
   /* 합산 근거 문구 : 합산 법인, 동일인 여부 미확인 제외 법인 */
   tieTxts:function(){ if(window.MULTI&&window.MULTI.st&&window.MULTI.st.on&&window.MULTI.tieTxts) return window.MULTI.tieTxts(); var c=this.curSlot(), self=this, V=this.view(), o=[]; if(!c||this.list.length<2) return o; var K0=V, OV=V.length>1?this.ownVals():{}; V=V.filter(function(x){ return x===c||OV[x.id]>0; });
     if(V.length>1) o.push('상속재산 비상장주식 = '+V.length+'개 법인 합산('+V.map(function(x){ return x.name; }).join(', ')+'), '+V.filter(function(x){ return x!==c; }).map(function(x){ return self.tie(c,x); }).map(function(t){ return t.on?t.why:'합산 법인 경유'; }).filter(function(v,i,a){ return a.indexOf(v)===i; }).join(', '));
+    if(V.length>1||K0.length>1){ var RT0=ckRetTxt(); if(RT0) o.push(RT0); }
     var K=this.list.filter(function(x){ return K0.indexOf(x)<0&&self.tie(c,x).ask; }); if(K.length) o.push('합산 제외 법인 = '+K.map(function(x){ return x.name+'('+self.tie(c,x).why+')'; }).join(', '));
     return o; }
 };
@@ -32392,6 +32481,7 @@ function shareholderRows(r,metaOverride){
     
     if(sh&&total&&ratio!==null){
       var _r2=sh/total;
+      if(!x.sharesAuto&&Math.abs(_r2-ratio)<=0.0005) ratio=_r2;   /* 지분율 = 주식수 기준(표시 지분율 반올림 차이 제거) */
       if(Math.abs(_r2-ratio)>0.01){
         
         var _others=0; try{
@@ -32436,6 +32526,8 @@ function shareholderRows(r,metaOverride){
   });
   if(total){
     var diff=total-raw.reduce(function(a,x){return a+(x.shares||0);},0);
+    /* 주주현황 주식수 합계 ≠ 발행주식총수(증자·감자 전후 기준일 상이 등) = 표시 지분율 기준 환산. 종전 = 차이 전부를 최대주주에 가감 */
+    if(Math.abs(diff)>Math.max(10,total*0.001)){ raw.forEach(function(x){ x.shares=Math.round(x.ratio*total); x.reported=false; }); diff=total-raw.reduce(function(a,x){return a+(x.shares||0);},0); }
     if(diff){
       var big=raw.reduce(function(p,c){return (c.ratio>p.ratio)?c:p;},raw[0]);
       big.shares=(big.shares||0)+diff;
@@ -32825,6 +32917,7 @@ function bizSizeOut(){ try{
       Y=ks.map(function(e){ return {fy:e.slice(0,4), revenue:nm(X[e].v.revenue)}; }); src=ks.length?(String(X[ks[0]].file||'').replace(/ .*$/,'')||'재무제표'):''; }
     return {avg:res.sizeAvgRev, n:res.sizeRevYears, years:Y, src:src};
   }catch(e){ return null; } }
+var CORP_REF='주주 전원 법인, 개인 주주 가정 참고 산출';
 function deckTitle(){ return ((bizIndOut()||bizSizeOut())?DECK_TITLE_NOBIZ:DECK_TITLE)+(corpOnlyTxt()?'(개인 주주 가정 참고 산출)':''); }
 
 var SPEC={
@@ -34618,9 +34711,10 @@ function dgBuild(deck,meta){
     var L=JG[0].length-1, pa=JG[0][1], pb=JG[0][L];
     var benPay=(ben.rows||[]).filter(function(r){ return /배당/.test(r[0]); })[0];
     var kidRow=(kidsN[0].rows||[]).filter(function(r){ return /배당/.test(r[0]); })[0];
+    var JS=jgSign(JG[0],j3), Lb=JS&&JS.bi>0?JS.bi:L, pc=JG[0][Lb];
     out.jgm=dgSlide('일감몰아주기 — 거래 구조도',
       '기존법인 일감 · 사업기회 → 자녀 법인주주의 수혜법인, 전이율 '+pa+' ~ '+pb+' 20년 후 효과',
-      '상속세 감소효과 (20년 후) : 전이율 '+pa+' '+j3[1]+'  ~  '+pb+' '+j3[L],
+      JS?'상속세 감소효과 (20년 후) : '+(JS.bi>0?'전이율 '+pc+' 최대 '+j3[Lb]+', ':'')+JS.neg+' 상속세 증가':'상속세 감소효과 (20년 후) : 전이율 '+pa+' '+j3[1]+'  ~  '+pb+' '+j3[L],
       function(g,X,Y){
         var top=Y+0.02;
         g.box(X,top,2.5,1.12,'ink','대표',[who]);
@@ -34632,7 +34726,7 @@ function dgBuild(deck,meta){
           g.arrow([[kx+kw/2,top+1.12],[kx+kw/2,top+2.15]]); });
         var tx=X+7.18, tw=D2.CW-7.18;
         g.box(tx,top,tw,0.8,'tax','상속세 감소효과 ('+pa+')',[j3[1]]);
-        g.box(tx,top+0.92,tw,0.8,'tax','상속세 감소효과 ('+pb+')',[j3[L]]);
+        g.box(tx,top+0.92,tw,0.8,'tax','상속세 감소효과 ('+pc+(JS&&JS.bi>0?', 최대':'')+')',[j3[Lb]]);
         if(kidRow) g.box(tx,top+2.15,tw,1.15,'dash','자녀법인 수령 배당',[kidRow[1]]);
         g.seg(X+6.65,top+2.72,X+6.95,top+2.72,DGC.mid,1); g.seg(X+6.95,top+0.4,X+6.95,top+2.72,DGC.mid,1);
         g.seg(X+6.95,top+0.4,tx,top+0.4,DGC.mid,1); g.seg(X+6.95,top+1.32,tx,top+1.32,DGC.mid,1);
@@ -37046,7 +37140,7 @@ function rdExecPage(ctx,u){
     else if(/일감/.test(g)){ key=rdM(bl[0],/매출 비중 ([\d%/]+)/)?'매출 비중 '+rdM(bl[0],/매출 비중 ([\d%/]+)/).replace('/',', '):'';
       
       try{ var JR=rdRows(rdFind(ctx.units,/^일감몰아주기 — 전이율별/)), jr=JR?rdRowOf(JR,/^상속세 감소효과/):null;
-        if(jr&&jr.length>2) key='상속세 감소 '+String(JR[0][1]).replace(/\n/g,' ')+' '+jr[1]+' ~ '+String(JR[0][jr.length-1]).replace(/\n/g,' ')+' '+jr[jr.length-1]+' (20년 후)'; }catch(e){}
+        var JS=jr&&jr.length>2?jgSign(JR[0],jr):null; if(JS) key=(JS.bi>0?'상속세 감소 최대 '+jr[JS.bi]+'(전이율 '+JR[0][JS.bi]+')':'상속세 감소효과 없음')+', '+JS.neg+' 증가 (20년 후)'; else if(jr&&jr.length>2) key='상속세 감소 '+String(JR[0][1]).replace(/\n/g,' ')+' '+jr[1]+' ~ '+String(JR[0][jr.length-1]).replace(/\n/g,' ')+' '+jr[jr.length-1]+' (20년 후)'; }catch(e){}
       var cs=rdM(bl[2],/(대법원 [\d가-힣]+ \([^)]*\))/), os=rdM(bl[2],/([가-힣]+고등법원 [\d가-힣]+) \(원심\)/);
       if(cs&&os) cs=cs.replace(/\)$/,', 원심 '+os+')');
       body=joinB(['증여의제 (상증법 §45의3) 간편판정', cs?cs+' → 자체 경영성과 배제 소명자료 사전 확보':(bl[1]||'')]); }
@@ -38141,12 +38235,12 @@ function rdFbPage(ctx,u){
   /* 2026-12-25 홍님 「pdf 한장에는 하나의 주제만」 : 공제액 산정 / 요건 점검 / 사후관리 기간을 따로 */
   var W=RD_W, vNo=rdV(noFb), aTx=stocksOnly?fb[1]:after, vAf=rdV(aTx);
   var mkAmt=function(K){ return [rdCap(K,W,'공제액 산정','상증법 §18의2, 공제 미적용 시 상속세 '+noFb+((ctx.f2x&&ctx.f2x.inh&&ctx.f2x.inh.cutTx)?', 가업상속재산 = 퇴직금 지급 뒤':'')),
-      rdFx(K,W,(many?[]:[{t:'가업상속재산',v:est},'×',{t:'사업용자산비율',v:rat},'=']).concat([]).concat(many?[{t:'가업상속재산가액('+fr.length+'개 법인)',v:rdEk(fr.reduce(function(a,x){ return a+x.v*x.ba; },0))},'→']:[],[{t:'가업상속공제',v:ded},'→',{t:stocksOnly?'상속세 (주식만)':'상속세',v:aTx,res:1}]),16)].concat(many?[rdTable(K,W,{head:['공제 대상 법인','지분가치','사업용자산비율','가업상속재산가액','경영기간'],rows:fr.map(function(x){ return [x.n,rdEk(x.v),(x.ba*100).toFixed(1)+'%',rdEk(x.v*x.ba),x.yrs+'년']; }),fs:12.5,py:0.045,cols:[{f:3.0,al:'left',b:true},{f:1.8,al:'right'},{f:1.6,al:'right'},{f:2.2,al:'right',b:true},{f:1.4,al:'right'}]})]:[]); };
+      rdFx(K,W,(many?[]:[{t:'가업상속재산',v:est},'×',{t:'사업용자산비율',v:rat},'=']).concat([]).concat(many?[{t:'가업상속재산가액('+fr.length+'개 법인)',v:rdEk(fr.reduce(function(a,x){ return a+x.v*x.ba; },0))},'→']:[],[{t:'가업상속공제',v:ded},'→',{t:stocksOnly?'상속세 (주식만)':'상속세',v:aTx,res:1}]),16)].concat(many?[rdTable(K,W,{head:['공제 대상 법인','지분가치','사업용자산비율','가업상속재산가액','경영기간','기업별 한도','공제액'],rows:fr.slice().sort(function(a,b){ return b.yrs-a.yrs; }).map(function(x){ return [x.n,rdEk(x.v),(x.ba*100).toFixed(1)+'%',rdEk(x.v*x.ba),x.yrs+'년',rdEk(x.cap),rdEk(x.d)]; }),fs:12,py:0.045,cols:[{f:2.6,al:'left',b:true},{f:1.6,al:'right'},{f:1.5,al:'right'},{f:1.8,al:'right',b:true},{f:1.0,al:'right'},{f:1.3,al:'right'},{f:1.6,al:'right',b:true}]})]:[]); };
   var mkBar=function(K,bh){ return (vNo>0&&isFinite(vAf))?rdBars(K,W,{cap:'상속세 비교',capSub:'가업상속공제 미적용 vs 적용',lw:1.35,bh:bh,gg:0.14,groups:[{l:'공제 미적용',bars:[{v:vNo,t:noFb,c:RDC.bar2}]},{l:'가업상속공제',bars:[{v:vAf,t:aTx,c:RDC.mid,g:1}]}]}):null; };
   var mkTb=function(K,opt){ return rdTable(K,W,{head:['사업무관자산','금액','비고'],rows:rows,fs:opt.fs,sum:{0:sum?1:0},py:opt.tight?0.035:0.045,cols:[{f:3.45,al:'left',b:true},{f:1.3,al:'right',b:true},{f:5.25,al:'left'}]}); };
   var okN=items.filter(function(i){ return i.ok; }).length, noN=items.length-okN;
   var FB=[{title:'가업상속공제 — 공제액 산정',conclRuns:runs,noDrop:1,splitFirst:1,build:function(K,top,opt){ return mkAmt(K).concat([mkBar(K,0.34),rdCap(K,W,'사업용자산비율 산정'),mkTb(K,opt)]).filter(Boolean); }}];
-  FB[0].split=function(){ return [{title:FB[0].title,conclRuns:runs,noDrop:1,build:function(K){ return mkAmt(K).concat([mkBar(K,0.5),rdCap(K,W,'공제 적용 전후 비교'),rdTable(K,W,{head:['구분','공제 미적용','가업상속공제 적용','근거 조문'],rows:[['가업상속재산가액',String(est),String(est),'상증법 §60, §63'],['사업용자산비율','—',many?'법인별 적용':String(rat),'상증령 §15⑤2호'],['가업상속공제액','0원',String(ded),'상증법 §18의2①'],[stocksOnly?'상속세(주식만)':'상속세',String(noFb),String(aTx),'상증법 §26, §69']],fs:12.5,py:0.06,sum:{3:1},cols:[{f:2.6,al:'left',b:true},{f:2.2,al:'right',b:true},{f:2.6,al:'right',b:true},{f:2.6,al:'left'}]})]).filter(Boolean); }},
+  FB[0].split=function(){ return [{title:FB[0].title,conclRuns:runs,noDrop:1,build:function(K){ return mkAmt(K).concat([mkBar(K,0.5),rdCap(K,W,'공제 적용 전후 비교'),rdTable(K,W,{head:['구분','공제 미적용','가업상속공제 적용','근거 조문'],rows:[['공제 대상 법인 지분가치',String(est),String(est),'상증법 §60, §63'],['사업용자산비율','—',many?'법인별 적용':String(rat),'상증령 §15⑤2호'],['가업상속공제액','0원',String(ded),'상증법 §18의2①'],[stocksOnly?'상속세(주식만)':'상속세',String(noFb),String(aTx),'상증법 §26, §69']],fs:12.5,py:0.06,sum:{3:1},cols:[{f:2.6,al:'left',b:true},{f:2.2,al:'right',b:true},{f:2.6,al:'right',b:true},{f:2.6,al:'left'}]})]).filter(Boolean); }},
     {title:'가업상속공제 — 사업용자산비율 산정',conclRuns:runs2,build:function(K,top,opt){ return [mkTb(K,{fs:opt.fs,tight:opt.tight})]; }}]; };
   if(items.length) FB.push({title:'가업상속공제 — 요건 점검',conclRuns:[{t:(preRF?'현행법':REFORM.WORD())+' 기준 요건 '+items.length+'개 중 '+okN+'개 충족'}].concat(noN?[{t:' / 나머지 '+noN+'개 확인 필요',b:true,col:RDC.em}]:[]),noDrop:1,build:function(K,top,opt){
     var sp={title:'요건 점검',sub:preRF?'현행법 기준 (평가기준일 '+evS+')':'2027. 7. 1. '+REFORM.TAG()+' 기준',items:items,stw:2.4}, c=rdCheck(K,W,sp), av=RD_BOT-top-0.1;
@@ -38464,13 +38558,24 @@ function rdJgCasePage(ctx,u){
   var runs=[{t:'재구성 논리는 인정, 자체 경영성과분 증여 산입은 위법 → 처분 취소, 대법원 2025두35238 (2026. 4. 9. 선고)'},{t:' / 이전 시점 대가 산정 근거와 자체 성과 증빙 사전 확보',b:true,col:RDC.em}];
   return [{title:u.title,conclRuns:runs,build:function(K,top,opt){ var W=RD_W, it=[]; if(fl) it.push(rdFlow(K,W,fl.steps||[])); it.push(rdTable(K,W,{head:R[0],rows:R.slice(1),fs:opt.fs,cols:[{f:1.8,al:'left',b:true},{f:8.2,al:'left'}]})); return it; }}];
 }
+/* 전이율별 상속세 증감 : 상속세가 늘어나는 구간이 있으면 최대 감소 구간과 증가 구간을 구분 표시 */
+function jgSign(head,row){
+  if(!head||!row) return null; var ng=[], bi=-1, bv=0, F=window.__JGF, V=function(p){ var x=F&&F.rows&&F.rows.filter(function(q){ return q.pct===parseFloat(p); })[0]; return x?x.save:null; };
+  for(var i=1;i<head.length;i++){ var v=V(head[i]); if(v===null) return null; if(v<0) ng.push(i); else if(v>bv){ bv=v; bi=i; } }
+  if(!ng.length) return null;
+  var tail=ng[ng.length-1]===head.length-1&&ng.length===head.length-ng[0], np=tail?head[ng[0]]+(ng.length>1?' 이상':''):ng.map(function(i){ return head[i]; }).join(', ');
+  var th=[0.8,0.5].filter(function(z){ return F.base&&F.base.re<z&&ng.every(function(i){ return F.rows.filter(function(q){ return q.pct===parseFloat(head[i]); })[0].re>=z; }); })[0];
+  return {bi:bi, neg:np, why:th===0.8?'부동산등 비율 80% 이상 유지, 순자산가치 100% 평가(상증령 §54④)':th===0.5?'부동산등 비율 50% 이상 유지, 순자산가치 비중 3 적용(상증령 §54①)':''};
+}
 function rdJgRatePage(ctx,u){
   var R=rdRows(u,0); if(!R) return null;
   var j3=rdRowOf(R,/^상속세 감소효과/), L=R[0].length-1;
   var runs=j3?[{t:'전이율 '+R[0][1]+' → '+R[0][L]+', 20년 후 상속세 감소효과 '+j3[1]+' → '+j3[L]},{t:(rdV(j3[L])||rdV(j3[1]))?' / 일감 이전 비율만큼 기존법인 가치 감소':' / 직전 사업연도 손실 — 옮길 일감 이익 없음',b:true,col:RDC.em}]:null;   
+  var JS=j3?jgSign(R[0],j3):null;
+  if(JS) runs=[{t:JS.bi>0?'전이율 '+R[0][JS.bi]+', 20년 후 상속세 감소효과 최대 '+j3[JS.bi]:'전 구간 상속세 감소효과 없음'},{t:' / 전이율 '+JS.neg+' = 상속세 증가'+(JS.why?', '+JS.why:''),b:true,col:RDC.em}];
   return [{title:u.title,conclRuns:runs,build:function(K,top,opt){
     var W=RD_W;
-    var cols=j3?rdCols(K,W,{h:opt.tight?2.0:2.4,cap:'상속세 감소효과 (20년 후, 미실행 대비)',cols:R[0].slice(1).map(function(h,i){ return {l:h,bars:[{v:rdV(j3[i+1]),t:j3[i+1],c:RDC.mid}]}; })}):null;   
+    var cols=j3?rdCols(K,W,{h:opt.tight?2.0:2.4,cap:'상속세 감소효과 (20년 후, 미실행 대비'+(JS?', 회색 = 상속세 증가':'')+')',cols:R[0].slice(1).map(function(h,i){ var ng=/^\s*-/.test(String(j3[i+1])); return {l:h,bars:[{v:rdV(j3[i+1]),t:ng?String(j3[i+1]).replace(/^\s*-/,'증가 '):j3[i+1],c:ng?RDC.bar2:RDC.mid}]}; })}):null;   
     var it=[]; if(cols) it.push(cols);
     it.push(rdTable(K,W,{head:R[0],rows:R.slice(1),fs:12,px:0.05,cols:[{f:1.75,al:'left',b:true}].concat(R[0].slice(1).map(function(){ return {f:0.825,al:'right'}; }))}));
     return it;
@@ -39311,6 +39416,7 @@ function renderPptx(Lib,model){
     
     s.addText(sl.title,{x:Ppg.title.x,y:Ppg.title.y,w:Math.max(Ppg.title.w,DK.W-Ppg.title.x-0.45),h:Ppg.title.h,
       fontSize:Ppg.title.fs,fontFace:PPTF.b,color:PPT.white,valign:'middle',margin:0});
+    if(corpOnlyTxt()) s.addText(CORP_REF,{x:DK.W-5.45,y:HB_H-0.24,w:5.0,h:0.2,fontSize:11,fontFace:PPTF.r,color:PPT.white,align:'right',valign:'middle',margin:0});
 
     sl.blocks.forEach(function(b){
       if(b.t==='verdict'){ pvVerdict(p,s,b); return; }
@@ -41352,6 +41458,7 @@ function buildSuccessionDoc(D, m){
       properties:{page:{
         size:{width:11906,height:16838,orientation:D.PageOrientation.PORTRAIT},
         margin:{top:1134,bottom:1134,left:1134,right:1134}}},
+      headers:corpOnlyTxt()?{default:new D.Header({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[new D.TextRun({text:CORP_REF,size:16,color:GRAY,font:F})]})]})}:undefined,
       footers:{default:new D.Footer({children:[
         new D.Paragraph({alignment:D.AlignmentType.CENTER,
           children:[new D.TextRun({text:'',size:15,color:GRAY,font:F}),
@@ -42811,12 +42918,13 @@ try {
   fb = (P && P.holds ? P.holds : []).map(function (h) {
     var c = Mx.co[h.id] || {};
     var gR = (typeof Mx.groupReal === 'function') ? Mx.groupReal(h.id) : ((Mx.real[h.id] && Mx.real[h.id][Mx.root]) ? Mx.real[h.id][Mx.root].total : 0);
-    return { name: c.name, cur: normCo(c.name || '') === curNm, shares: normCo(c.name || '') === curNm ? pvFbShares(h, S.result) : (h.shares || 0), value: +h.value || 0, gR: gR, yrs: c.yrs || 0,
-      ksicOut: c.ksic === 'out', ba: (c.ba === null || c.ba === undefined) ? 1 : c.ba };
+    return { name: c.name, cur: normCo(c.name || '') === curNm, shares: normCo(c.name || '') === curNm ? pvFbShares(h, S.result) : (h.shares || 0), value: +h.value || 0,
+      vy: normCo(c.name || '') === curNm ? null : [0, 5, 10, 15, 20].map(function (y) { return Math.round(pvOthAt({ name: c.name, value0: +h.value || 0, shares: +h.shares || 0 }, y, Math.pow(1 + ((pvGrowthRates() || {}).a || 0) / 100, y))); }), gR: gR, yrs: c.yrs || 0,
+      ksicOut: c.ksic === 'out' || c.ksic === 'unknown', req: (ckNonRes() || fbReqFail(c, false)) ? 1 : 0, ba: (c.ba === null || c.ba === undefined) ? 1 : c.ba };
   });
 } catch (e) { fb = null; }
 return { rows: rows, G: GI.G, pct: GI.pct, uO: uO, fin: fin, FX: FX, ret: RP, RY: RY, yrs: yrs, mult: mult, FY: FY,
-  retAvg: CKS.retAvg(), retAvg19: CKS.retAvg19(), retInEstate: window.__retInEstate !== false && !(typeof subjNotCeo === 'function' && subjNotCeo() && !mgmtInputYear()),
+  retAvg: CKS.retAvg(), retAvg19: CKS.retAvg19(), retInEstate: window.__retInEstate !== false && (RP.list ? !!RP.me : !(typeof subjNotCeo === 'function' && subjNotCeo() && !mgmtInputYear())), retEtc: RP.etc || [],
   q: q ? { pay: q.pay, lim: q.lim, over: q.over, cap: q.cap, tax: q.tax, net: q.net } : null,
   fb: fb, funeral: TE.CONST.FUNERAL, rateTable: TE.CONST.RATE_TABLE.map(function (t) { return { limit: isFinite(t.limit) ? t.limit : null, rate: t.rate, deduct: t.deduct }; }),
   payRows: CKS.PAY_STEPS.map(function (s) { return [isFinite(s[0]) ? s[0] : null, s[1], s[2]]; }) };
@@ -42919,16 +43027,17 @@ var taJ = 0; try { taJ = pvBaseTA(BJ); } catch (e) {}
 var reRJ = Math.min(1, Math.max(0, vpJ.realEstateRatio || 0)), stRJ = Math.min(1, Math.max(0, vpJ.stockRatio || 0));
 var gAsset = Math.pow(1 + ((G.a) || 0) / 100, years);
 var growAssetJ = (taJ > 0) ? taJ * (reRJ + stRJ) * (gAsset - 1) : 0;
-var fyIncJ = 0; try { fyIncJ = (vpJ.fyInc !== null && vpJ.fyInc !== undefined) ? +vpJ.fyInc : pvFyIncDefaultOf(vpJ); } catch (e) { fyIncJ = (vpJ.netIncomes && vpJ.netIncomes[0]) || 0; }
+var fyIncJ = 0; try { fyIncJ = pvFyOwn(vpJ); } catch (e) { fyIncJ = (vpJ.netIncomes && vpJ.netIncomes[0]) || 0; }
+var linkJ = pvLinkGrow(years, taJ, stRJ), foJ = false; try { foJ = !!pvAssetOnlyAt(years); } catch (e) {}
 var baseIncomes = (vpJ.netIncomes || [0, 0, 0]).slice();
-var stakePct = null, stakeName = '최대주주'; try { if (BJ && BJ.top) { stakePct = BJ.top.ratio; stakeName = BJ.top.name || stakeName; } } catch (e) {}
+var stakePct = null, stakeName = '최대주주'; try { if (BJ && BJ.top) { stakePct = stakePctExact(BJ.top.ratio * 100, rJ) / 100; stakeName = BJ.top.name || stakeName; } } catch (e) {}
 if (stakePct === null) stakePct = (rJ.stakeRatio > 1) ? rJ.stakeRatio / 100 : (rJ.stakeRatio || 1);
 var CpJ = (typeof CK === 'object' && CK.p) ? CK.p : {};
 var kidsJ = Math.max(0, Math.round(TE.num(CpJ.kids))) || 2, spJ = (CpJ.spouse === 'yes');
 var persJ = 0, finJ = 0, othCJ = 0, kidsS = Math.max(0, Math.round(TE.num(CpJ.kids)) || 0), othC0 = 0;
 try { var GIJ = pvGrowthInheritCalc(rJ, BJ), rwJ = GIJ && GIJ.rows ? GIJ.rows.filter(function (x) { return x.y === years; })[0] : null;
   if (rwJ) { persJ = rwJ.personal || 0; finJ = rwJ.pFin || 0; }
-  othC0 = (pvOtherCorpDirect() || 0); othCJ = othC0 * Math.pow(1 + ((G.a) || 0) / 100, years); } catch (e) {}
+  othC0 = (pvOtherCorpDirect() || 0); othCJ = pvOtherAt(years, Math.pow(1 + ((G.a) || 0) / 100, years)); } catch (e) {}
 var kidsC = 0; try { kidsC = ckKids(); } catch (e) {}
 var otherDed = 0; try { otherDed = ckOtherDed(); } catch (e) {}
 var nrJ = false; try { nrJ = !!ckNonRes(); } catch (e) {}
@@ -42944,8 +43053,9 @@ function run(pct) {
     newInc3 = [toNew, newInc3[0], newInc3[1]];
     retOld += toOld - (k === 1 ? (+vpJ.__pdNet || 0) : 0); retNew += toNew;
   }
-  var qOld = { shares: rJ.shares, treasuryShares: rJ.treasuryShares || 0, treasuryMode: rJ.treasuryMode,
-    netAsset: (vpJ.netAsset || 0) + growAssetJ + retOld, netIncomes: kept3, realEstateRatio: reRJ, stockRatio: stRJ,
+  var dl = pvDilute(taJ, reRJ, stRJ, gAsset, growAssetJ, retOld + (+vpJ.__pdNet || 0));
+  var qOld = { shares: rJ.shares, forceNetAssetOnly: foJ, goodwill: vpJ.goodwill || null, treasuryShares: rJ.treasuryShares || 0, treasuryMode: rJ.treasuryMode,
+    netAsset: (vpJ.netAsset || 0) + growAssetJ + linkJ + retOld, netIncomes: kept3, realEstateRatio: dl[0], stockRatio: dl[1],
     isMaxShareholder: !!vpJ.isMaxShareholder, isSME: !!vpJ.isSME, premiumExempt: vpJ.premiumExempt || '' };
   var vOld = null; try { vOld = TE.valuateShare(qOld); } catch (e) {}
   var qNew = { shares: PV.CHILD.shares, netAsset: PV.CHILD.par * PV.CHILD.shares + retNew,
@@ -42965,7 +43075,7 @@ function run(pct) {
 }
 var base = run(0);
 var rows = pctList.map(function (p) { var x = run(p); x.save = base.tax - x.tax; return x; });
-return { pctList: pctList, years: years, G: G, ta: taJ, re: reRJ, st: stRJ, growAsset: growAssetJ, fyInc: fyIncJ, pdNet: +vpJ.__pdNet || 0, fyHow: (function () { try { return pvFyAuto(vpJ).how; } catch (e) { return ''; } })(),
+return { pctList: pctList, years: years, G: G, ta: taJ, re: reRJ, st: stRJ, growAsset: growAssetJ, link: linkJ, fo: foJ ? 1 : 0, gws: (vpJ.goodwill && (vpJ.goodwill.liquidation || vpJ.goodwill.deficit3 || vpJ.goodwill.newBiz)) ? 1 : 0, fyInc: fyIncJ, pdNet: +vpJ.__pdNet || 0, fyHow: (function () { try { return pvFyAuto(vpJ).how; } catch (e) { return ''; } })(),
   baseIncomes: baseIncomes, netAsset: vpJ.netAsset || 0, shares: rJ.shares, treasury: rJ.treasuryShares || 0,
   treasuryMode: rJ.treasuryMode || '', stakePct: stakePct, stakeName: stakeName, kids: kidsJ, spouse: spJ,
   child: PV.CHILD, rateTable: TE.CONST.RATE_TABLE, ded: TE.CONST.INHERIT_DEDUCT, reportCredit: TE.CONST.REPORT_CREDIT_RATE, funeral: TE.CONST.FUNERAL,   
@@ -43738,7 +43848,7 @@ XSEC_BUILD['상속추이'] = { SHEET: '상속세_20년추이', build: function (
   var E = eng['상속추이'] || {}, SH = '상속세_20년추이', PCT = '0.00%', NUM = '#,##0', YC = 'BCDEF'.split('');
   if (E.none || !E.rows) throw new Error('엔진 값 없음 (상속추이)');
   if (!wb.Sheets['상속세']) throw new Error('상속세 시트 없음');
-  var spec = { g: ['g = ', false], stk: ['비상장주식 지분가치'], ps: ['1주당 평가액', true, true], es: ['상속재산가액', true, true],
+  var spec = { g: ['g = ', false], stk: ['비상장주식 지분가치'], ps: ['1주당 평가액', true, true], es: ['상속재산가액', true, true], oc: ['대상 법인 외 직접보유 지분가치', true, true],
     pry: ['사전증여 가산 — 해당 연도'], pby: ['가산 증여재산 과세표준 — 해당 연도'], gcy: ['사전증여분 증여세 산출세액 — 해당 연도'],
     gsy: ['특례 주식 증여세 — 해당 연도'], sp: ['(−) 배우자 상속공제', true, true], fd: ['(−) 금융재산공제', true, true],
     bs: ['과세표준', true, true], tx: ['납부할 상속세', true, true], per: ['공제 — ', false], deb: ['채무·공과금·장례비'],
@@ -43798,7 +43908,9 @@ XSEC_BUILD['상속추이'] = { SHEET: '상속세_20년추이', build: function (
   var rOT = s.row(['한도 초과분 근로소득세 (증가분)', '=IF(' + A(rOv) + '>0,' + A(rT1) + '-' + A(rT0) + ',0)'], { total: true });
   var rON = s.row(['한도 초과분 세후', '=INT(' + A(rOv) + '-' + A(rOT) + '+0.5)'], { total: true, note: '초과분 − 근로소득세 증가분' });
   var rTT = s.row(['⑥ 전체 세금 (퇴직소득세 + 근로소득세 증가분)', '=' + A(rRT) + '+' + A(rOT)], { total: true, note: '덱 「임원 퇴직급여 — 계산 구조」 ⑥ (2026-12-05 엑셀전수 5차)' });
-  var rRet = s.row(['⑧ 유고 시 상속재산 — 퇴직금 합계', '=IF(' + A(rOn) + '=1,' + A(rNet) + '+' + A(rON) + ',0)'], { total: true, note: '퇴직소득 세후 + 한도 초과분 세후 (상증법 §10)' });
+  var eN = [], eO = []; (E.retEtc || []).forEach(function (x) { eN.push(s.row([x.name + ' 퇴직소득 세후', x.net], { inp: true, note: '합산 법인, 같은 산식(근속연수 ' + x.yrs + '년), 기준 주주 = 대표자' })); eO.push(s.row([x.name + ' 한도 초과분 세후', x.overNet], { inp: true, note: '합산 법인, 초과분 − 근로소득세 증가분' })); });
+  var plus = function (L) { return L.map(function (k) { return '+' + A(k); }).join(''); };
+  var rRet = s.row(['⑧ 유고 시 상속재산 — 퇴직금 합계', '=IF(' + A(rOn) + '=1,' + A(rNet) + '+' + A(rON) + ',0)' + plus(eN) + plus(eO)], { total: true, note: '퇴직소득 세후 + 한도 초과분 세후 (상증법 §10)' + (eN.length ? ', 합산 법인 포함' : '') });
   s.gap();
   s.sec('Ⅱ. 상속재산 구성 — 물가 · 이익 성장 반영 20년 추이 (보고서 「상속세 — 물가, 이익 성장 반영 20년 추이」 표)');
   s.head(['항목', '현재', '5년 후', '10년 후', '15년 후', '20년 후', '산식 · 근거']);
@@ -43808,12 +43920,13 @@ XSEC_BUILD['상속추이'] = { SHEET: '상속세_20년추이', build: function (
   var yr = function (key, lab, f, fmt, total, note) { R[key] = s.row([lab].concat(YC.map(f)), { fmt: fmt || '#,##0;[Red]-#,##0;"-"', total: total, note: note }); return R[key]; };
   yr('g', 'g = (1 + 자산상승률)^n', function (c) { return '=' + TS(c, 'g'); }, '0.000000', false, '「상속세」 시트 Ⅴ절 연동');
   yr('stk', '비상장주식 지분가치', function (c) { return '=' + TS(c, 'stk'); }, null, false, '「상속세」 시트 Ⅴ절 (1주당 × 주식수 × 대상 지분율)');
+  if (rr.oc) yr('oc', '대상 법인 외 직접보유 지분가치', function (c) { return '=' + TS(c, 'oc'); }, null, false, '「상속세」 시트 Ⅴ절 (합산 법인별 연도별 재평가액 × 보유 주식수)');
   yr('fin', '현금 (금융재산)', function (c) { return '=' + TB('fin') + '*' + c + R.g; }, null, false, '금융재산 × g');
   yr('oth', '기타재산', function (c) { return '=' + A(rFX) + '+(' + A(rUO) + '-' + A(rFX) + ')*' + c + R.g; }, null, false, '고정 몫 + (기타재산 − 고정 몫) × g (ckOtherGrow · ckOtherParts)');
-  yr('rn', '퇴직금 세후 (퇴직소득)', function (c) { return '=IF(' + A(rOn) + '=1,' + A(rNet) + ',0)*' + c + R.g; }, null, false, 'Ⅰ 퇴직소득 세후 × g');
-  yr('ro', '퇴직금 한도 초과분 세후 (근로소득)', function (c) { return '=IF(' + A(rOn) + '=1,' + A(rON) + ',0)*' + c + R.g; }, null, false, 'Ⅰ 한도 초과분 세후 × g');
+  yr('rn', '퇴직금 세후 (퇴직소득)', function (c) { return eN.length ? '=(IF(' + A(rOn) + '=1,' + A(rNet) + ',0)' + plus(eN) + ')*' + c + R.g : '=IF(' + A(rOn) + '=1,' + A(rNet) + ',0)*' + c + R.g; }, null, false, 'Ⅰ 퇴직소득 세후 × g');
+  yr('ro', '퇴직금 한도 초과분 세후 (근로소득)', function (c) { return eO.length ? '=(IF(' + A(rOn) + '=1,' + A(rON) + ',0)' + plus(eO) + ')*' + c + R.g : '=IF(' + A(rOn) + '=1,' + A(rON) + ',0)*' + c + R.g; }, null, false, 'Ⅰ 한도 초과분 세후 × g');
   yr('rt', '퇴직금 (보고서 한 줄)', function (c) { return '=' + c + R.rn + '+' + c + R.ro; }, null, true, '보고서는 퇴직금 두 줄을 한 줄로 합쳐 보여 줌');
-  yr('es', '상속재산가액', function (c) { return '=' + c + R.stk + '+' + c + R.fin + '+' + c + R.oth + '+' + c + R.rt; }, null, true, '비상장주식 + 현금 + 기타재산 + 퇴직금');
+  yr('es', '상속재산가액', function (c) { return '=' + c + R.stk + (R.oc ? '+' + c + R.oc : '') + '+' + c + R.fin + '+' + c + R.oth + '+' + c + R.rt; }, null, true, (rr.oc ? '비상장주식 + 대상 법인 외 지분' : '비상장주식') + ' + 현금 + 기타재산 + 퇴직금');
   yr('chk', '확인 — 「상속세」 시트 상속재산가액과 차이', function (c) { return '=ROUND(' + c + R.es + '-' + TS(c, 'es') + ',0)'; }, null, false, '0 이어야 함 (아니면 기타재산·퇴직금 입력이 「상속세」 시트와 다름)');
   yr('ded', '(−) 상속공제 합계 (한도 적용)', function (c) { return '=' + TS(c, 'es') + '+' + TS(c, 'pry') + '-' + TB('deb') + '-' + TS(c, 'bs'); }, null, false, '과세가액 − 과세표준 (일괄 · 배우자 · 금융 · §24 한도)');
   yr('bs', '과세표준', function (c) { return '=' + TS(c, 'bs'); }, null, false, '「상속세」 시트 Ⅴ절');
@@ -43837,19 +43950,31 @@ XSEC_BUILD['상속추이'] = { SHEET: '상속세_20년추이', build: function (
     if (rb) { s.R[rBA].c[1] = "='가업승계'!$B$" + rb; s.R[rBA].c[6] = '「가업승계」 시트 Ⅰ 사업용자산비율 (채택) 연동'; delete s.R[rBA].inp[1]; }
   }
   var rFN = s.row(['장례비용 (과세가액에서 뺌)', '=' + TB('deb')], { note: '「상속세」 시트 Ⅰ 채무·공과금·장례비 (최소 500만 · 상증령 §9②)' });
-  if (fbl.length !== 1 || (E.fb || []).length !== 1) s.note('⚠ 피상속인이 직접 보유한 법인이 둘 이상이거나 대상 법인을 못 찾음 — 이 표는 대상 법인 하나만 계산 (다른 법인은 엔진과 차이 날 수 있음)');
+  var ET = fbl.length === 1 ? (E.fb || []).filter(function (h) { return !h.cur; }).map(function (h) {
+    return { n: h.name, v: s.row([h.name + ' 지분가치 (0, 5, 10, 15, 20년)'].concat(h.vy), { inp: true, note: '합산 법인, 연도별 1주당 재평가액 × 보유 주식수  [입력]' }), ba: s.row([h.name + ' 사업용자산비율', h.ba], { fmt: '0.0000%', inp: true, note: '단독 산정 비율 (상증령 §15⑤)  [입력]' }),
+      y: s.row([h.name + ' 현재 경영기간 (년)', h.yrs || 0], { fmt: '0', inp: true, note: '[입력]' }), ok: s.row([h.name + ' 지분 40%↑, 업종, 그 밖의 요건 (1=충족)', (h.gR >= 0.4 && !h.ksicOut && !h.req) ? 1 : 0], { fmt: '0', inp: true, note: '상증령 §15③  [입력]' }) }; }) : [];
+  if (ET.length) { s.R[rY0].c[1] = h0.yrs || 0; s.note(FB_SEQ); }
+  if (fbl.length !== 1) s.note('⚠ 대상 법인을 못 찾음 — 이 표는 대상 법인 하나만 계산 (다른 법인은 엔진과 차이 날 수 있음)');
   yr('fy', '경영기간 (년)', function (c) { return '=' + A(rY0) + '+' + ('BCDEF'.indexOf(c) * 5); }, '0', false, '현재 경영기간 + 경과 연수');
   var kb = function (k, v, nm, law) { return KB(k, v, nm, law || '상증법 §18의2'); };
   var M20 = kb('가업상속개정최소', 20, '가업상속공제 개정법 최소 경영기간(20년)'), M10 = kb('가업상속현행최소', 10, '가업상속공제 현행 최소 경영기간(10년)');
   yr('rf', '개정법 적용 (1=개정 · 상속개시일 2027.7.1. 이후)', function (c) { return '=IF(EDATE(' + A(rEB) + ',' + ('BCDEF'.indexOf(c) * 12 * 5) + ')>=' + A(rFD) + ',1,0)'; }, '0', false, '상속개시일 = 평가기준일 + n 년 (IGT.bizInhReformOn)');
   yr('ok', '요건 충족 (1=충족)', function (c) { return '=IF(AND(' + A(rGR) + '>=0.4,INT(' + c + R.fy + ')>=IF(' + c + R.rf + '=1,' + M20 + ',' + M10 + '),' + A(rKO) + '=1,' + A(rRQ) + '=0,OR(' + c + R.rf + '=0,' + A(rR27) + '=0),' + A(rY0) + '>0),1,0)'; }, '0', false, '지분 40%↑ · 경영 현행 10년↑ / 개정법 20년↑ · 업종 · 그 밖의 요건 · 개정법 업종, 기술·노하우 요건');
   yr('fu', '사후관리기간 (년)', function (c) { return '=IF(' + c + R.ok + '=1,IF(' + c + R.rf + '=1,' + kb('가업상속개정사후', 10, '가업상속공제 개정법 사후관리 기본(10년)') + '+MAX(0,' + kb('가업상속개정만기', 30, '가업상속공제 개정법 사후관리 기준 경영기간(30년)') + '-INT(' + c + R.fy + ')),' + kb('가업상속현행사후', 5, '가업상속공제 현행 사후관리(5년)') + '),0)'; }, '0', false, '현행 5년 · 개정법 10년 + (30년 − 경영기간)');
-  yr('lim', '한도 (현행 표 / 개정법 경영연수 × 20억, 상한 1,000억)', function (c) { var y = 'INT(' + c + R.fy + ')';
-    return '=IF(' + c + R.ok + '=1,IF(' + c + R.rf + '=1,IF(' + y + '>=' + M20 + ',MIN(' + y + '*' + kb('가업상속개정연당', 2000000000, '가업상속공제 개정법 한도 — 경영연수 1년당(20억)') + ',' + kb('가업상속개정상한', 100000000000, '가업상속공제 개정법 한도 상한(1,000억)') + '),0),' +
-      'IF(' + y + '>=30,' + kb('가업상속한도30', 60000000000, '가업상속공제 현행 한도(경영 30년↑ 600억)') + ',IF(' + y + '>=20,' + kb('가업상속한도20', 40000000000, '가업상속공제 현행 한도(경영 20년↑ 400억)') + ',IF(' + y + '>=' + M10 + ',' + kb('가업상속한도10', 30000000000, '가업상속공제 현행 한도(경영 10년↑ 300억)') + ',0)))),0)'; }, null, false, '현행 10·20·30년 300·400·600억 / 개정법 경영연수 × 20억(상한 1,000억)');
+  var capF = function (c, okx, y) { return 'IF(' + okx + '=1,IF(' + c + R.rf + '=1,IF(' + y + '>=' + M20 + ',MIN(' + y + '*' + kb('가업상속개정연당', 2000000000, '가업상속공제 개정법 한도 — 경영연수 1년당(20억)') + ',' + kb('가업상속개정상한', 100000000000, '가업상속공제 개정법 한도 상한(1,000억)') + '),0),' +
+      'IF(' + y + '>=30,' + kb('가업상속한도30', 60000000000, '가업상속공제 현행 한도(경영 30년↑ 600억)') + ',IF(' + y + '>=20,' + kb('가업상속한도20', 40000000000, '가업상속공제 현행 한도(경영 20년↑ 400억)') + ',IF(' + y + '>=' + M10 + ',' + kb('가업상속한도10', 30000000000, '가업상속공제 현행 한도(경영 10년↑ 300억)') + ',0)))),0)'; };
+  var okE = function (c, e) { return 'IF(AND(' + A(e.ok) + '=1,INT(' + A(e.y) + '+' + ('BCDEF'.indexOf(c) * 5) + ')>=IF(' + c + R.rf + '=1,' + M20 + ',' + M10 + '),OR(' + c + R.rf + '=0,' + A(rR27) + '=0)),1,0)'; };
+  var capE = function (c, e) { return capF(c, okE(c, e), 'INT(' + A(e.y) + '+' + ('BCDEF'.indexOf(c) * 5) + ')'); };
+  yr('lim', ET.length ? '전체 한도 (요건 충족 기업 중 최장 경영기간)' : '한도 (현행 표 / 개정법 경영연수 × 20억, 상한 1,000억)', function (c) { var own = capF(c, c + R.ok, 'INT(' + c + R.fy + ')');
+    return ET.length ? '=MAX(' + [own].concat(ET.map(function (e) { return capE(c, e); })).join(',') + ')' : '=' + own; }, null, false, '현행 10·20·30년 300·400·600억 / 개정법 경영연수 × 20억(상한 1,000억)');
   yr('ps', '1주당 평가액', function (c) { return '=' + TS(c, 'ps'); }, NUM, false, '「상속세」 시트 Ⅴ절 (연도별 §63 재평가)');
   yr('tot', '사업용자산상당액 (주식가액 × 사업용자산비율)', function (c) { return '=IF(' + c + R.ok + '=1,' + A(rSH) + '*' + c + R.ps + '*' + A(rBA) + ',0)'; }, null, false, '직접 보유 주식수 × 1주당 × 사업용자산비율 (상증법 §18의2) · 요건 미충족이면 0 (엔진과 같음)');
-  yr('fd', '적용 공제액 (= MIN(사업용자산상당액, 한도))', function (c) { return '=IF(' + c + R.ok + '=1,MIN(' + c + R.tot + ',' + c + R.lim + '),0)'; }, null, true);
+  if (ET.length) {
+    yr('od', h0.name + ' 공제액 (기업별 한도 이내)', function (c) { return '=MIN(' + c + R.tot + ',' + capF(c, c + R.ok, 'INT(' + c + R.fy + ')') + ')'; }, null, false, 'MIN(가업상속재산가액, 해당 기업 경영기간별 한도)');
+    ET.forEach(function (e, k) { yr('ev' + k, e.n + ' 가업상속재산가액', function (c) { return '=' + okE(c, e) + '*' + c + e.v + '*' + A(e.ba); }, null, false, '연도별 지분가치 × 사업용자산비율, 요건 미충족이면 0'); yr('ed' + k, e.n + ' 공제액 (기업별 한도 이내)', function (c) { return '=MIN(' + c + R['ev' + k] + ',' + capE(c, e) + ')'; }, null, false, 'MIN(가업상속재산가액, 해당 기업 경영기간별 한도)'); });
+    yr('at', '사업용자산상당액 합계', function (c) { return '=' + c + R.tot + ET.map(function (e, k) { return '+' + c + R['ev' + k]; }).join(''); }, null, true);
+    yr('fd', '적용 공제액 (= MIN(기업별 공제액 합계, 전체 한도))', function (c) { return '=MIN(' + c + R.od + ET.map(function (e, k) { return '+' + c + R['ed' + k]; }).join('') + ',' + c + R.lim + ')'; }, null, true, '긴 기업부터 순차 공제한 금액과 동일');
+  } else yr('fd', '적용 공제액 (= MIN(사업용자산상당액, 한도))', function (c) { return '=IF(' + c + R.ok + '=1,MIN(' + c + R.tot + ',' + c + R.lim + '),0)'; }, null, true);
   yr('tv', '상속세 과세가액', function (c) { return '=' + TS(c, 'es') + '+' + TS(c, 'pry') + '-' + A(rFN); }, null, false, '상속재산 + 사전증여 − 장례비');
   yr('db', '상속공제 합계 (한도 전)', function (c) { return '=' + TB('per') + '+' + TS(c, 'sp') + '+' + TS(c, 'fd') + '+' + c + R.fd; }, null, false, '인적(일괄) + 배우자 + 금융 + 가업상속공제');
   yr('dl', '공제 적용 한도 (§24)', function (c) { return '=MAX(0,' + c + R.tv + '-IF(' + c + R.tv + '>500000000,' + TS(c, 'pby') + ',0))'; }, null, false, '과세가액 − 가산 증여재산 과세표준 (5억 초과 때)');
@@ -43876,15 +44001,16 @@ XSEC_BUILD['상속추이'] = { SHEET: '상속세_20년추이', build: function (
   }
   
   var q = function (c, r) { return "'" + SH + "'!" + c + r; }, RP = E.ret || {};
-  if ((RP.total || 0) > 0) [['퇴직급여 지급액', rPay, RP.pay], ['퇴직 법정 한도', rLim, RP.lim], ['한도 초과분', rOv, RP.over], ['초과분 근로소득세', rOT, RP.overTax],
-    ['초과분 세후', rON, RP.overNet], ['퇴직소득 세후', rNet, RP.net], ['퇴직금 상속재산 합계', rRet, RP.total]].forEach(function (x) { s.ck(x[0], q('B', x[1]), x[2]); });
+  var RM = RP.list ? RP.me : RP;
+  if ((RP.total || 0) > 0) (RM ? [['퇴직급여 지급액', rPay, RM.pay], ['퇴직 법정 한도', rLim, RM.lim], ['한도 초과분', rOv, RM.over], ['초과분 근로소득세', rOT, RM.overTax],
+    ['초과분 세후', rON, RM.overNet], ['퇴직소득 세후', rNet, RM.net]] : []).concat([['퇴직금 상속재산 합계', rRet, RP.total]]).forEach(function (x) { s.ck(x[0], q('B', x[1]), x[2]); });
   if (E.q) s.ck('퇴직소득세', q('B', rRT), E.q.tax);
   E.rows.forEach(function (x, i) {
     var c = YC[i], t = x.y + '년', oth = 0, rn = 0, ro = 0;
     (x.parts || []).forEach(function (p) { if (p.n.indexOf('퇴직금') !== 0) oth += p.v; if (p.n.indexOf('퇴직금 세후') === 0) rn += p.v; if (p.n.indexOf('퇴직금 한도 초과분') === 0) ro += p.v; });
     [[t + ' 현금', R.fin, x.pFin], [t + ' 기타재산', R.oth, oth], [t + ' 퇴직금 세후', R.rn, rn], [t + ' 퇴직금 초과분 세후', R.ro, ro], [t + ' 상속재산가액', R.es, x.estate],
       [t + ' 과세표준', R.bs, x.base], [t + ' 상속세', R.tx, x.tax]].forEach(function (z) { s.ck(z[0], q(c, z[1]), z[2]); });
-    if (x.fbDed != null) [[t + ' 경영기간', R.fy, x.fbYrs], [t + ' 사후관리', R.fu, x.fbFollowUp || 0], [t + ' 가업 한도', R.lim, x.fbLim], [t + ' 사업용자산상당액', R.tot, x.fbTot], [t + ' 가업상속공제', R.fd, x.fbDed]].forEach(function (z) { s.ck(z[0], q(c, z[1]), z[2]); });
+    if (x.fbDed != null) [[t + ' 경영기간', R.fy, x.fbYrs], [t + ' 사후관리', R.fu, x.fbFollowUp || 0], [t + ' 가업 한도', R.lim, x.fbLim], [t + ' 사업용자산상당액', ET.length ? R.at : R.tot, x.fbTot], [t + ' 가업상속공제', R.fd, x.fbDed]].slice(ET.length ? 2 : 0).forEach(function (z) { s.ck(z[0], q(c, z[1]), z[2]); });
     if (x.fbTax != null) [[t + ' 가업 과세표준', R.fbs, x.fbBase], [t + ' 가업 반영 상속세', R.ftx, x.fbTax], [t + ' 절감', R.sv, x.tax - x.fbTax]].forEach(function (z) { s.ck(z[0], q(c, z[1]), z[2]); });
   });
   s.done();
@@ -44193,7 +44319,7 @@ XSEC_BUILD['일감'] = { SHEET: '일감_전이율20년', build: function (wb, en
   var rI = src('당기순이익 연 증가율 (%)', E.G.i, '연도별 예상 순이익 증가율', '0.00');
   var rY = s.row(['경과 연수', E.years], { fmt: '0', inp: true, note: '보고서 20년 고정 · 아래 연도표도 20행  [입력]' });
   var rTA = src('법인 자산총액', E.ta, '사업용자산 판정 자산총액 (pvBaseTA)');
-  var rRE = src('부동산 등 비율 (현재)', E.re, '20년 뒤에도 현재 비율 그대로 판정 (엔진과 같음)', '0.00%');
+  var rRE = src('부동산 등 비율 (현재)', E.re, '20년 후 비율은 Ⅳ절에서 연도별 추이와 동일하게 희석 재판정', '0.00%');
   var rST = src('주식 등 비율 (현재)', E.st, '', '0.00%');
   var rNA = src('현재 순자산가액', E.netAsset, '§63 순자산 (자기주식 미산입)');
   var rSH = src('발행주식총수 (1주당 순손익 분모)', E.shares, '상증령 §56①');
@@ -44203,10 +44329,9 @@ XSEC_BUILD['일감'] = { SHEET: '일감_전이율20년', build: function (wb, en
   var rFY = src('올해 예상 순손익 (1년째)', E.fyInc, (E.fyHow === 'user' ? '화면 입력값' : E.fyHow === 'same' ? '직전연도와 같음(기간분과 같은 가정)' : E.fyHow === 'loss0' ? '가정 : 손실 회사 = 이익 0' : '직전연도 × (1+이익증가율) 반올림'));
   var rPDN = src('기간분 순액 (결산 다음날 ~ 평가기준일)', E.pdNet || 0, '현재 순자산에 이미 더한 몫 — 유보 누적에서 한 번 뺌');
   var rGA = s.row(['부동산·주식 재평가분 (20년)', '=IF(B' + rTA + '>0,B' + rTA + '*(B' + rRE + '+B' + rST + ')*((1+B' + rA + '/100)^B' + rY + '-1),0)'], { note: '자산총액 × (부동산+주식 비율) × ((1+상승률)^n − 1) · 전이율과 무관하게 전액 기존법인 몫' });
-  var rWI = s.row(['가중치 — 순손익 (기존법인)', '=IF(B' + rRE + '>=' + V.REALESTATE_RATIO_MID + ',' + V.W_INCOME_REALESTATE + ',' + V.W_INCOME_NORMAL + ')'], { fmt: '0', note: '부동산 50%↑ 2 · 그 외 3 (상증령 §54①)' });
-  var rWA = s.row(['가중치 — 순자산 (기존법인)', '=IF(B' + rRE + '>=' + V.REALESTATE_RATIO_MID + ',' + V.W_ASSET_REALESTATE + ',' + V.W_ASSET_NORMAL + ')'], { fmt: '0' });
-  var rFR = s.row(['순자산가치 하한율 (기존법인)', '=IF(OR(B' + rRE + '>=' + V.REALESTATE_RATIO_HIGH + ',B' + rST + '>=' + V.STOCK_RATIO_HIGH + '),1,' + V.NET_ASSET_FLOOR_RATE + ')'], { fmt: '0%', note: '부동산·주식 80%↑ 100% (§54④3·5호 단서) · 그 외 80%' });
-  var rGX = s.row(['영업권 배제 (1=부동산 80%↑)', '=IF(B' + rRE + '>=' + V.REALESTATE_RATIO_HIGH + ',1,0)'], { fmt: '0', note: '§55③1호' });
+  var rLK = s.row(['자회사 평가차액 증감 (20년)', E.link || 0], { inp: true, note: '모회사가 보유한 자회사 주식의 20년 후 재평가 증가분 · 없으면 0  [입력]' });
+  var rFO = s.row(['20년 후 순자산가치 단독평가 (1=해당)', E.fo || 0], { fmt: '0', inp: true, note: '상증령 §54④  [입력]' });
+  var rGS = s.row(['영업권 배제 사유 (1=있음)', E.gws || 0], { fmt: '0', inp: true, note: '청산·3년 결손·사업개시 3년 미만 (상증령 §55③)  [입력]' });
   var rPR = s.row(['최대주주 할증률 (기존법인)', E.premRate || 0], { fmt: '0%', inp: true, note: '상증법 §63③ 20% · 중소기업·할증 제외 사유면 0 (20년 추이 장과 같은 전제)  [입력]' });
   var rCP = s.row(['신설법인 1주당 액면', E.child.par], { fmt: '#,##0', inp: true, note: '자녀법인 전제 (PV.CHILD)  [입력]' });
   var rCS = s.row(['신설법인 주식수', E.child.shares], { fmt: '#,##0', inp: true, note: '  [입력]' });
@@ -44234,7 +44359,8 @@ XSEC_BUILD['일감'] = { SHEET: '일감_전이율20년', build: function (wb, en
   if (rpF && rg20 && Math.abs((xsecCell(wb, '상속세', 'B' + rpF) || 0) * (xsecCell(wb, '상속세', c20 + rg20) || 0) - E.fin) < 0.5) rFI = s.row(['금융재산 (' + E.years + '년 후)', "='상속세'!$B$" + rpF + "*'상속세'!$" + c20 + '$' + rg20], { note: '금융재산 × (1+자산상승률)^n · 「상속세」 시트 연동' });
   else rFI = s.row(['금융재산 (' + E.years + '년 후)', E.fin], { inp: true, note: '20년 추이(pvGrowthInheritCalc) y=' + E.years + ' 금융재산  [입력]' });
   var rOC = s.row(['다른 법인 직접보유 지분가치 (현재)', E.othC0 || 0], { inp: true, note: '대상 법인 밖 직접보유 법인 지분 (pvOtherCorpDirect) · 없으면 0  [입력]' });
-  var rOC2 = s.row(['다른 법인 지분가치 (' + E.years + '년 후)', '=B' + rOC + '*(1+B' + rA + '/100)^B' + rY], { note: '× (1+자산상승률)^n' });
+  var ocG = Math.abs((E.othC || 0) - (E.othC0 || 0) * Math.pow(1 + ((E.G || {}).a || 0) / 100, E.years)) <= 1 || !(E.othC > 0);
+  var rOC2 = s.row(['다른 법인 지분가치 (' + E.years + '년 후)', ocG ? '=B' + rOC + '*(1+B' + rA + '/100)^B' + rY : E.othC], ocG ? { note: '× (1+자산상승률)^n' } : { inp: true, note: '합산 법인별 ' + E.years + '년 후 재평가액 × 보유 주식수  [입력]' });
   s.gap();
   s.sec('Ⅲ. 연도별 예상 순이익 → 신설법인 이전분');
   var rP = s.row(['전이율', 0].concat(E.pctList), { fmt: PCT_FMT, inp: true, note: '보고서 10%~100% · 0% = 미실행  [입력]' });
@@ -44250,21 +44376,28 @@ XSEC_BUILD['일감'] = { SHEET: '일감_전이율20년', build: function (wb, en
   s.head(['항목'].concat(hdr2).concat(['산식']));
   var oRN = R('신설법인 이전 누적', function (c) { return '=SUM(' + c + nw[0] + ':' + c + nw[nw.length - 1] + ')'; }, '1~20년 신설법인 몫 합');
   var oRO = R('기존법인 유보 누적', function (c) { return '=SUM($B$' + cur[0] + ':$B$' + cur[cur.length - 1] + ')-' + c + oRN + '-$B$' + rPDN; }, '20년 순이익 합 − 이전 누적 − 이미 더한 기간분 (배당 없음)');
+  var dil = function (rr) { return function (c) { return '=IF($B$' + rTA + '>0,MIN(1,MAX(0,$B$' + rTA + '*$B$' + rr + '*(1+$B$' + rA + '/100)^$B$' + rY + '/($B$' + rTA + '+$B$' + rGA + '+' + c + oRO + '+$B$' + rPDN + '))),$B$' + rr + ')'; }; };
+  var oRE = R('부동산 등 비율 (20년 후)', dil(rRE), '자산총액×비율×g ÷ (자산총액+재평가분+유보 누적)', '0.00%');
+  var oST = R('주식 등 비율 (20년 후)', dil(rST), '위와 같은 산식', '0.00%');
+  var oWI = R('가중치 — 순손익', function (c) { return '=IF($B$' + rFO + '=1,0,IF(' + c + oRE + '>=' + V.REALESTATE_RATIO_MID + ',' + V.W_INCOME_REALESTATE + ',' + V.W_INCOME_NORMAL + '))'; }, '부동산 50%↑ 2 · 그 외 3 (상증령 §54①)', '0');
+  var oWA = R('가중치 — 순자산', function (c) { return '=IF($B$' + rFO + '=1,1,IF(' + c + oRE + '>=' + V.REALESTATE_RATIO_MID + ',' + V.W_ASSET_REALESTATE + ',' + V.W_ASSET_NORMAL + '))'; }, '', '0');
+  var oFR = R('순자산가치 하한율', function (c) { return '=IF($B$' + rFO + '=1,' + V.NET_ASSET_FLOOR_RATE + ',IF(OR(' + c + oRE + '>=' + V.REALESTATE_RATIO_HIGH + ',' + c + oST + '>=' + V.STOCK_RATIO_HIGH + '),1,' + V.NET_ASSET_FLOOR_RATE + '))'; }, '부동산·주식 80%↑ 100% · 그 외 80%', '0%');
+  var oGX = R('영업권 배제 (1=배제)', function (c) { return '=IF(OR($B$' + rFO + '=1,$B$' + rGS + '=1,' + c + oRE + '>=' + V.REALESTATE_RATIO_HIGH + '),1,0)'; }, '상증령 §55③', '0');
   var o1 = R('순손익 — 직전 1년 (20년째)', function (c) { return '=$B$' + cur[19] + '-' + c + nw[19]; });
   var o2 = R('순손익 — 직전 2년 (19년째)', function (c) { return '=$B$' + cur[18] + '-' + c + nw[18]; });
   var o3 = R('순손익 — 직전 3년 (18년째)', function (c) { return '=$B$' + cur[17] + '-' + c + nw[17]; });
   var oW = R('순손익 가중평균 (총액)', function (c) { return '=(' + c + o1 + '*3+' + c + o2 + '*2+' + c + o3 + ')/6'; }, '3:2:1 · 영업권 계산용');
   var oPS = R('1주당 순손익 가중평균', function (c) { return '=MAX(0,TRUNC((TRUNC(' + c + o1 + '/$B$' + rSH + ')*3+TRUNC(' + c + o2 + '/$B$' + rSH + ')*2+TRUNC(' + c + o3 + '/$B$' + rSH + '))/6))'; }, '연도별 ÷ 발행주식총수 절사 → 가중 절사');
   var oIV = R('1주당 순손익가치', function (c) { return '=MAX(0,TRUNC(' + c + oPS + '/' + V.CAP_RATE + '))'; }, '÷ 환원율 10% · 절사');
-  var oNA = R('순자산가액 (20년 후)', function (c) { return '=$B$' + rNA + '+$B$' + rGA + '+' + c + oRO; }, '현재 + 재평가분 + 유보 누적');
+  var oNA = R('순자산가액 (20년 후)', function (c) { return '=$B$' + rNA + '+$B$' + rGA + '+$B$' + rLK + '+' + c + oRO; }, '현재 + 재평가분 + 자회사 평가차액 증감 + 유보 누적');
   var _D = 'IF(AND($B$' + rTR + '>0,$B$' + rMD + '=0),$B$' + rTR + ',0)';
-  var oTP = R('자기주식 1주 가액 (보유 전제 순환 해)', function (c) { return '=' + xsecHoldTp('$B$' + rWI, '$B$' + rWA, c + oIV, '$B$' + rSH, c + oNA, _D, '$B$' + rFR, c + oW, '$B$' + rGX + '=1', V.GOODWILL_INCOME_RATE, V.GOODWILL_EQUITY_RATE, V.GOODWILL_ANNUITY); }, '보유 목적이면 엔진 valuateShare hold 와 같은 1차식 · 소각이면 0');
+  var oTP = R('자기주식 1주 가액 (보유 전제 순환 해)', function (c) { return '=' + xsecHoldTp(c + oWI, c + oWA, c + oIV, '$B$' + rSH, c + oNA, _D, c + oFR, c + oW, c + oGX + '=1', V.GOODWILL_INCOME_RATE, V.GOODWILL_EQUITY_RATE, V.GOODWILL_ANNUITY); }, '보유 목적이면 엔진 valuateShare hold 와 같은 1차식 · 소각이면 0');
   var oTA = R('자기주식 평가액 (자산 산입)', function (c) { return '=' + _D + '*' + c + oTP; });
-  var oGW = R('영업권', function (c) { return '=IF($B$' + rGX + '=1,0,MAX(0,(' + c + oW + '*' + V.GOODWILL_INCOME_RATE + '-(' + c + oNA + '+' + c + oTA + ')*' + V.GOODWILL_EQUITY_RATE + ')*' + V.GOODWILL_ANNUITY + '))'; }, '(가중평균×50% − 자기자본(자기주식 포함)×10%) × 3.7908 (상증령 §59②)');
+  var oGW = R('영업권', function (c) { return '=IF(' + c + oGX + '=1,0,MAX(0,(' + c + oW + '*' + V.GOODWILL_INCOME_RATE + '-(' + c + oNA + '+' + c + oTA + ')*' + V.GOODWILL_EQUITY_RATE + ')*' + V.GOODWILL_ANNUITY + '))'; }, '(가중평균×50% − 자기자본(자기주식 포함)×10%) × 3.7908 (상증령 §59②)');
   var oNT = R('영업권 포함 순자산', function (c) { return '=' + c + oNA + '+' + c + oTA + '+' + c + oGW; });
   var oAS = R('1주당 순자산가치', function (c) { return '=TRUNC(' + c + oNT + '/$B$' + rES + ')'; }, '절사');
-  var oWV = R('가중평균 1주당 가액', function (c) { return '=TRUNC((' + c + oIV + '*$B$' + rWI + '+' + c + oAS + '*$B$' + rWA + ')/($B$' + rWI + '+$B$' + rWA + '))'; }, '절사');
-  var oFL = R('순자산가치 하한', function (c) { return '=TRUNC(' + c + oAS + '*$B$' + rFR + ')'; }, '절사');
+  var oWV = R('가중평균 1주당 가액', function (c) { return '=TRUNC((' + c + oIV + '*' + c + oWI + '+' + c + oAS + '*' + c + oWA + ')/(' + c + oWI + '+' + c + oWA + '))'; }, '절사');
+  var oFL = R('순자산가치 하한', function (c) { return '=TRUNC(' + c + oAS + '*' + c + oFR + ')'; }, '절사');
   var oFV = R('1주당 평가액', function (c) { var bp = 'IF(AND(' + c + oNT + '<=0,' + c + oW + '<=0),0,IF(' + c + oNT + '<=0,MAX(0,' + c + oWV + ',' + c + oFL + '),MAX(' + c + oWV + ',' + c + oFL + ')))'; return '=' + bp + '+TRUNC(' + bp + '*$B$' + rPR + ')'; }, 'MAX(가중평균, 하한) + 최대주주 할증(절사)');
   var oTV = R('기존법인 주식가치 (20년 후)', function (c) { return '=INT(' + c + oFV + '*$B$' + rES + '+0.5)'; }, '1주당 × 평가 주식수');
   s.gap();
@@ -44311,7 +44444,7 @@ XSEC_BUILD['일감'] = { SHEET: '일감_전이율20년', build: function (wb, en
   var tTX = R('납부할 상속세', function (c) { return '=INT(MAX(0,' + c + tCT + '-' + c + tCT + '*' + rc + ')+0.5)'; }, '신고세액공제 3% (§69) · 반올림');
   var tSA = R('상속세 감소효과 (미실행 대비)', function (c) { return '=$B$' + tTX + '-' + c + tTX; }, '0% 열 세액 − 해당 전이율 세액');
   s.note('전이율이 높을수록 신규 이익이 신설법인(자녀 소유 전제)에 쌓여 대표 상속재산·상속세가 줄어든다 · 실제로는 §45의3 거래비율·보유비율 요건 충족 시 수혜법인 단계 증여세가 별도');
-  s.note('엔진(pvJGMFuture)과 같은 전제 : 부동산 비율은 현재 비율로 판정(희석 재판정 안 함) · 기존법인은 최대주주 할증(§63③ · 해당할 때) · 신설법인은 할증 없음(자녀 소유 · 상속재산 아님) · 상속재산 = 대표 지분 + 다른 법인 + 20년 후 개인재산(금융재산공제 포함 · v15.74) · 영업권 배제 사유는 부동산 80%↑만');
+  s.note('전제 : 부동산 비율, 주식 비율은 20년 후 자산총액 기준 희석 재판정(20년 추이와 동일) · 기존법인은 최대주주 할증(§63③ · 해당할 때) · 신설법인은 할증 없음(자녀 소유 · 상속재산 아님) · 상속재산 = 대표 지분 + 다른 법인 + 20년 후 개인재산(금융재산공제 포함 · v15.74) · 영업권 배제 사유는 부동산 80%↑만');
   var s2 = s.r; s.r = SUM_ROW;
   R('기존법인 주식가치 (20년 후)', function (c) { return '=' + c + oTV; }, 'Ⅳ 맨 아래');
   R('신설법인 주식가치 (20년 후)', function (c) { return '=' + c + nTV; }, 'Ⅴ 맨 아래');
@@ -45101,14 +45234,14 @@ $('xlsx').addEventListener('click',function(){
       var fin4=Math.max(0,TE.num(Cp4.cash));
       
       W4.agg=null; try{
-        var M4=V8.model(), P4=M4.people[M4.root], tot4=0, maxY4=0, ok4=[];
+        var M4=V8.model(), P4=M4.people[M4.root], rw4=[], ok4=[];
         P4.holds.forEach(function(h){ var c=M4.co[h.id];
           var gR=(typeof M4.groupReal==='function')?M4.groupReal(h.id):((M4.real[h.id]&&M4.real[h.id][M4.root])?M4.real[h.id][M4.root].total:0);
           if(typeof window.__userStakePct==='number'&&window.__userStakePct>0) gR=window.__userStakePct/100;
           var okA=(gR>=0.4)&&(c.yrs>=succMin())&&(c.ksic!=='out'&&c.ksic!=='unknown')&&!window.__decedentNotCeo&&!ckNonRes()&&!fbReqFail(c);   
-          if(okA){ tot4+=h.value*((c.ba===null||c.ba===undefined)?1:c.ba); maxY4=Math.max(maxY4,c.yrs||0); ok4.push(c.name); } });
-        var lim4=FBDCAPW(maxY4);
-        W4.agg={ok:ok4.length>0, ded:Math.min(tot4,lim4), estate:M4.estate};
+          if(okA){ rw4.push({n:c.name,v:h.value,ba:(c.ba===null||c.ba===undefined)?1:c.ba,yrs:c.yrs||0}); ok4.push(c.name); } });
+        var Q4=fbSeq(rw4,FBDCAPW);
+        W4.agg={ok:ok4.length>0, ded:Q4.ded, tot:Q4.tot, maxYrs:Q4.maxYrs, rows:Q4.rows, estate:M4.estate};
         if(W4.agg.ok){
           var nf4=function(x){ return +String(x==null?'':x).replace(/[^0-9.\-]/g,'')||0; };
           var kc4=(Cp4.kids===''||Cp4.kids===null||Cp4.kids===undefined)?2:Math.max(0,nf4(Cp4.kids));
@@ -45716,14 +45849,16 @@ $('xlsx').addEventListener('click',function(){
     try{ if(typeof W4==='object'&&W4&&W4.agg&&W4.agg.ok&&W4.T1){
       var M4x=V8.model(), P4x=M4x.people[M4x.root], hx=(P4x.holds||[]).filter(function(h){ var c=M4x.co[h.id]; return c&&W4.agg.ok; });
       ih.gap(); ih.sec('Ⅲ-2. 가업상속공제 적용 시 (상증법 §18의2 · 요건 = 지분 40%·경영 10년·업종·대표이사 — 보고서와 같은 판정)');
-      var bzRt=XK.anc['ss:baRt']&&hx.length===1;
-      var iBzV=IR(); ih.row(['가업상속재산가액 (지분가치 × 사업용자산비율)',bzRt?XE('=B'+iStk+'*⟦ss:baRt⟧',hx.length===1?hx[0].value*((M4x.co[hx[0].id].ba==null)?1:M4x.co[hx[0].id].ba):undefined):XQ(W4.agg.ded,'가업상속재산가액(여러 법인 합)','회사마다 지분가치 × 사업용자산비율 합 — 여러 법인 묶음'),'상증령 §15⑤ · 「승계요약」 부록 사업용자산비율']);
+      var bzRt=XK.anc['ss:baRt']&&hx.length===1, RW4=(W4.agg.rows||[]).length>1?W4.agg.rows:null, RWr=[];
+      if(RW4) RW4.forEach(function(x){ var a=IR(); ih.row([x.n+' 가업상속재산가액',XI(Math.round(x.a)),'지분가치 × 사업용자산비율 '+(x.ba*100).toFixed(2)+'%, 상증령 §15⑤  [입력]']); RWr.push({x:x,a:a}); });
+      var iBzV=IR(); ih.row(['가업상속재산가액 (지분가치 × 사업용자산비율)',bzRt?XE('=B'+iStk+'*⟦ss:baRt⟧',hx.length===1?hx[0].value*((M4x.co[hx[0].id].ba==null)?1:M4x.co[hx[0].id].ba):undefined):RWr.length?XE('='+RWr.map(function(q){ return 'B'+q.a; }).join('+'),Math.round(W4.agg.tot)):XQ(W4.agg.tot,'가업상속재산가액(여러 법인 합)','회사마다 지분가치 × 사업용자산비율 합 — 여러 법인 묶음'),'상증령 §15⑤ · 「승계요약」 부록 사업용자산비율']);
       var yB=W4.agg.maxYrs||0; if(!yB) (P4x.holds||[]).forEach(function(h){ var c=M4x.co[h.id]; if(c) yB=Math.max(yB,c.yrs||0); });
-      var iBzY=IR(); ih.row(['가업 영위기간 (년)',XI(yB),'피상속인 경영 기간 — 한도 구간 판정  [입력]'],'0');
+      var iBzY=IR(); ih.row([RWr.length?'최장 가업 영위기간 (년)':'가업 영위기간 (년)',XI(yB),(RWr.length?'요건 충족 기업 중 최장 경영 기간':'피상속인 경영 기간')+' — 한도 구간 판정  [입력]'],'0');
       var BI=(IGT.R&&IGT.R.bizInh)||[], lf='0'; for(var bi2=0;bi2<BI.length;bi2++){ lf='IF(B'+iBzY+'>='+KB('가업한도연수'+bi2,BI[bi2][0],'가업상속공제 한도 구간 — 영위 연수(이상)','상증법 §18의2①')+','+KB('가업한도'+bi2,BI[bi2][1],'가업상속공제 한도 — 영위 '+BI[bi2][0]+'년 이상','상증법 §18의2①')+','+lf+')'; }
       var limV=FBDCAPW(yB);
       var iBzL=IR(); ih.row(['가업상속공제 한도',(function(){ var tv=0; try{ var Bs=BI.slice().sort(function(a,b){return b[0]-a[0];}); for(var q=0;q<Bs.length;q++) if(yB>=Bs[q][0]){ tv=Bs[q][1]; break; } }catch(e){} return Math.abs(tv-limV)<1?XE('='+lf,limV):XQ(limV,'가업상속공제 한도','IGT.bizInhCap — 개정법(상속개시일 기준) 한도 갈래'); })(),'영위 10/20/30년 → 300/400/600억']);
-      var iBzD=IR(); ih.row(['가업상속공제',XE('=MIN(B'+iBzV+',B'+iBzL+')',W4.bizDed),'MIN(가업상속재산가액, 한도)']);
+      RWr.forEach(function(q){ var y=IR(); ih.row([q.x.n+' 경영기간 (년)',XI(q.x.yrs),'기업별 한도 구간 판정  [입력]'],'0'); q.l=IR(); ih.row([q.x.n+' 기업별 한도',Math.abs(IGT.bizInhCap(q.x.yrs)-q.x.cap)<1?XE('='+lf.split('B'+iBzY).join('B'+y),q.x.cap):XQ(q.x.cap,'기업별 한도','IGT.bizInhCap — 개정법(상속개시일 기준) 한도 갈래'),'국세청 2024 가업승계 지원제도 안내']); });
+      var iBzD=IR(); ih.row(['가업상속공제',RWr.length?XE('=MIN(B'+iBzL+','+RWr.map(function(q){ return 'MIN(B'+q.a+',B'+q.l+')'; }).join('+')+')',W4.bizDed):XE('=MIN(B'+iBzV+',B'+iBzL+')',W4.bizDed),RWr.length?'MIN(최장 경영기간 한도, 기업별 MIN(가업상속재산가액, 기업별 한도) 합계), 긴 기업부터 순차 공제와 동일':'MIN(가업상속재산가액, 한도)']);
       var iBzS=IR(); ih.row(['공제 합계 (한도 적용)','=MIN(B'+iPersonal+'+B'+iSpD+'+B'+iFnD+'+B'+iBzD+',B'+iLim+')','상증법 §24 — 가업상속공제 더함']);
       var iBzB=IR(); ih.row(['과세표준 (가업상속공제 적용)','=MAX(0,B'+iTot+'-B'+iBzS+')','']);
       var iBzC=IR(); ih.row(['산출세액','=IF(B'+iBzB+'<500000,0,'+xlsProgressive('B'+iBzB,false).slice(1)+')','상증법 §26 · §25②']);
@@ -45877,9 +46012,14 @@ $('xlsx').addEventListener('click',function(){
     var rPP=rowY('개인재산 (성장 후)',function(c,y){ return '=B'+iPP+'*'+c+rG; });
     
     
+    /* 합산 법인의 n년 후 지분가치 = 그 법인 §63 재평가액 × 보유 주식수(화면·PDF 추이와 동일). 평가 입력자료 없는 직접 등록 관계사만 자산상승률 적용 */
+    var ocFix=false, rOCY=iOC0===null?null:rowY('대상 법인 외 직접보유 지분가치',function(c,y){
+      if(y===0) return '=B'+iOC0;
+      var gOC=Math.pow(1+((pvGrowthRates()||{}).a||0)/100,y), vOC=pvOtherAt(y,gOC); if(Math.abs(vOC-otherCorp0X*gOC)<=0.5) return '=B'+iOC0+'*'+c+rG;
+      ocFix=true; return XQ(vOC,'대상 법인 외 직접보유 지분가치 '+y+'년 후','합산 법인별 연도별 §63 재평가액 × 보유 주식수'); },'합산 법인별 연도별 재평가액 × 보유 주식수');
     var rES=rowY('상속재산가액',function(c,y){
       var base='='+c+rST+'+'+c+rPP;
-      if(iOC0!==null) base+='+B'+iOC0+'*'+c+rG;
+      if(rOCY!==null) base+='+'+c+rOCY;
       return base; },'비상장주식 + 개인재산 (10년 내 사전증여는 아래 과세표준에 가산)');
     
     var PLY=function(y){ try{ return ckPriorEval(y); }catch(e){ return null; } };   
@@ -45906,7 +46046,7 @@ $('xlsx').addEventListener('click',function(){
       return '=MAX(0,('+ct+')-MIN('+gc+','+ct+'))*0.97'; },'누진(§25② 과세최저한) − 증여세액공제(§28 한도) · 신고세액공제 3%');
     rowY('실효세율',function(c,y){ return '=IF(('+c+rES+'+'+c+rPRY+')>0,'+c+rTX+'/('+c+rES+'+'+c+rPRY+'),0)'; },'납부세액 ÷ (상속재산 + 사전증여(해당 연도))');
     rowY('현재 대비 증가',function(c,y){ return y===0?'=0':('='+c+rTX+'-B'+rTX); });
-    ih.note('자산상승률(B'+iGA+') 변경 시 부동산·주식 재평가분과 개인재산·금융재산공제'+(iOC0!==null?'·대상 법인 외 직접보유 지분가치':'')+' 자동 재계산 · '+
+    ih.note('자산상승률(B'+iGA+') 변경 시 부동산·주식 재평가분과 개인재산·금융재산공제'+(iOC0!==null&&!ocFix?'·대상 법인 외 직접보유 지분가치':'')+' 자동 재계산 · '+(ocFix?'대상 법인 외 직접보유 지분가치 = 합산 법인별 연도별 재평가액(상승률 변경 시 화면에서 변경 후 재출력) · ':'')+
       '이익증가율(B'+iGI+')은 자회사 연결가산액·모법인 순손익 가중평균·유보이익 계산에 §63 평가 엔진으로 '+
       '이미 반영되어 상수로 심어짐(재귀식이라 엑셀 수식으로 재현 불가) · 이 값을 바꾸려면 화면에서 '+
       '성장률 변경 후 재추출 필요 · 영업권(3.79079)·가중평균·순자산 하한은 그대로 재적용한 결과 · 채무는 불변 처리');
@@ -46256,15 +46396,17 @@ $('xlsx').addEventListener('click',function(){
       var e23=R1('퇴직소득 과세표준','=MAX(0,B'+e21+'-B'+e22+')','');
       var e24=R1('환산산출세액 (기본세율)','='+xlsPayProg('B'+e23),'소득세법 §55');
       var e25=R1('퇴직소득세 (÷12 × 근속 · 지방세 포함)',XE('=ROUND(B'+e24+'/12*'+y_+'*1.1,0)',(RPx.pay>0&&RPx.net>=0)?undefined:undefined),'분류과세');
-      var e26=R1('세후 퇴직소득',XE('=ROUND(B'+e17+'-B'+e25+',0)',RPx.net),'한도 내 − 퇴직소득세 · 반올림');
+      var meX=RPx.list?RPx.me||null:RPx;
+      var e26=R1('세후 퇴직소득',XE('=ROUND(B'+e17+'-B'+e25+',0)',meX?meX.net:undefined),'한도 내 − 퇴직소득세 · 반올림');
       var dedF=function(a){ return 'MIN(20000000,IF('+a+'<=5000000,'+a+'*0.7,IF('+a+'<=15000000,3500000+('+a+'-5000000)*0.4,IF('+a+'<=45000000,7500000+('+a+'-15000000)*0.15,IF('+a+'<=100000000,12000000+('+a+'-45000000)*0.05,14750000+('+a+'-100000000)*0.02)))))'; };
       var payTx=function(a){ return 'ROUND(MAX(0,'+xlsPayProg('MAX(0,'+a+'-'+dedF(a)+'-1500000)')+'-'+earnCrXls('',a)+')*1.1,0)'; };
       var e27=R1('근로소득세 — 연평균급여 + 초과분','='+payTx('(B'+e1+'+B'+e18+')'),'초과분을 그해 급여에 합산(근로소득공제·기본공제 150만 · 지방세 포함)');
       var e28=R1('근로소득세 — 연평균급여만','='+payTx('B'+e1),'');
-      var e29=R1('초과분 근로소득세 증가',XE('=IF(B'+e18+'>0,MAX(0,B'+e27+'-B'+e28+'),0)',RPx.overTax),'');
-      var e30=R1('초과분 세후',XE('=ROUND(B'+e18+'-B'+e29+',0)',RPx.overNet),'');
+      var e29=R1('초과분 근로소득세 증가',XE('=IF(B'+e18+'>0,MAX(0,B'+e27+'-B'+e28+'),0)',meX?meX.overTax:undefined),'');
+      var e30=R1('초과분 세후',XE('=ROUND(B'+e18+'-B'+e29+',0)',meX?meX.overNet:undefined),'');
+      var e31=[], onF='B'+e26+'+B'+e30; if(RPx.list&&(RPx.etc.length||!meX)){ var e32=R1('현재 법인 퇴직금 산입 (1 = 산입)',meX?1:0,'기준 주주 = 대표자인 법인만 산입  [입력]','0'); onF='IF(B'+e32+'=1,'+onF+',0)'; RPx.etc.forEach(function(x){ e31.push(R1(x.name+' 퇴직금 (세후 합계)',Math.round(x.total),'합산 법인, 같은 산식(근속연수 '+x.yrs+'년)  [입력]')); }); }
       XK.anc['pw:retTot']="'급여·퇴직급여'!$B$"+PWR();
-      pw.add('total',['상속재산 퇴직금 추정 (세후 합계)',XE('=B'+e26+'+B'+e30,RPx.total),'','','세후 퇴직소득 + 초과분 세후 → 「상속세」 기타 개인재산'],null);
+      pw.add('total',['상속재산 퇴직금 추정 (세후 합계)',XE('='+onF+e31.map(function(k){ return '+B'+k; }).join(''),RPx.total),'','','세후 퇴직소득 + 초과분 세후 → 「상속세」 기타 개인재산'],null);
     }
     pw.gap(); pw.sec('Ⅲ. 사외유출 경로 비교 — 급여 · 퇴직급여 · 배당');
     pw.head(['경로','세부담(실효)','평가액 효과','근거']);
@@ -48081,7 +48223,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
   }
   
   function fbAggregate(M,inst){
-    var P=M.people[M.root], tot=0, maxYrs=0, okList=[], noList=[];
+    var P=M.people[M.root], okList=[], noList=[], rw=[];
     P.holds.forEach(function(h){
       var c=M.co[h.id];
       var gR=(typeof M.groupReal==='function')?M.groupReal(h.id)
@@ -48090,15 +48232,15 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       if(typeof window.__userStakePct==='number'&&window.__userStakePct>0) gR=window.__userStakePct/100;
       var okAll=inst?!ygReqFail(c,gR,c.yrs).length:(gR>=0.4)&&(c.yrs>=succMin())&&(c.ksic!=='out'&&c.ksic!=='unknown')&&!window.__decedentNotCeo&&!ckNonRes()&&!fbReqFail(c);   
       var baR=(c.ba===null||c.ba===undefined)?1:c.ba;
-      if(okAll){ var hvR=+h.value||0; try{ if(normCo(c.name)===normCo(($('corpName')&&$('corpName').value)||'')) hvR=Math.max(0,hvR-ckRetCut()); }catch(e){} tot+=hvR*baR; maxYrs=Math.max(maxYrs,c.yrs||0); okList.push(c.name); }   
+      if(okAll){ var hvR=+h.value||0; try{ if(normCo(c.name)===normCo(($('corpName')&&$('corpName').value)||'')) hvR=Math.max(0,hvR-ckRetCut()); }catch(e){} rw.push({n:c.name,v:hvR,ba:baR,yrs:c.yrs||0}); okList.push(c.name); }   
       else noList.push(c.name);
     });
-    var lim=FBDCAPW(maxYrs);                   
-    return {tot:tot, lim:lim, ded:Math.min(tot,lim), maxYrs:maxYrs,
+    var Q=fbSeq(rw,FBDCAPW);
+    return {tot:Q.tot, lim:Q.lim, ded:Q.ded, rows:Q.rows, maxYrs:Q.maxYrs,
             okList:okList, noList:noList, ok:okList.length>0};
   }
   function modFb(M){
-    var P=M.people[M.root], out='', tot=0, maxYrs=0, okList=[], noList=[];
+    var P=M.people[M.root], out='', rw=[], okList=[], noList=[];
     
     P.holds.forEach(function(h){
       var c=M.co[h.id];
@@ -48108,23 +48250,22 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       if(typeof window.__userStakePct==='number'&&window.__userStakePct>0) gR=window.__userStakePct/100;
       var okAll=(gR>=0.4)&&(c.yrs>=succMin())&&(c.ksic!=='out'&&c.ksic!=='unknown')&&!window.__decedentNotCeo&&!ckNonRes()&&!fbReqFail(c);   
       var baR=(c.ba===null||c.ba===undefined)?1:c.ba;
-      if(okAll){ var hvR=+h.value||0; try{ if(normCo(c.name)===normCo(($('corpName')&&$('corpName').value)||'')) hvR=Math.max(0,hvR-ckRetCut()); }catch(e){} tot+=hvR*baR; maxYrs=Math.max(maxYrs,c.yrs||0); okList.push(c.name); }   
+      if(okAll){ var hvR=+h.value||0; try{ if(normCo(c.name)===normCo(($('corpName')&&$('corpName').value)||'')) hvR=Math.max(0,hvR-ckRetCut()); }catch(e){} rw.push({n:c.name,v:hvR,ba:baR,yrs:c.yrs||0}); okList.push(c.name); }   
       else noList.push(c.name);
     });
-    var limAll=FBDCAPW(maxYrs);                
-    var dedAll=Math.min(tot,limAll);
+    var Q=fbSeq(rw,FBDCAPW), tot=Q.tot, maxYrs=Q.maxYrs, limAll=Q.lim, dedAll=Q.ded;
     var TA=inhTax(P.direct,0), TB=inhTax(P.direct,dedAll);
     if(okList.length){
       out+='<h4>전체 합산 — 요건 충족 '+okList.length+'개사</h4>'+
       '<table class="v8-t"><tbody>'+
       '<tr><td>합산 공제 대상액</td><td class="n"><b>'+ek(tot)+'</b> <span class="mu">'+okList.map(esc).join(' · ')+'</span></td></tr>'+
       '<tr><td>한도 (최장 경영기간 '+maxYrs+'년 기준)</td><td class="n">'+ek(limAll)+'</td></tr>'+
-      '<tr><td><b>적용 공제액</b></td><td class="n"><b>'+ek(dedAll)+'</b>'+(tot>limAll?' <span class="mu">(한도 초과분 '+ek(tot-limAll)+' 제외)</span>':' <span class="mu">(한도 여유 '+ek(limAll-tot)+')</span>')+'</td></tr>'+
+      '<tr><td><b>적용 공제액</b></td><td class="n"><b>'+ek(dedAll)+'</b>'+(tot>dedAll+0.5?' <span class="mu">(한도 초과분 '+ek(tot-dedAll)+' 제외'+(Q.rows.length>1?', '+Q.rows.map(function(x){ return esc(x.n)+' '+ek(x.d); }).join(' + '):'')+')</span>':' <span class="mu">(한도 여유 '+ek(limAll-tot)+')</span>')+'</td></tr>'+
       '<tr><td><b>상속세 현행 → 공제 적용</b></td><td class="n"><b>'+(TA?ek(TA.payableTax):'—')+' → '+(TB?ek(TB.payableTax):'—')+'</b>'+
         (TA&&TB?' <span class="mu">(절감 '+ek(TA.payableTax-TB.payableTax)+' · '+pc(TA.payableTax?(TA.payableTax-TB.payableTax)/TA.payableTax:0,0)+')</span>':'')+'</td></tr>'+
       (noList.length?'<tr><td>제외</td><td class="n">'+noList.map(esc).join(' · ')+' <span class="mu">요건 미충족</span></td></tr>':'')+
       '</tbody></table>'+
-      '<div class="v8-basis">가업이 여럿이면 각 가업의 공제 대상액을 합산하고 한도는 최장 경영기간 기준으로 한 번 적용 · 아래 법인별 표는 그 회사 하나만 공제했을 때의 값이므로 합산치와 다르다 · 상속인이 각 가업을 모두 승계해 5년 사후관리(업종·고용·지분 유지)를 이행해야 함</div>';
+      '<div class="v8-basis">'+(okList.length>1?FB_SEQ+', 전체 한도 = 최장 경영기간 기준 · ':'')+'아래 법인별 표는 그 회사 하나만 공제했을 때의 값이므로 합산치와 다르다 · 상속인이 각 가업을 모두 승계해 5년 사후관리(업종·고용·지분 유지)를 이행해야 함</div>';
     }
     P.holds.forEach(function(h){
       var c=M.co[h.id], effR=M.real[h.id]&&M.real[h.id][M.root];
@@ -49468,7 +49609,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
               R.push([CH.em(nx()+' 전체 세금',{align:'left'}),CH.d('퇴직소득세 '+mw(q.tax)+' + 근로소득세 '+mw(ot)),CH.emn(mw(tt))]);
             }
             R.push([CH.em(nx()+' 세후 수령',{align:'left'}),CH.d('① − '+(ov>0?'전체 세금':'퇴직소득세')+', 실효세율 '+pcF(tt/q.pay)),CH.emn(ek(nt))]);
-            return R; })()).concat((function(){ var RP=ckRetParts(); return RP.total>0?[
+            return R; })()).concat((function(){ var RP=ckRetParts(), RL=RP.list; if(RL&&RP.total>0) return RL.map(function(o){ return [CH.em('유고 시 상속재산'+(RL.length>1?' ('+o.name+')':''),{align:'left'}),CH.d('퇴직소득 세후 '+ek(o.net)+(o.over>0?' + 한도 초과분 세후 '+ek(o.overNet):'')+' — 상증법 §10'),CH.emn(ek(o.total))]; }).concat(RL.length>1?[[CH.em('유고 시 상속재산 합계',{align:'left'}),CH.d('기준 주주가 대표자인 '+RL.length+'개 법인 합산'),CH.emn(ek(RP.total))]]:[]); return RP.total>0?[
             [CH.em('유고 시 상속재산',{align:'left'}),CH.d('퇴직소득 세후 '+ek(RP.net)+(RP.over>0?' + 한도 초과분 세후 '+ek(RP.overNet)+' (초과분 '+ek(RP.over)+' − 근로소득세 '+mw(RP.overTax)+', 소득세법 §22③)':'')+' — 상증법 §10'),CH.emn(ek(RP.total))]]:[]; })()).concat([
             [CH.rh('법인 효과',{align:'left'}),CH.d('지급 사업연도 손금 산입 → 순자산가액, 순손익가치 동시 감소'),CH.c('법인세법 §19')],
             [CH.rh('법정 한도',{align:'left'}),CH.d(q.pre>0?'2011년 이전분 = 지급액 × 근무기간 비율(한도 없음), 2012~2019년분 3배, 2020년 이후분 2배':'연평균급여 × 10% × 근속연수 × 구간 배수 (2011년 이전 전액, 2012~2019년 3배, 2020년 이후 2배) — '+(q.over>0?'초과분 '+ek(q.over)+'은 근로소득 과세':'한도 이내 ('+ek(q.lim)+')')),CH.c(q.pre>0?'소득세법 §22③, 소득령 §42의2⑥':'소득세법 §22③')],   
@@ -50238,9 +50379,10 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var reRJ=Math.min(1,Math.max(0,vpJ.realEstateRatio||0)), stRJ=Math.min(1,Math.max(0,vpJ.stockRatio||0));
       var gAsset=Math.pow(1+((G.a)||0)/100,years);
       var growAssetJ=(taJ>0)?taJ*(reRJ+stRJ)*(gAsset-1):0;   
-      var fyIncJ=0; try{ fyIncJ=(vpJ.fyInc!==null&&vpJ.fyInc!==undefined)?+vpJ.fyInc:pvFyIncDefaultOf(vpJ); }catch(e){ fyIncJ=(vpJ.netIncomes&&vpJ.netIncomes[0])||0; }
+      var fyIncJ=0; try{ fyIncJ=pvFyOwn(vpJ); }catch(e){ fyIncJ=(vpJ.netIncomes&&vpJ.netIncomes[0])||0; }
+      var linkJ=pvLinkGrow(years,taJ,stRJ), foJ=false; try{ foJ=!!pvAssetOnlyAt(years); }catch(e){DIAG(e,'pvJGMFuture.fo')}
       var baseIncomes=(vpJ.netIncomes||[0,0,0]).slice();
-      var stakePct=null,stakeName='최대주주'; try{ if(BJ&&BJ.top){ stakePct=BJ.top.ratio; stakeName=BJ.top.name||stakeName; } }catch(e){DIAG(e)}
+      var stakePct=null,stakeName='최대주주'; try{ if(BJ&&BJ.top){ stakePct=stakePctExact(BJ.top.ratio*100,rJ)/100; stakeName=BJ.top.name||stakeName; } }catch(e){DIAG(e)}
       if(stakePct===null) stakePct=(rJ.stakeRatio>1)?rJ.stakeRatio/100:(rJ.stakeRatio||1);
       var CpJ=(typeof CK==='object'&&CK.p)?CK.p:{};
       var kidsJ=Math.max(0,Math.round(TE.num(CpJ.kids)))||2, spJ=(CpJ.spouse==='yes');
@@ -50248,7 +50390,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       var persJ=0, finJ=0, othCJ=0, kidsS=Math.max(0,Math.round(TE.num(CpJ.kids))||0);
       try{ var GIJ=pvGrowthInheritCalc(rJ,BJ), rwJ=GIJ&&GIJ.rows?GIJ.rows.filter(function(x){ return x.y===years; })[0]:null;
         if(rwJ){ persJ=rwJ.personal||0; finJ=rwJ.pFin||0; }
-        othCJ=(pvOtherCorpDirect()||0)*Math.pow(1+((G.a)||0)/100,years); }catch(e){DIAG(e,'pvJGMFuture.pers')}
+        pvOtherCorpDirect(); othCJ=pvOtherAt(years,Math.pow(1+((G.a)||0)/100,years)); }catch(e){DIAG(e,'pvJGMFuture.pers')}
 
       function run(pct){
         var kept3=baseIncomes.slice(), newInc3=[0,0,0];
@@ -50260,9 +50402,10 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
           newInc3=[toNew,newInc3[0],newInc3[1]];
           retOld+=toOld-(k===1?(+vpJ.__pdNet||0):0); retNew+=toNew;   
         }
-        var qOld={shares:rJ.shares,treasuryShares:rJ.treasuryShares||0,treasuryMode:rJ.treasuryMode,
-          netAsset:(vpJ.netAsset||0)+growAssetJ+retOld, netIncomes:kept3,
-          realEstateRatio:reRJ,stockRatio:stRJ,
+        var dl=pvDilute(taJ,reRJ,stRJ,gAsset,growAssetJ,retOld+(+vpJ.__pdNet||0));
+        var qOld={shares:rJ.shares,forceNetAssetOnly:foJ,goodwill:vpJ.goodwill||null,treasuryShares:rJ.treasuryShares||0,treasuryMode:rJ.treasuryMode,
+          netAsset:(vpJ.netAsset||0)+growAssetJ+linkJ+retOld, netIncomes:kept3,
+          realEstateRatio:dl[0],stockRatio:dl[1],
           isMaxShareholder:!!vpJ.isMaxShareholder,isSME:!!vpJ.isSME,premiumExempt:vpJ.premiumExempt||''};   
         var vOld=null; try{ vOld=TE.valuateShare(qOld); }catch(e){DIAG(e,'pvJGMFuture.old')}
         var qNew={shares:PV.CHILD.shares, netAsset:PV.CHILD.par*PV.CHILD.shares+retNew,
@@ -50274,7 +50417,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         var estJ=stakeVal+othCJ+persJ, spvJ=spJ?Math.min(3000000000,Math.max(500000000,estJ*1.5/(1.5+kidsS))):0;
         var tax=0; try{ tax=Math.round(TE.calcInheritanceTax({grossEstate:estJ,useLumpSum:true,
           otherDeductions:ckOtherDed(), kidsCount:ckKids(), spouseActual:spvJ, spouseLegalShare:spvJ, netFinancial:finJ, hasSpouse:spJ}).payableTax); }catch(e){DIAG(e,'pvJGMFuture.tax')}
-        return {pct:pct, oldTotal:oldTotal, newTotal:newTotal, stakeVal:stakeVal, estate:estJ, tax:tax};
+        return {pct:pct, oldTotal:oldTotal, newTotal:newTotal, stakeVal:stakeVal, estate:estJ, tax:tax, re:dl[0]};
       }
       var base=run(0);
       return {stakePct:stakePct, stakeName:stakeName, base:base, pers:persJ, othC:othCJ, loss:!(fyIncJ>0),
@@ -50315,6 +50458,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
         try{
           var pctListJ=[10,20,30,40,50,60,70,80,90,100];
           var FJ=pvJGMFuture(pctListJ,20);
+          window.__JGF=FJ;
           if(FJ){
             var rowsJ=[[CH.h('구분')].concat(pctListJ.map(function(p){ return CH.h(p+'%'); }))];
             rowsJ.push([CH.rh('기존법인 주식가치 (20년 후)',{align:'left'})].concat(
@@ -50330,7 +50474,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
               {t:'table',fs:11,dense:true,rows:rowsJ,colW:colWJ,stretch:true},
               {t:'note',text:(FJ.loss?'직전 사업연도 순손익 손실 → 신설법인으로 옮길 일감 이익 없음(전이율과 관계없이 효과 0) · ':'')+'상속세 = 20년 후 '+FJ.stakeName+' 기존법인 지분가치'+(FJ.othC>0?' + 다른 법인 지분 '+ek(FJ.othC):'')+(FJ.pers>0?' + 개인자산 '+ek(FJ.pers):'')+' 기준 (20년 추이 장과 같은 공제 · 기존법인 1주 가액은 최대주주 할증 포함 — 해당할 때 §63③) · '+   
                 '전이율이 낮을수록(0%에 가까울수록) 기존법인에 그대로 쌓여 20년 후 상속재산이 커지고, '+
-                '높을수록 그만큼 신설법인(자녀 소유 전제)으로 가치가 옮겨가 '+FJ.stakeName+' 상속재산·상속세가 함께 줄어든다 · '+
+                '높을수록 그만큼 신설법인(자녀 소유 전제)으로 가치가 옮겨가 '+FJ.stakeName+' 상속재산·상속세가 함께 감소 · 부동산등 비율은 20년 후 자산총액 기준으로 재판정, 50% 이상 = 순자산가치 비중 3, 80% 이상 = 순자산가치 100% 평가로 상속세 증가 가능 · '+
                 '신설법인은 액면 '+fmt(PV.CHILD.par)+'원×'+fmt(PV.CHILD.shares)+'주 자본금으로 신규 설립하는 것으로 가정 · '+
                 '기존 보유 부동산·주식 등 자산상승률에 따른 재평가분은 일감과 무관하므로 전이율과 관계없이 전액 기존법인 몫 · '+
                 '실제로는 특수관계 거래비율·주식보유비율 기준(상증법 §45의3)을 충족해야 증여의제이익 판정 대상이 되며, 신설법인 단계의 증여세는 별도(앞 판례·§45의3 참조)'}
@@ -50598,7 +50742,7 @@ function selGet(m){ if(MOD_ALWAYS[m.id]) return false;
       if(m.id==='fb'&&agg.ok){
         var fr=[[CH.h('구분'),CH.h('금액'),CH.h('비고')],
           [CH.rh('합산 공제 대상액',{align:'left'}),CH.n(ek(agg.tot)),CH.d(agg.okList.join(' · '))],
-          [CH.rh('한도',{align:'left'}),CH.n(ek(agg.lim)),CH.d('최장 경영기간 '+agg.maxYrs+'년')],
+          [CH.rh('한도',{align:'left'}),CH.n(ek(agg.lim)),CH.d('최장 경영기간 '+agg.maxYrs+'년'+(agg.rows&&agg.rows.length>1?', 기업별 공제액 '+agg.rows.map(function(x){ return x.n+' '+ek(x.d); }).join(', '):''))],
           [CH.em('적용 공제액',{align:'left'}),CH.emn(ek(agg.ded)),CH.d(agg.noList.length?'제외: '+agg.noList.join(' · '):'')],
           [CH.em('상속세 현행 → 적용',{align:'left'}),CH.hi((T0?ek(T0.payableTax):'—')+' → '+(T1?ek(T1.payableTax):'—')),CH.d(T0&&T1?'절감 '+ek(T0.payableTax-T1.payableTax):'')]];
         blocks.push({t:'table',fs:13,rows:fr,colW:[3.0,2.6,4.64]});
@@ -54336,10 +54480,12 @@ var MULTI=(function(){
     else r={on:false,why:PORT.nmVague(k)?'성명 미확인':'동일인 여부 미확인'};
     if(p===true||p===false){ r.on=p; r.picked=true; } return r; }
   function refCo(){ var P=byId(st.plan); return inCo(P,st.client)?P:st.cos.filter(function(c){ return c.inp&&inCo(c,st.client); })[0]||null; }
-  function meTie(c){ var R=refCo(); if(!R||c===R||!inCo(c,st.client)) return null; return sameTie(R,c,st.client); }
+  /* 동일인 판정은 합산 법인을 거쳐 이어짐(일괄 첨부 PORT.view 와 동일) : 플랜 회사를 바꿔도 합산 법인 동일 */
+  function meGroup(){ var R=refCo(), nm=st.client; if(!R) return []; var L=st.cos.filter(function(c){ return c.inp&&inCo(c,nm); }), G=[R]; for(var i=0;i<G.length;i++) L.forEach(function(c){ if(G.indexOf(c)<0&&sameTie(G[i],c,nm).on) G.push(c); }); return G; }
+  function meTie(c){ var R=refCo(); if(!R||c===R||!inCo(c,st.client)) return null; var t=sameTie(R,c,st.client); return t.on||t.picked||meGroup().indexOf(c)<0?t:{on:true,why:'합산 법인 경유'}; }
   function isMe(c,r){ if(!r||r.co||r.name!==st.client) return false; var t=meTie(c); return !t||t.on; }
   function tieTxts(){ var P=refCo(), on=[], off=[], w=[]; if(!P) return []; st.cos.forEach(function(c){ var t=c.inp&&meTie(c); if(!t) return; if(t.on){ on.push(c.name); w.push(t.picked?'합산 선택':t.why); } else off.push(c.name+'('+t.why+')'); });
-    return (on.length?['상속재산 비상장주식 = '+(on.length+1)+'개 법인 합산('+[P.name].concat(on).join(', ')+'), 기준 주주 '+st.client+' 동일('+w.filter(function(x,i){ return w.indexOf(x)===i; }).join(', ')+')']:[]).concat(off.length?['합산 제외 법인 = '+off.join(', ')]:[]); }
+    return (on.length?['상속재산 비상장주식 = '+(on.length+1)+'개 법인 합산('+[P.name].concat(on).join(', ')+'), 기준 주주 '+st.client+' 동일('+w.filter(function(x,i){ return w.indexOf(x)===i; }).join(', ')+')']:[]).concat(off.length?['합산 제외 법인 = '+off.join(', ')]:[]).concat(st.on&&ckRetTxt()?[ckRetTxt()]:[]); }
   function bestPerson(){ var P=people(), b='', v=-1; Object.keys(P).forEach(function(k){ if(P[k]>v){ v=P[k]; b=k; } }); return b; }
   function stakes(){
     return st.cos.filter(function(c){ return c.inp; }).map(function(c){
@@ -54355,7 +54501,7 @@ var MULTI=(function(){
   }
   
   function fbWho(){ try{ var a=window.__V8fbAgg(V8.model())||{}; return {ok:a.okList||[], no:a.noList||[]}; }catch(e){ return {ok:[],no:[]}; } }
-  function fbTxt(){ var w=fbWho(); return '가업상속공제 대상 = 요건 충족 법인'+(w.ok.length?'('+w.ok.join(', ')+')':' 없음')+(w.no.length?', 요건 미충족 또는 미확인 = '+w.no.join(', '):'')+', 한도 = 최장 경영기간 기준 1회 적용(상증령 §15④, 상증칙 §5)'; }
+  function fbTxt(){ var w=fbWho(); return '가업상속공제 대상 = 요건 충족 법인'+(w.ok.length?'('+w.ok.join(', ')+')':' 없음')+(w.no.length?', 요건 미충족 또는 미확인 = '+w.no.join(', '):'')+', 한도 = 요건 충족 기업 중 최장 경영기간 기준(상증령 §15④, 상증칙 §5)'+(w.ok.length>1?', 기업별 공제액 = 해당 기업의 경영기간별 한도 이내(국세청 2024 가업승계 지원제도 안내)':''); }
   function afterPlan(){
     if(!st.on||typeof window.__V8inhTax!=='function'||typeof window.__V8fbAgg!=='function') return null;
     try{ var M=V8.model(), ag=window.__V8fbAgg(M)||{}, T0=window.__V8inhTax(M.estate,0), T1=window.__V8inhTax(M.estate,+ag.ded||0);
@@ -54545,7 +54691,7 @@ var MULTI=(function(){
     b.querySelectorAll('[data-mradd]').forEach(function(x){ x.onclick=function(e){ e.preventDefault(); var c=byId(x.dataset.mradd); c.rows.push({name:'',shares:0,pct:null,rel:'',co:'',orig:{},hand:{}}); st.focus=c.id+'|'+(c.rows.length-1)+'|name'; render(); }; });
     b.querySelectorAll('[data-mfill]').forEach(function(x){ x.onclick=function(e){ e.preventDefault(); var c=byId(x.dataset.mfill), d=issued(c)-rowsSum(c); if(d>0) c.rows.push({name:'기타 주주',shares:d,pct:null,rel:'기타',co:'',orig:{},hand:{name:true,shares:true}}); c.rowsEdited=true; redo(); }; });
     b.querySelectorAll('[data-mcl]').forEach(function(x){ x.onchange=function(){ setClient(x.value); redo(); }; });
-    b.querySelectorAll('[data-msame]').forEach(function(x){ x.onchange=function(){ var R=refCo(), c=byId(x.dataset.msame); if(!R||!c) return; st.same=st.same||{}; st.same[sameKey(R,c,st.client)]=!!x.checked; st.on=false; redo(); }; });   
+    b.querySelectorAll('[data-msame]').forEach(function(x){ x.onchange=function(){ var R=refCo(), c=byId(x.dataset.msame); if(!R||!c) return; st.same=st.same||{}; if(x.checked) st.same[sameKey(R,c,st.client)]=true; else meGroup().forEach(function(y){ if(y!==c) st.same[sameKey(y,c,st.client)]=false; }); st.on=false; redo(); }; });   
     b.querySelectorAll('[data-mplan]').forEach(function(x){ x.onchange=function(){ setPlan(x.dataset.mplan); redo(); }; });
     b.querySelectorAll('[data-mre]').forEach(function(x){ x.onchange=function(){ var p=x.dataset.mre.split('|'); st.re[+p[0]][p[1]]=x.classList.contains('mnum')?String(x.value).replace(/,/g,''):x.value; render(); }; });
     b.querySelectorAll('[data-mredel]').forEach(function(x){ x.onclick=function(e){ e.preventDefault(); st.re.splice(+x.dataset.mredel,1); if(!st.re.length) st.re.push({n:'',v:''}); render(); }; });
@@ -54585,7 +54731,7 @@ var MULTI=(function(){
     list.forEach(function(x){ var c=st.cos.filter(function(q){ return key(q.name)===key(x.name)||(q.inp&&key((q.inp.corp||{}).name)===key(x.name)); })[0];
       var L=c&&st.sol?(st.sol.lines[c.id]||[]):[], hv=L.reduce(function(a,l){ return a+(+l.adopted||0); },0), hb=L.reduce(function(a,l){ return a+(+l.book||0); },0);
       out[x.id]={id:x.id, name:x.name, unit0:x.unit, unit:x.unit, stake0:x.stake, stake:x.stake, add:0, holdVal:hv, holdBook:hb, holdFloor:L.filter(function(l){ return l.floor; }).length,
-        ta0:x.ta, ta:x.ta, stR0:(x.ta>0?(x.stockBook||0)/x.ta:0), stR:(x.vp&&x.vp.stockRatio!=null)?x.vp.stockRatio:(x.ta>0?(x.stockBook||0)/x.ta:0), method:x.method, changed:false, err:'', multi:true}; });
+        ta0:x.ta, ta:x.ta, stR0:(x.ta>0?(x.stockBook||0)/x.ta:0), stR:(x.vp&&x.vp.stockRatio!=null)?x.vp.stockRatio:(x.ta>0?(x.stockBook||0)/x.ta:0), method:(c&&st.sol&&((st.sol.R[c.id]||{}).result||{}).method)||x.method, changed:false, err:'', multi:true}; });
     return out;
   }
   
@@ -54604,7 +54750,7 @@ var MULTI=(function(){
   function succOf(c){ var o={ksic:'unknown',ksicN:'',yrs:null,ba:null}, M0=S.meta, D0=window.__dartKsic;
     if(!c.meta) return o;
     try{ S.meta=cp(c.meta); window.__dartKsic=null; var K=KSIC.judge(); o.ksic=K.lv; o.ksicN=K.n||''; var y=mgmtYears(S.meta); o.yrs=(y===null||y===undefined)?null:y; }catch(e){ DIAG(e,'multi.succ'); } finally{ S.meta=M0; window.__dartKsic=D0; }
-    try{ var q=BIZA.sev(st.sol.inps&&st.sol.inps[c.id]||c.inp, st.sol.R[c.id]); if(q&&!q.none&&q.T&&isFinite(q.T.ratio)) o.ba=q.T.ratio; }catch(e){ DIAG(e,'multi.ba'); }
+    try{ var q=BIZA.sev(st.sol.inps&&st.sol.inps[c.id]||c.inp, st.sol.R[c.id]); if(q&&!q.none&&q.o){ var m=c.meta||{}; q.o.industry=(m.industry||'')+' '+(m.industry2||'')+' '+(m.products||''); var X=(st.sol.R[c.id]||{}).result||{}; if(+q.o.treasuryEval>0&&+X.treasuryShares>0) q.o.treasuryEval=Math.floor((+X.finalValue||0)+1e-6)*+X.treasuryShares; q=BIZA.calc(q.o); if(q&&isFinite(q.ratio)) o.ba=q.ratio; }   /* 단독 첨부와 동일 산식 */ }catch(e){ DIAG(e,'multi.ba'); }
     if(o.ba===null){ o.ksic='unknown'; o.ksicN='사업용자산비율 미판독'; }
     return o; }
   function applyPlan(){
@@ -54616,10 +54762,12 @@ var MULTI=(function(){
     if(!(plan.rows||[]).some(isPer)&&(plan.rows||[]).some(function(r){ return r.name&&r.rel!=='자기주식'&&nn(r.shares)>0; })) return {err:'플랜 회사('+plan.name+') 개인 주주 없음 = 상속세 산정 대상 아님(상증법 §3의2①), 개인 주주가 있는 법인을 플랜 회사로 선택 필요. 해당 법인만 첨부 시 개인 주주 가정 참고 산출 가능'};
     if(st.client&&!inCo(plan,st.client)) return {err:'고객 '+st.client+' = 플랜 회사('+plan.name+') 주주 아님, 플랜 회사 또는 고객 변경 필요'};
     if(pn&&key(plan.name)!==pn&&key((plan.inp.corp||{}).name)!==pn) return {err:'지금 화면 회사('+((S.meta&&S.meta.name)||'')+') ≠ 플랜 회사('+plan.name+') — 플랜 회사 자료를 1단계에 넣어 평가한 뒤'};
+    st.on=true; dropSlots(true);   /* 일괄 첨부로 연결된 평가차액을 뺀 상태에서 재산정 여부 판정(플랜 회사 변경 후 재반영 포함) */
     var u=fv(plan.id), r=S.result||{};
     
-    if(u!=null&&Math.abs((+r.finalValue||0)-u)>0.5&&st.sol.inps&&st.sol.inps[plan.id]&&$('run')){ try{ window.__sevInp=cp(st.sol.inps[plan.id]); $('run').click(); r=S.result||{}; }catch(e){ DIAG(e,'multi.rerun'); } }
-    if(u!=null&&Math.abs((+r.finalValue||0)-u)>0.5) st.warn=['[확인 필요] 화면 1주 '+won(r.finalValue)+'원 ≠ 묶어 계산 '+won(u)+'원 — 플랜 회사 1주 입력이 묶은 입력이 아님'];
+    var RP0=st.sol.R[plan.id]||{}, q0=RP0.result||{}, w9=function(z){ return JSON.stringify([z.method,(z.weightWeights||[]).map(Number),Math.round((+z.realEstateRatio||0)*1e6),Math.round(+z.assetPerShare||0),Math.round(+z.incomePerShare||0)]); };
+    if(u!=null&&(Math.abs((+r.finalValue||0)-u)>0.5||((st.sol.lines[plan.id]||[]).length&&w9(r)!==w9(q0)))&&st.sol.inps&&st.sol.inps[plan.id]&&$('run')){ try{ window.__sevInp=cp(st.sol.inps[plan.id]); $('run').click(); r=S.result||{}; }catch(e){ DIAG(e,'multi.rerun'); } }
+    if(u!=null&&Math.abs((+r.finalValue||0)-u)>1) st.warn=['[확인 필요] 화면 1주 '+won(r.finalValue)+'원 ≠ 묶어 계산 '+won(u)+'원 — 플랜 회사 1주 입력이 묶은 입력이 아님'];
     st.on=true;
     st.warn=(st.warn||[]).filter(function(w){ return !/^\[여러 회사 (주주|지분)\]/.test(w); }).concat(st.cos.filter(function(c){ return c.inp&&afTxt(c); }).map(function(c){ return '[여러 회사 주주] '+c.name+' '+afTxt(c); })).concat(bookNotes().map(function(t){ return '[여러 회사 지분] '+t; })).concat((st.etcCo||[]).map(function(t){ return '[여러 회사 주주] '+t; }));   
     dropSlots(true);   /* 플랜 회사 변경 후 재반영 : 앞 반영의 묶음 항목과 첨부 법인의 종전 항목 제거(지분 2회 산입 방지) */
@@ -54636,7 +54784,7 @@ var MULTI=(function(){
       PORT.list=PORT.list.filter(function(x){ return !(x.multi&&key(x.name)===key(c.name)); });
       PORT.list.push({id:'mx'+c.id, name:c.name, ind:String((c.meta||{}).industry||''), ksic:su.ksic, ksicN:su.ksicN, yrs:su.yrs, unit:fv(c.id), shares:q.effectiveShares||q.shares, sharesTotal:+q.shares||0, tsShares:+q.treasuryShares||0,
         pct:100, stake:Math.round((fv(c.id)||0)*(q.effectiveShares||q.shares)), method:'여러 회사 묶어 계산', inc:null, reR:+q.realEstateRatio||0, ba:su.ba, retained:0, cash:0, rev:0, ts:+q.treasuryShares||0,
-        ta:0, taBook:0, stockBook:0, vp:null, sh:shRows(c), holds:[], manual:true, multi:true, noFb:true}); });
+        ta:0, taBook:0, stockBook:0, vp:null, sh:shRows(c), holds:[], manual:true, multi:true, noFb:true, meta:c.meta?cp(c.meta):null}); });
     try{ PORT.autoLink(); }catch(e){}
     
     var PB=syncPct(true); if(PB&&PB.v==='') st.warn=(st.warn||[]).concat([PB.txt]);   
@@ -56421,6 +56569,7 @@ function v8DeckPdfSave(){
     FOV.pdf(doc,FOV.corner(1.5,HB_H3,true),1);   
     setF(true,Ppg3.title.fs,C.white);
     doc.text(String(sl.title||''),Ppg3.title.x,Ppg3.title.y+Ppg3.title.fs/72*0.92);
+    if(corpOnlyTxt()){ setF(false,11,C.white); doc.text(CORP_REF,W-0.45,HB_H3-0.07,{align:'right'}); }
     
     (sl.blocks||[]).forEach(function(b){
       var y=(b.y!==undefined&&b.y!==null)?b.y:DK.TOP;
