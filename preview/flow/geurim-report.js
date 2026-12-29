@@ -686,8 +686,11 @@
   /* 설명 상자(크레탑 rdNote : 연한 바탕 + 왼쪽 금색 막대) · red = 붉은 막대 + 붉은 굵은 글(리스크) */
   /* 쪽별 여백 균등(2026-12-27 홍님 「여백을 차이를 너무 두지않게」) : z = 행 높이, 글자 크기, 막대 간격을 함께 키우는 정도 · 줄 수가 늘면 글자 크기 그대로 */
   function reTb(K, w, sp, py, z, o) { var a = {}, k; for (k in sp) a[k] = sp[k]; a.py = py + z * Math.max(0, 0.17 - py); var f0 = sp.fs || 12.5, f1 = Math.min(14, Math.round((f0 + 1.5 * z) * 2) / 2); if (f1 > f0) { a.fs = f1; var T = table(K, w, a); if (T.ln <= o.ln + 0.2) return T; } a.fs = f0; return table(K, w, a); }
-  function fillPg(q) { var it = q.items, n = it.length; if (!n || q.over) return q; var top = it[0].y, av = BOT - top, use = it[n - 1].y + it[n - 1].b.h - top; if (use > av * 0.9 || !it.some(function (x) { return x.b.re; })) return q;
-    for (var z = 2.6; z > 0.04; z -= 0.05) { var y = top, R = it.map(function (x) { var b = x.b.re ? x.b.re(z) : x.b, o = { b: b, y: y }; y += b.h + 0.16 + 0.06 * Math.min(z, 1.5); return o; }), l = R[n - 1]; if (l.y + l.b.h - top <= av * 0.94) { q.items = R; return q; } } return q; }
+/* 2026-12-28 채움 목표를 쪽마다 같게(본문 높이의 96~98%) : 큰 걸음으로 찾은 뒤 잘게 늘림 */
+  function fillPg(q) { var it = q.items, n = it.length; if (!n || q.over) return q; var top = it[0].y, av = BOT - top, use = it[n - 1].y + it[n - 1].b.h - top; if (use > av * 0.96 || !it.some(function (x) { return x.b.re; })) return q;
+    var tr = function (z) { var y = top, R = it.map(function (x) { var b = x.b.re ? x.b.re(z) : x.b, o = { b: b, y: y }; y += b.h + 0.16 + 0.06 * Math.min(z, 1.5); return o; }), l = R[n - 1]; return l.y + l.b.h - top <= av * 0.98 ? R : null; };
+    for (var z = 2.6; z > 0.04; z -= 0.05) { var R0 = tr(z); if (R0) { for (var d = 0.04; d > 0.005; d -= 0.01) { var R1 = tr(z + d); if (R1) { R0 = R1; break; } } q.items = R0; return q; } }
+    for (z = 0.04; z > 0.005; z -= 0.01) { var R2 = tr(z); if (R2) { q.items = R2; return q; } } return q; }
   function note(K, w, lines, opt) { opt = opt || {}; var all = lines; if (H2ON && lines.length > 4) lines = lines.slice(0, 3).concat(['외 ' + (lines.length - 3) + '건 = 근거 엑셀 「보고서 설명」 시트']);
     var red = !!opt.red, em = !!opt.em, fs = em ? 13 : 12, lh = fs * 1.3 / 72, L = [];
     if (lines.length > 1 && !red && !em && !opt.b) { var TB = kvT(K, w, lines.map(function (s) { var t = noLaw(rp(s)).replace(/^[•·\-\s]+/, ''), m = /^(.{2,16}?)\s*(?: : | = |: )\s*(.+)$/.exec(t); return m ? [m[1], m[2]] : ['참고', t]; })); TB.nt = 1; TB.all = all; return TB; }   /* 2026-12-25 요청 「가정및유의사항 … 표로 간략하게 … 줄글은 읽혀」 — 여러 줄 설명 = 구분 | 내용 표 */
@@ -853,6 +856,8 @@
       if (typeof text === 'string') { var t2 = rp(text), k2 = t2.indexOf(' / '); if (k2 > 0) hr.push({ t: t2.slice(0, k2), b: true, col: RDC.ink }, { t: t2.slice(k2), b: true, col: RDC.hot }); else hr.push({ t: t2, b: true, col: RDC.ink }); }
       else text.forEach(function (r) { hr.push({ t: rp(r.t), b: r.b !== false, col: r.col || RDC.ink }); });
       var hf = 16, HL; for (;;) { HL = runLines(K, hr, hf, HW); if (HL.length <= 2 || hf <= 13) break; hf -= 1; }
+      /* 2026-12-28 두 줄 결론 = 13pt, 한 줄 결론과 같은 높이 안에 넣어 본문 시작 자리를 모든 쪽에서 같게(기준표 D15) */
+      if (HL.length === 2) { var L13 = runLines(K, hr, 13, HW); if (L13.length <= 2) { hf = 13; HL = L13; } if (hf === 13) return { h2: 1, runs: hr, fs: 13, L: HL, lh: 13 * 1.2 / 72, h: 16 * 1.28 / 72 + (HL.length > 1 ? 0.15 : 0), top: HY + 16 * 1.28 / 72 + 0.30 }; }
       var hlh = hf * 1.28 / 72, hh = HL.length * hlh; return { h2: 1, runs: hr, fs: hf, L: HL, lh: hlh, h: hh, top: HY + hh + 0.30 }; }
     var runs = [{ t: '결론 :  ', b: true, col: RDC.gold }];
     if (typeof text === 'string') { var t = rp(text), k = t.indexOf(' / '); if (k > 0) runs.push({ t: t.slice(0, k), b: true, col: RDC.ink }, { t: t.slice(k), b: true, col: RDC.hot }); else runs.push({ t: t, b: true, col: RDC.ink }); }

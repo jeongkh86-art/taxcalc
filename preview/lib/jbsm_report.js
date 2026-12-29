@@ -27,7 +27,7 @@
   }
   var SYM = { '✗': '×', 'ℹ': '※', '└': '-', '▶': '→', '『': '「', '』': '」', '●': '•', '◎': '○', '□': '■', '％': '%', '✔': '✓', '❌': '×', '✅': '✓', '⬆': '↑', '⬇': '↓', ' ': ' ' };
   function tx(t) {
-    t = String(t == null ? '' : t); if (root.__QTERM) t = root.__QTERM(t);   /* 2026-12-26 질문형 화면과 같은 용어 */
+    t = String(t == null ? '' : t); if (root.__QTERM) t = root.__QTERM(t);
     t = t.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '').replace(/[️​]/g, '');
     t = t.replace(/[✗ℹ└▶『』●◎□％✔❌✅⬆⬇ ]/g, function (c) { return SYM[c] || c; });
     t = t.replace(/\s*—\s*정본 필요\(([^)]*)\)/g, ' — 가정(실제 가액 확인 대상 : $1)').replace(/정본 필요\s*=\s*/g, '가정, 확인 대상 = ').replace(/정본 필요/g, '가정(확인 대상)');
@@ -98,6 +98,8 @@
     P.same = function (c, i, j) { return !!P.cols[c] && i >= 0 && j < P.rows.length && P.g[c][i] === P.g[c][j]; };
     if (P.any && !P.side && P.cols[0]) { var n = -1, l = null; P.band = P.g[0].map(function (v) { if (v !== l) { n++; l = v; } return n % 2; }); } else P.band = P.rows.map(function (r, i) { return P.any ? 0 : i % 2; });
     return P; }
+
+  
   function table(K, w, sp) {
     var fs = sp.fs || 12.5, px = 0.09, py = sp.py != null ? sp.py : 0.055, lh = fs * 1.26 / 72, nc = (sp.head || sp.rows[0]).length;
     var fr = (sp.cols || []).map(function (c) { return (c && c.f) || 0; }), tot = 0; for (var i = 0; i < nc; i++) { if (!fr[i]) fr[i] = 1; tot += fr[i]; }
@@ -113,13 +115,12 @@
       if (give > 0) { var k4 = Math.min(1, give / lack), g4 = Math.min(1, lack / give); for (c4 = 0; c4 < nc; c4++) { if (al[c4] !== 'right') cw[c4] -= Math.max(0, cw[c4] - fl(cw[c4])) * g4; else if (nd[c4] > cw[c4]) cw[c4] += (nd[c4] - cw[c4]) * k4; } } break; }
     var rows = (sp.head ? [sp.head] : []).concat(sp.rows).map(function (r, ri) {
       var head = !!sp.head && ri === 0, bi = sp.head ? ri - 1 : ri, mx = 1, sum = !head && sp.sum && sp.sum[bi];
-      var cells = r.map(function (cl, c2) { var o = cl && typeof cl === 'object' ? cl : { t: cl }; var b = head || o.b || cb[c2] || !!sum || !!(sp.hi && sp.hi[bi]); var L = K.wrapM(rp(o.t), fs, b, cw[c2] - 2 * px);    if (head || !MG.cols[c2] || (MG.g[c2][bi] === bi && !MG.same(c2, bi, bi + 1))) mx = Math.max(mx, L.length); return { L: L, b: b, col: o.col }; });
+      var cells = r.map(function (cl, c2) { var o = cl && typeof cl === 'object' ? cl : { t: cl }; var b = head || o.b || cb[c2] || !!sum || !!(sp.hi && sp.hi[bi]); var L = K.wrapM(rp(o.t), fs, b, cw[c2] - 2 * px);    if (head || !MG.cols[c2] || (MG.g[c2][bi] === bi && !MG.same(c2, bi, bi + 1)))     mx = Math.max(mx, L.length); return { L: L, b: b, col: o.col }; });
       return { cells: cells, head: head, hi: !head && sp.hi && sp.hi[bi], sum: sum, red: !head && sp.red && sp.red[bi], h: mx * lh + 2 * py + (head ? 0.02 : 0) };
     });
     var hOff = sp.head ? 1 : 0, gHt = {}; Object.keys(MG.cols).forEach(function (c5) { var gh = gHt[c5] = {}; MG.g[c5].forEach(function (g0, i5) { gh[g0] = (gh[g0] || 0) + rows[i5 + hOff].h; }); Object.keys(gh).forEach(function (g0) { var nd5 = rows[+g0 + hOff].cells[c5].L.length * lh + 2 * py; if (nd5 > gh[g0] + 0.001) { var la = MG.g[c5].lastIndexOf(+g0); rows[la + hOff].h += nd5 - gh[g0]; } }); });
     Object.keys(MG.cols).forEach(function (c5) { var gh = gHt[c5] = {}; MG.g[c5].forEach(function (g0, i5) { gh[g0] = (gh[g0] || 0) + rows[i5 + hOff].h; }); });
     var Ht = rows.reduce(function (a, r) { return a + r.h; }, 0);
-    
     return { h: Ht, tb: 1, nRows: sp.rows.length, sp: sp, draw: function (x, y) {
       var yy = y;
       rows.forEach(function (r) { if (r.head) K.rect(x, yy, w, r.h, sp.headFill || RDC.ink); else if (r.hi || r.sum) K.rect(x, yy, w, r.h, RDC.hi); yy += r.h; }); yy = y;
@@ -820,7 +821,7 @@
       m.textContent = lab0 + ' 받음 — ' + o.name + ' (' + o.info.pages + '쪽, ' + Math.round((Date.now() - t0) / 100) / 10 + '초)' + (ov ? ' · ' + ov.join(', ') + '쪽 표가 쪽 아래로 넘침(엑셀 받기에 모든 줄)' : ''); },
       function (e) { clearTimeout(tm); m.textContent = lab0 + ' 못 만듦 : ' + (e && e.message || e); }).then(function () { b.disabled = false; });
   }
-  /* ==H2양식== 같은 쪽, 같은 숫자를 리서치 리포트형(H2)으로 그림 · 갈색 = 정기홍 로그인 때 고르면 원래 양식 */
+  /* ==H2양식== 같은 쪽, 같은 숫자를 리서치 리포트형(H2)으로 그림 · 갈색 = 작성자 로그인 때 고르면 원래 양식 */
   var H2ST = '', H2S = false, H2N = '', H2C = '', H2K = [], CR0 = { T: TOP, concl: concl, drawConcl: drawConcl, chrome: chrome, foot: foot, cover: cover, divider: divider, closing: closing, make: make, need: need, lay: lay };
   var H2M = { '49342E': '1F3A68', '8E753E': '2F7FD0', '9C7F3F': '2F7FD0', 'E2D3B0': 'C9D6EA', 'C9AE7C': '8FB4E3', '7A6A5C': '55607A', 'B09250': '3E68A6', 'F0E8D8': 'E3EAF6', 'D9C3A5': 'C9D6EA', 'F7F4EE': 'F3F6FB', '404040': '2A344A', '6B635A': '55607A', '9C8577': '8E9DB6', 'B0413E': 'C2372C', '8F8577': '55607A', 'F7EDEB': 'F8E3E0', '9B2226': '2F7FD0', 'EDE6DA': 'E3EAF6', '7C8C99': '4D6280', 'F1F3F5': 'EEF3FA', 'BBA593': 'C9D6EA', '513528': '1F3A68', '5A3E33': '1F3A68' };
   function h2c(c) { if (!c || !H2S) return c; var k = String(c).replace('#', '').toUpperCase(); return H2M[k] || c; }
